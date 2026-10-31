@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/utils/log.js", () => ({
   default: {
     error: vi.fn(),
+    warn: vi.fn(),
   },
 }));
 
@@ -142,6 +143,79 @@ describe("Config", () => {
     config.init(configPath, { recovered: true });
 
     expect(config.read()).toEqual({ recovered: true });
+  });
+
+  it("保存时保留上一版 .bak，主文件始终是完整 JSON", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+    config.set("count", 2);
+
+    expect(JSON.parse(fs.readFileSync(configPath, "utf-8"))).toEqual({ count: 2 });
+    expect(JSON.parse(fs.readFileSync(`${configPath}.bak`, "utf-8"))).toEqual({ count: 1 });
+  });
+
+  it("替换主文件失败时，原文件保持不变且临时文件被清理", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+
+    const originalRename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation(((
+      from: fs.PathLike,
+      to: fs.PathLike,
+    ) => {
+      if (to === configPath) throw new Error("模拟 ENOSPC");
+      return originalRename(from, to);
+    }) as typeof fs.renameSync);
+
+    try {
+      expect(() => config.set("count", 2)).toThrow("模拟 ENOSPC");
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(JSON.parse(fs.readFileSync(configPath, "utf-8"))).toEqual({ count: 1 });
+    expect(fs.readdirSync(tempDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("主文件损坏、.bak 有效时会从 .bak 恢复，并保留 .corrupt 备份", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+    config.set("count", 2); // .bak = { count: 1 }
+
+    fs.writeFileSync(configPath, "{broken-json");
+    const recovered = new Config();
+    recovered.init(configPath, { default: true });
+
+    expect(recovered.read()).toEqual({ count: 1, default: true });
+    expect(JSON.parse(fs.readFileSync(configPath, "utf-8"))).toEqual({
+      count: 1,
+      default: true,
+    });
+
+    const corruptFiles = fs.readdirSync(tempDir).filter((name) => name.includes(".corrupt-"));
+    expect(corruptFiles).toHaveLength(1);
+    expect(fs.readFileSync(path.join(tempDir, corruptFiles[0]), "utf-8")).toBe("{broken-json");
+  });
+
+  it("主文件与 .bak 都损坏时使用默认配置，并保留损坏文件", () => {
+    fs.writeFileSync(configPath, "not-json");
+    fs.writeFileSync(`${configPath}.bak`, "also-not-json");
+
+    const config = new Config();
+    config.init(configPath, { recovered: true });
+
+    expect(config.read()).toEqual({ recovered: true });
+    expect(JSON.parse(fs.readFileSync(configPath, "utf-8"))).toEqual({ recovered: true });
+    expect(fs.readdirSync(tempDir).filter((name) => name.includes(".corrupt-"))).toHaveLength(1);
+  });
+
+  it("空文件视为损坏，不会让应用启动失败", () => {
+    fs.writeFileSync(configPath, "");
+
+    const config = new Config();
+    config.init(configPath, { ok: true });
+
+    expect(config.read()).toEqual({ ok: true });
   });
 });
 
