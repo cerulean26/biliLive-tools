@@ -354,6 +354,44 @@ async function getRoomInfoByHtml(
   }
 }
 
+type DouyinUserProfile = {
+  nickname?: unknown;
+  sec_uid?: unknown;
+  avatar_thumb?: { url_list?: unknown[] };
+};
+
+/**
+ * 从 web 接口响应里取主播资料：`data.user` 优先，缺失字段回退到 `data.data[0].owner`。
+ *
+ * 实测（2026-10-26，房间 95126170078）：服务端偶发只返回 `user.sec_uid`，
+ * `nickname` / `avatar_thumb` 整个字段缺失，导致 `owner` 为空串；
+ * 而空 username 会被 `/webhook/custom` 拒绝，录制完成后无法触发上传。
+ * 这里只做「字段级回退」，不改变正常响应的取值。
+ */
+export function pickDouyinProfile(
+  data:
+    | {
+        user?: DouyinUserProfile | null;
+        data?: Array<{ owner?: DouyinUserProfile | null } | null | undefined>;
+      }
+    | null
+    | undefined,
+): { nickname: string; avatar: string; secUid: string } {
+  const user = data?.user;
+  const owner = data?.data?.[0]?.owner;
+  const str = (value: unknown): string => (typeof value === "string" ? value : "");
+  const avatar = (profile?: DouyinUserProfile | null): string => {
+    const urlList = profile?.avatar_thumb?.url_list;
+    return Array.isArray(urlList) ? str(urlList[0]) : "";
+  };
+
+  return {
+    nickname: str(user?.nickname) || str(owner?.nickname),
+    avatar: avatar(user) || avatar(owner),
+    secUid: str(user?.sec_uid) || str(owner?.sec_uid),
+  };
+}
+
 async function getRoomInfoByWeb(
   webRoomId: string,
   opts: {
@@ -426,13 +464,14 @@ async function getRoomInfoByWeb(
 
   const data = res.data.data;
   const room = data?.data?.[0];
+  const profile = pickDouyinProfile(data);
 
   return {
     living: data?.room_status === 0 || data?.room_status === 1,
     isLiveRadio: data?.room_status === 1,
-    nickname: data?.user?.nickname ?? "",
-    avatar: data?.user?.avatar_thumb?.url_list?.[0] ?? "",
-    sec_uid: data?.user?.sec_uid ?? "",
+    nickname: profile.nickname,
+    avatar: profile.avatar,
+    sec_uid: profile.secUid,
     numericUid: normalizeNumericUid(data?.user?.id_str),
     api: "web",
     room: {

@@ -23,6 +23,7 @@ import { danmuService } from "../db/index.js";
 // import DanmuService from "../db/service/danmuService.js";
 import { getBinPath, readVideoMeta, transcode } from "../task/video.js";
 import logger from "../utils/log.js";
+import { resolveWebhookUsername } from "../utils/webhook.js";
 import {
   replaceExtName,
   calculateFileQuickHash,
@@ -474,7 +475,13 @@ export async function createRecorderManager(appConfig: AppConfig) {
           roomId: recorder.channelId,
           time: videoStartTime.toISOString(),
           title: recorder.liveInfo.title,
-          username: recorder.liveInfo.owner,
+          // 抖音接口偶发只给 sec_uid、不给 nickname；空 username 会被 /webhook/custom 拒绝，
+          // 进而导致 FileOpening/FileClosed 全部丢弃、录制不上传。
+          username: resolveWebhookUsername(
+            recorder.liveInfo.owner,
+            data?.remarks,
+            recorder.channelId,
+          ),
           remarks: data?.remarks,
           platform: recorder.providerId.toLowerCase(),
           software: "biliLive-tools",
@@ -507,8 +514,9 @@ export async function createRecorderManager(appConfig: AppConfig) {
     const endTime = new Date();
     const data = recorderConfig.get(recorder.id);
     const title = recorder?.liveInfo?.title;
-    const username = recorder?.liveInfo?.owner;
     const channelId = recorder?.channelId;
+    // 与 FileOpening 保持一致：owner 为空时回退到备注名/房间号，避免被 webhook 拒绝
+    const username = resolveWebhookUsername(recorder?.liveInfo?.owner, data?.remarks, channelId);
     const liveId = recorder?.liveInfo?.liveId;
     const config = appConfig.getAll();
 

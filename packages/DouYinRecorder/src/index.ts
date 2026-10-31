@@ -1041,11 +1041,13 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         streamRetryHint?.preferAlternativeStream === true &&
         streamRetryHint.liveId === this.liveInfo.liveId,
     });
-    this.liveInfo.owner = res.owner;
-    this.liveInfo.title = res.title;
-    this.liveInfo.cover = res.cover;
+    // 取流阶段的响应可能是残缺的（只给 sec_uid、不给 nickname/avatar）：
+    // 空值不覆盖检查阶段已拿到的有效资料，避免 owner 变空导致 webhook 被拒。
+    this.liveInfo.owner = res.owner || this.liveInfo.owner;
+    this.liveInfo.title = res.title || this.liveInfo.title;
+    this.liveInfo.cover = res.cover || this.liveInfo.cover;
     this.liveInfo.liveId = res.liveId;
-    this.liveInfo.avatar = res.avatar;
+    this.liveInfo.avatar = res.avatar || this.liveInfo.avatar;
 
     // 再检查一次，上一个接口可能不存在标题参数
     if (utils.checkTitleKeywordsBeforeRecord(this.liveInfo.title, this, isManualStart)) return null;

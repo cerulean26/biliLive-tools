@@ -5,6 +5,7 @@ import { Client } from "@renmu/bili-api";
 
 import { handler, appConfig } from "../index.js";
 import log from "@biliLive-tools/shared/utils/log.js";
+import { resolveWebhookUsername } from "@biliLive-tools/shared/utils/webhook.js";
 import recorderService from "../services/recorder.js";
 import { parseMeta } from "@biliLive-tools/shared/task/video.js";
 import { sleep } from "@bililive-tools/manager/utils.js";
@@ -259,6 +260,9 @@ router.post("/webhook/custom", async (ctx) => {
   if (!event.roomId) {
     throw new Error("roomId is required");
   }
+  // 主播昵称可能为空（抖音偶发只返回 sec_uid），回退到备注名/房间号，
+  // 避免 FileOpening/FileClosed 因 500 被丢弃、录制完成后永远不触发上传。
+  const username = resolveWebhookUsername(event.username, event.remarks, event.roomId);
   if (["FileOpening", "FileClosed"].includes(event.event)) {
     if (!event.time) {
       throw new Error("time is required");
@@ -267,7 +271,10 @@ router.post("/webhook/custom", async (ctx) => {
       throw new Error("title is required");
     }
     if (!event.username) {
-      throw new Error("username is required");
+      log.warn("custom webhook 缺少 username，已回退到 remarks/roomId", {
+        roomId: event.roomId,
+        fallback: username,
+      });
     }
   }
 
@@ -278,7 +285,7 @@ router.post("/webhook/custom", async (ctx) => {
       roomId: event.roomId,
       time: event.time,
       title: event.title,
-      username: event.username,
+      username: username,
       remarks: event.remarks,
       coverPath: event?.coverPath,
       danmuPath: event?.danmuPath,

@@ -5,6 +5,7 @@ import {
   formatSeasonTitle,
   formatTime,
   formatTitle,
+  resolveWebhookUsername,
 } from "../../src/utils/webhook";
 
 describe("formatSeasonTitle", () => {
@@ -159,5 +160,35 @@ describe("formatPartTitle", () => {
     const template = "P<%= index %>-<%= filename %>";
     const result = formatPartTitle(options, template);
     expect(result).toBe("P7-MyFile");
+  });
+});
+
+/**
+ * 回归护栏：webhook 的 username 不能为空。
+ *
+ * 背景：抖音偶发只返回 sec_uid、nickname 为空 => owner 为空串 =>
+ * /webhook/custom 500 "username is required" => FileOpening/FileClosed 全丢，
+ * 录制完成后永远不触发上传（2026-10-26 实测）。
+ */
+describe("resolveWebhookUsername", () => {
+  it("优先使用主播昵称", () => {
+    expect(resolveWebhookUsername("主播A", "备注B", 123)).toBe("主播A");
+  });
+
+  it("昵称为空时回退到备注名", () => {
+    expect(resolveWebhookUsername("", "备注B", 123)).toBe("备注B");
+    expect(resolveWebhookUsername(undefined, "备注B", 123)).toBe("备注B");
+    expect(resolveWebhookUsername(null, "备注B", 123)).toBe("备注B");
+  });
+
+  it("昵称与备注都为空时回退到房间号", () => {
+    expect(resolveWebhookUsername("", "", 123)).toBe("123");
+    expect(resolveWebhookUsername(undefined, undefined, 123)).toBe("123");
+    expect(resolveWebhookUsername("   ", "   ", "room-x")).toBe("room-x");
+  });
+
+  it("去除首尾空白", () => {
+    expect(resolveWebhookUsername("  主播A  ", "", 1)).toBe("主播A");
+    expect(resolveWebhookUsername("", "  备注B  ", 1)).toBe("备注B");
   });
 });

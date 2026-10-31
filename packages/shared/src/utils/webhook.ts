@@ -97,6 +97,22 @@ export function formatSeasonTitle(
 }
 
 /**
+ * webhook 事件里的 `username` 兜底：主播昵称 → 备注名 → 房间号。
+ *
+ * 抖音 `webcast/room/web/enter` 偶发只返回 `sec_uid`、不返回 `nickname`，
+ * 而 `/webhook/custom` 会拒绝空 username（500），
+ * 导致录制完成后 FileOpening/FileClosed 全被丢弃、文件永远不上传。
+ * 该函数只用于事件标识，不参与业务展示。
+ */
+export function resolveWebhookUsername(
+  username: string | null | undefined,
+  remarks: string | null | undefined,
+  roomId: string | number,
+): string {
+  return username?.trim() || remarks?.trim() || String(roomId);
+}
+
+/**
  * 简介格式化，支持{{title}},{{user}},{{now}}等占位符
  * 直播标题：{{title}}<br/>
  * 主播名：{{user}}<br/>
