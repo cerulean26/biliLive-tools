@@ -967,7 +967,9 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       (channelId) =>
         getInfo(channelId, {
           auth: this.auth,
-          api: this.api as APIType,
+          // 录制中房间必然在播，distribution 探针只会得出「在播」再回落 web，
+          // 白花一次请求，这里直接用 web
+          api: (this.api === "distribution" ? "web" : this.api) as APIType,
           uid: this.uid,
           numericUid: getNumericUid(this),
           onDebug: createProbeLogger(this),

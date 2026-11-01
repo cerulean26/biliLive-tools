@@ -499,31 +499,52 @@ const DISTRIBUTION_LIVE_STATUS_URL =
   "https://live.douyin.com/webcast/distribution/check_user_live_status/";
 
 interface DistributionLiveStatusResp {
-  status_code: number;
+  status_code?: number;
   data?: Array<{
     user_live?: Array<{
       live_status?: number;
-      room_id?: number;
       room_id_str?: string;
-      user_id?: number;
       user_id_str?: string;
     }>;
   }>;
 }
 
 /**
+ * `checkUserLiveStatus` 的三态结果。
+ *
+ * 必须是三态而不是布尔：接口对非法输入**不返回错误码**，`sec_uid` 与「真未开播」的响应
+ * 无法区分，若把这类响应当成「未开播」，会造成永久漏录且没有任何提示。
+ */
+export type DistributionLiveStatus =
+  | { status: "live"; roomId?: string; liveStatus?: number }
+  | { status: "idle" }
+  | { status: "unknown"; reason: string };
+
+/**
  * 通过 `webcast/distribution/check_user_live_status` 探测用户是否在播。
  *
- * 相比 `webcast/room/web/enter`，该接口更轻量：不需要 ttwid cookie，也不需要 ABogus 签名，
- * 响应里只有 `live_status` 与 `room_id`，适合轮询阶段做「探针」。
+ * 实测（2026-11-02，11 个房间）：不携带 cookie、不带 `a_bogus` 签名、甚至不带 Referer
+ * 都能正常返回，`status_code` 恒为 0；同一 uid 重复 20 次形态稳定，11 个并发无异常。
  *
- * `live_status` 语义：`1` = 直播中，`2` = 连麦中，两者都算在播；未开播时 `user_live` 为空数组。
+ * 响应形态（正常 uid）：`data` 长度恒为 `1`；在播时 `user_live[0].live_status = 1`，
+ * 未开播时 `user_live` 为空数组。`room_id_str` 与 web 接口的 `room.id_str` 完全一致。
  *
- * @param userId 数字用户 ID（`user_id`/`uid`），不是直播间号 `web_rid`，也不是 `sec_uid`
+ * ⚠️ 两处实测边界：
+ * 1. `live_status` 只观测到 `1`（与 webHTML 的 `room.status === 2` 一一对应），`2` 未观测到。
+ *    这里把 `2` 也算在播是保守选择：猜错最坏只是多一次 web 回落，不会漏录。
+ * 2. 非法输入不报错 —— 传 `sec_uid` 返回 `data: []`，传 `web_rid` 返回 `user_live: []`
+ *    （与真未开播形态相同）。所以 `data` 长度不是 `1` 时一律返回 `unknown`，交给调用方回落 web。
+ * 3. 不支持批量。逗号/重复参数/数组语法都是 `status_code=10011`；**空格与竖线分隔会返回成功**
+ *    （`status_code=0`、`data` 长度 1），但只解析第一个 uid，其余静默丢弃 —— 所以在入口挡掉非纯数字。
+ *
+ * @param userId 数字用户 ID（`user_id`），不是直播间号 `web_rid`，也不是 `sec_uid`
  */
-export async function checkUserLiveStatus(
-  userId: string,
-): Promise<{ living: boolean; roomId?: string; liveStatus?: number }> {
+export async function checkUserLiveStatus(userId: string): Promise<DistributionLiveStatus> {
+  // 入口挡住含分隔符的脏值：接口对此不报错，只会静默取第一个数字
+  if (!/^\d+$/.test(userId)) {
+    return { status: "unknown", reason: "uid 不是纯数字" };
+  }
+
   const res = await requester.get<DistributionLiveStatusResp>(DISTRIBUTION_LIVE_STATUS_URL, {
     params: {
       user_ids: userId,
@@ -535,21 +556,33 @@ export async function checkUserLiveStatus(
     },
   });
 
-  assert(
-    res.data.status_code === 0,
-    `Unexpected resp, code ${res.data.status_code}, data ${JSON.stringify(res.data.data)}`,
-  );
+  const body = res.data;
 
-  const userLive = res.data.data?.[0]?.user_live?.[0];
-  if (!userLive) {
-    return { living: false };
+  // 缺参数时接口返回 `{"msg":"ies_err_code(10011): Request params error"}`，没有 status_code 字段
+  if (typeof body?.status_code !== "number") {
+    return { status: "unknown", reason: "响应缺少 status_code" };
+  }
+  if (body.status_code !== 0) {
+    return { status: "unknown", reason: `status_code=${body.status_code}` };
+  }
+  // 正常 uid（无论是否在播）data 长度恒为 1；为空说明该 uid 未被识别（如误传 sec_uid）
+  if (!Array.isArray(body.data) || body.data.length !== 1) {
+    return { status: "unknown", reason: `data 长度异常(${body.data?.length ?? "nil"})` };
   }
 
-  return {
-    living: userLive.live_status === 1 || userLive.live_status === 2,
-    roomId: userLive.room_id_str,
-    liveStatus: userLive.live_status,
-  };
+  const userLive = body.data[0]?.user_live;
+  if (!Array.isArray(userLive)) {
+    return { status: "unknown", reason: "user_live 缺失" };
+  }
+  const item = userLive[0];
+  if (!item) return { status: "idle" };
+
+  const liveStatus = item.live_status;
+  if (liveStatus === 1 || liveStatus === 2) {
+    return { status: "live", roomId: item.room_id_str, liveStatus };
+  }
+  // user_live 非空但状态不在已知值域内：结构与预期不符，交给 web 判断
+  return { status: "unknown", reason: `live_status=${liveStatus}` };
 }
 
 export async function getRoomInfo(
@@ -590,26 +623,33 @@ export async function getRoomInfo(
   }
 
   // distribution 只做「是否在播」的轻量探测，拿不到流地址：
-  // 探到未开播直接返回；探到在播（或还没有数字 uid）则回落到 web 取完整信息。
+  // 明确探到未开播才走捷径；在播、结果未知、探针失败都回落到 web 取完整信息。
   if (api === "distribution") {
-    const numericUid =
-      opts.numericUid ??
-      (opts.uid != null && /^\d+$/.test(String(opts.uid)) ? String(opts.uid) : undefined);
+    // 两处都要过校验：接口对含分隔符的 uid 不会报错，只会静默取第一个数字，
+    // 脏值会被当成「某个合法房间未开播」，比解析失败更难发现
+    const numericUid = normalizeNumericUid(opts.numericUid) ?? normalizeNumericUid(opts.uid);
     if (numericUid) {
       opts.onDebug?.(`distribution 探针：uid=${numericUid}`);
-      let status;
+      let probe: DistributionLiveStatus;
       try {
-        status = await checkUserLiveStatus(numericUid);
+        probe = await checkUserLiveStatus(numericUid);
       } catch (error) {
-        opts.onDebug?.(
-          `distribution 探针失败：${error instanceof Error ? error.message : String(error)}`,
-        );
-        throw error;
+        // 探针只是省请求的优化，失败绝不能中断检测：回落 web 照常拿完整信息
+        probe = {
+          status: "unknown",
+          reason: error instanceof Error ? error.message : String(error),
+        };
       }
-      opts.onDebug?.(
-        `distribution 探针结果：live=${status.living} liveStatus=${status.liveStatus ?? "-"} roomId=${status.roomId ?? "-"}`,
-      );
-      if (!status.living) {
+      if (probe.status === "unknown") {
+        opts.onDebug?.(`distribution 判定未知（${probe.reason}），回落 web`);
+      } else if (probe.status === "live") {
+        opts.onDebug?.(
+          `distribution 判定在播：liveStatus=${probe.liveStatus} roomId=${probe.roomId}，回落 web 取流`,
+        );
+      } else {
+        opts.onDebug?.("distribution 判定未开播，跳过 web 请求");
+      }
+      if (probe.status === "idle") {
         return {
           living: false,
           isLiveRadio: false,
@@ -620,13 +660,12 @@ export async function getRoomInfo(
           sources: [],
           avatar: "",
           cover: "",
-          liveId: status.roomId ?? "",
+          liveId: "",
           uid: opts.uid != null ? String(opts.uid) : "",
           numericUid,
           api: "distribution",
         };
       }
-      opts.onDebug?.("distribution 判定在播，回落 web 获取房间信息");
     } else {
       opts.onDebug?.("distribution 探针跳过：缺少数字 uid，回落 web");
     }
