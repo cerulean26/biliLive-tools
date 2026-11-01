@@ -2,6 +2,7 @@ import { URL, URLSearchParams } from "url";
 import axios from "axios";
 import { isEmpty } from "lodash-es";
 import { assert, get__ac_signature } from "./utils.js";
+import { describeCookie } from "./apiErrors.js";
 import { ABogus } from "./sign.js";
 import type { APIType, RoomInfo, RealAPIType } from "./types.js";
 
@@ -403,9 +404,10 @@ async function getRoomInfoByWeb(
       },
     };
   }
+  // 失败消息会进 `main.log` 与录制时间线，所以只带 cookie 指纹，不带 cookie 本身。
   assert(
     res.data.status_code === 0,
-    `Unexpected resp, code ${res.data.status_code}, msg ${JSON.stringify(res.data.data)}, id ${webRoomId}, cookies: ${cookies}`,
+    `Unexpected resp, code ${res.data.status_code}, msg ${JSON.stringify(res.data.data)}, id ${webRoomId}, ${describeCookie(cookies)}`,
   );
 
   const data = res.data.data;
