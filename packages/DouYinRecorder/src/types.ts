@@ -1,4 +1,11 @@
-export type APIType = "web" | "webHTML" | "mobile" | "userHTML" | "balance" | "random";
+export type APIType =
+  | "web"
+  | "webHTML"
+  | "mobile"
+  | "userHTML"
+  | "balance"
+  | "random"
+  | "distribution";
 export type RealAPIType = Exclude<APIType, "balance" | "random">;
 
 export interface APIEndpoint {
@@ -26,6 +33,8 @@ export interface RoomInfo {
   living: boolean;
   nickname: string;
   sec_uid: string;
+  /** 数字用户 ID（`user_id`），distribution 探针接口需要 */
+  numericUid?: string;
   avatar: string;
   api: RealAPIType;
   // 是否为直播电台

@@ -70,7 +70,7 @@ export interface RecorderCreateOpts<E extends AnyObject = UnknownObject> {
   formatName?: FormatName;
   /** 流编码 */
   codecName?: CodecName;
-  /** 选择使用的api，虎牙支持: auto,web,mp,wup，抖音支持：web,webHTML,mobile,userHTML */
+  /** 选择使用的api，虎牙支持: auto,web,mp,wup，抖音支持：web,webHTML,mobile,userHTML,distribution */
   api?:
     | "auto"
     | "web"
@@ -250,6 +250,8 @@ export interface Recorder<E extends AnyObject = UnknownObject>
     liveTypeDesc?: string;
     // 能否录制(在播 && 普通直播 && 可拿到非加密流)
     canRecord?: boolean;
+    // 数字用户 ID（目前仅抖音 distribution 探针使用）
+    numericUid?: string;
   };
   tempStopIntervalCheck?: boolean;
   timeline?: RecorderTimelineItem[];

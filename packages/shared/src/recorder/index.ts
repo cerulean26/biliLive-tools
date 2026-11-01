@@ -386,7 +386,8 @@ export async function createRecorderManager(appConfig: AppConfig) {
       );
       fs.appendFile(logFilePath, log.text + "\n").catch(() => {});
       return;
-    } else {
+    } else if (log.type === "ffmpeg") {
+      // 非 ffmpeg 类型的日志上面已经写过一次，这里只补 ffmpeg 的，避免重复
       logger.info(`recorder: ${log.text}`);
     }
   });
@@ -419,6 +420,13 @@ export async function createRecorderManager(appConfig: AppConfig) {
         1000 * 60 * 3,
       );
     }
+  });
+  // 数字用户 ID 往往要到检测阶段才能拿到，学到后写回配置，保证重启后首检仍走轻量接口
+  manager.on("RecorderUpdated", ({ recorder, keys }) => {
+    if (!keys.includes("extra")) return;
+    const numericUid = (recorder.extra as { numericUid?: string } | undefined)?.numericUid;
+    if (!numericUid) return;
+    recorderConfig.patchExtra(recorder.id, { numericUid });
   });
   manager.on("error", (error) => {
     logger.error("Manager error", error);
@@ -799,6 +807,7 @@ export async function createRecorderManager(appConfig: AppConfig) {
           channelId: info.id,
           owner: info.owner,
           uid: info.uid,
+          numericUid: info.numericUid,
           avatar: info.avatar,
         };
       }

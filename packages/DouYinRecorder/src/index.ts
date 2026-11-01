@@ -39,6 +39,39 @@ import DouYinDanmaClient from "douyin-danma-listener";
 
 import type { APIType } from "./types.js";
 
+/**
+ * 数字用户 ID（`user_id`）：优先取上次检测回填的，其次取创建录制器时解析并持久化的。
+ * `distribution` 探针接口需要它，取不到时会回落到 web 接口。
+ */
+function getNumericUid(recorder: Recorder): string | undefined {
+  return (
+    recorder.liveInfo?.numericUid ??
+    (recorder.extra as { numericUid?: string } | undefined)?.numericUid
+  );
+}
+
+/**
+ * 学到数字 uid 后写回 `extra`。赋值会触发录制器的 `Updated` 事件，
+ * 由 shared 层落到配置里，重启后第一次检测也能直接走轻量接口。
+ */
+function rememberNumericUid(recorder: Recorder, numericUid?: string) {
+  if (!numericUid) return;
+  const current = (recorder.extra as { numericUid?: string } | undefined)?.numericUid;
+  if (current === numericUid) return;
+  recorder.extra = { ...(recorder.extra ?? {}), numericUid };
+}
+
+/**
+ * distribution 探针的调试日志。仅在开启调试模式（`debugLevel !== "none"`）时输出，
+ * 避免默认配置下每轮轮询都往应用日志里写字。
+ */
+function createProbeLogger(recorder: Recorder) {
+  return (text: string) => {
+    if (!recorder.debugLevel || recorder.debugLevel === "none") return;
+    recorder.emit("DebugLog", { type: "common", text });
+  };
+}
+
 function createRecorder(opts: RecorderCreateOpts): Recorder {
   // 内部实现时，应该只有 proxy 包裹的那一层会使用这个 recorder 标识符，不应该有直接通过
   // 此标志来操作这个对象的地方，不然会跳过 proxy 的拦截。
@@ -71,7 +104,10 @@ function createRecorder(opts: RecorderCreateOpts): Recorder {
       const info = await getInfo(channelId, {
         auth: this.auth,
         uid: this.uid,
+        numericUid: getNumericUid(this),
+        onDebug: createProbeLogger(this),
       });
+      rememberNumericUid(this, info.numericUid);
       return {
         channelId,
         ...info,
@@ -933,6 +969,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
           auth: this.auth,
           api: this.api as APIType,
           uid: this.uid,
+          numericUid: getNumericUid(this),
+          onDebug: createProbeLogger(this),
         }),
     );
     if (shouldStop) {
@@ -950,8 +988,11 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       auth: this.auth,
       api: this.api as APIType,
       uid: this.uid,
+      numericUid: getNumericUid(this),
+      onDebug: createProbeLogger(this),
     });
     this.liveInfo = liveInfo;
+    rememberNumericUid(this, liveInfo.numericUid);
     isLiveRadio = liveInfo.isLiveRadio;
     this.emit("stateChange", { state: "idle" });
   } catch (error) {
@@ -1580,6 +1621,7 @@ export const provider: RecorderProvider<{}> = {
       owner: info.owner,
       avatar: info.avatar,
       uid: info.uid,
+      numericUid: info.numericUid,
     };
   },
 

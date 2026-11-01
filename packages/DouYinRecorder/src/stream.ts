@@ -10,6 +10,10 @@ export async function getInfo(
     auth?: string;
     api?: APIType;
     uid?: string | number;
+    /** 数字用户 ID，用于 distribution 探针 */
+    numericUid?: string;
+    /** 调试日志回调，仅在录制器开启调试模式时由调用方传入 */
+    onDebug?: (text: string) => void;
   },
 ): Promise<{
   living: boolean;
@@ -22,6 +26,8 @@ export async function getInfo(
   cover: string;
   liveId: string;
   uid: string;
+  /** 数字用户 ID（`user_id`），可能由 web 接口回填 */
+  numericUid?: string;
   api: RealAPIType;
   liveStartTime: Date;
   recordStartTime: Date;
@@ -49,6 +55,7 @@ export async function getInfo(
     cover: info.cover,
     liveId: info.liveId,
     uid: info.uid,
+    numericUid: info.numericUid,
     api: info.api,
     liveStartTime: startTime,
     recordStartTime: startTime,
@@ -72,8 +79,8 @@ export async function getStream(
   },
 ) {
   let api = opts.api ?? "web";
-  if (api === "userHTML" || api === "webHTML") {
-    // userHTML 接口只能用于状态检测
+  if (api === "userHTML" || api === "webHTML" || api === "distribution") {
+    // userHTML / webHTML / distribution 接口只能用于状态检测，取流回落到 web
     api = "web";
   } else if (api === "random") {
     api = selectRandomAPI(["userHTML", "webHTML"]);

@@ -176,6 +176,8 @@ export type ResolveChannelResp = {
   channelId: string;
   owner: string;
   uid?: number;
+  /** 平台的数字用户 ID（抖音的 user_id） */
+  numericUid?: string;
   avatar?: string;
 } | null;
 

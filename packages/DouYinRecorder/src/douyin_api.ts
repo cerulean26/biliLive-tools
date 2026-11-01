@@ -139,6 +139,16 @@ export function selectRandomAPI(exclude?: RealAPIType[]): RealAPIType {
 }
 
 /**
+ * 归一化数字用户 ID（`user_id`）。抖音各接口字段名不一致（`user_id` / `id_str` / `uid`），
+ * 且 `distribution` 探针只接受纯数字，所以统一在这里做一次校验。
+ */
+function normalizeNumericUid(value: unknown): string | undefined {
+  if (value == null || value === "") return undefined;
+  const str = String(value);
+  return /^\d+$/.test(str) ? str : undefined;
+}
+
+/**
  * 通过解析用户html页面来获取房间数据
  * @param secUserId
  * @param opts
@@ -252,6 +262,7 @@ async function getRoomInfoByUserWeb(
       isLiveRadio: roomData?.live_type_audio ?? false,
       nickname: userData?.user?.user?.nickname ?? "",
       sec_uid: userData?.user?.user?.secUid ?? "",
+      numericUid: normalizeNumericUid(userData?.user?.user?.uid ?? userData?.user?.user?.id_str),
       avatar: userData?.user?.user?.avatar ?? "",
       api: "userHTML",
       room: {
@@ -317,6 +328,7 @@ async function getRoomInfoByHtml(
       isLiveRadio: isLiveRadio,
       nickname: roomInfo?.anchor?.nickname ?? "",
       sec_uid: roomInfo?.anchor?.sec_uid ?? "",
+      numericUid: normalizeNumericUid(roomInfo?.anchor?.id_str ?? roomInfo?.anchor?.uid),
       avatar: roomInfo?.anchor?.avatar_thumb?.url_list?.[0] ?? "",
       api: "webHTML",
       room: {
@@ -394,6 +406,8 @@ async function getRoomInfoByWeb(
       isLiveRadio: false,
       nickname: "",
       sec_uid: "",
+      // 部分 30003 响应仍带用户信息，能拿到就回填数字 uid，供 distribution 探针使用
+      numericUid: normalizeNumericUid(res.data.data?.user?.id_str),
       avatar: "",
       api: "web",
       room: {
@@ -419,6 +433,7 @@ async function getRoomInfoByWeb(
     nickname: data?.user?.nickname ?? "",
     avatar: data?.user?.avatar_thumb?.url_list?.[0] ?? "",
     sec_uid: data?.user?.sec_uid ?? "",
+    numericUid: normalizeNumericUid(data?.user?.id_str),
     api: "web",
     room: {
       title: room?.title ?? "",
@@ -468,6 +483,7 @@ async function getRoomInfoByMobile(
     isLiveRadio: room?.live_type_audio ?? false,
     nickname: room?.owner?.nickname,
     sec_uid: room?.owner?.sec_uid,
+    numericUid: normalizeNumericUid(room?.owner?.id_str),
     avatar: room?.owner?.avatar_thumb?.url_list?.[0],
     api: "mobile",
     room: {
@@ -479,6 +495,63 @@ async function getRoomInfoByMobile(
   };
 }
 
+const DISTRIBUTION_LIVE_STATUS_URL =
+  "https://live.douyin.com/webcast/distribution/check_user_live_status/";
+
+interface DistributionLiveStatusResp {
+  status_code: number;
+  data?: Array<{
+    user_live?: Array<{
+      live_status?: number;
+      room_id?: number;
+      room_id_str?: string;
+      user_id?: number;
+      user_id_str?: string;
+    }>;
+  }>;
+}
+
+/**
+ * 通过 `webcast/distribution/check_user_live_status` 探测用户是否在播。
+ *
+ * 相比 `webcast/room/web/enter`，该接口更轻量：不需要 ttwid cookie，也不需要 ABogus 签名，
+ * 响应里只有 `live_status` 与 `room_id`，适合轮询阶段做「探针」。
+ *
+ * `live_status` 语义：`1` = 直播中，`2` = 连麦中，两者都算在播；未开播时 `user_live` 为空数组。
+ *
+ * @param userId 数字用户 ID（`user_id`/`uid`），不是直播间号 `web_rid`，也不是 `sec_uid`
+ */
+export async function checkUserLiveStatus(
+  userId: string,
+): Promise<{ living: boolean; roomId?: string; liveStatus?: number }> {
+  const res = await requester.get<DistributionLiveStatusResp>(DISTRIBUTION_LIVE_STATUS_URL, {
+    params: {
+      user_ids: userId,
+      aid: 6383,
+      distribution_scenes: 2,
+    },
+    headers: {
+      Referer: "https://live.douyin.com/",
+    },
+  });
+
+  assert(
+    res.data.status_code === 0,
+    `Unexpected resp, code ${res.data.status_code}, data ${JSON.stringify(res.data.data)}`,
+  );
+
+  const userLive = res.data.data?.[0]?.user_live?.[0];
+  if (!userLive) {
+    return { living: false };
+  }
+
+  return {
+    living: userLive.live_status === 1 || userLive.live_status === 2,
+    roomId: userLive.room_id_str,
+    liveStatus: userLive.live_status,
+  };
+}
+
 export async function getRoomInfo(
   webRoomId: string,
   opts: {
@@ -486,6 +559,10 @@ export async function getRoomInfo(
     doubleScreen?: boolean;
     api?: APIType;
     uid?: string | number;
+    /** 数字用户 ID，用于 distribution 探针；缺省时若 `uid` 是纯数字也会尝试使用 */
+    numericUid?: string;
+    /** 调试日志回调，仅在录制器开启调试模式时由调用方传入 */
+    onDebug?: (text: string) => void;
   } = {},
 ): Promise<{
   living: boolean;
@@ -500,6 +577,8 @@ export async function getRoomInfo(
   cover: string;
   liveId: string;
   uid: string;
+  /** 数字用户 ID（`user_id`），可能由 web 接口回填 */
+  numericUid?: string;
   api: RealAPIType;
 }> {
   let data: RoomInfo;
@@ -508,6 +587,50 @@ export async function getRoomInfo(
   // 如果选择了 random，则随机选择一个可用的接口
   if (api === "random") {
     api = selectRandomAPI();
+  }
+
+  // distribution 只做「是否在播」的轻量探测，拿不到流地址：
+  // 探到未开播直接返回；探到在播（或还没有数字 uid）则回落到 web 取完整信息。
+  if (api === "distribution") {
+    const numericUid =
+      opts.numericUid ??
+      (opts.uid != null && /^\d+$/.test(String(opts.uid)) ? String(opts.uid) : undefined);
+    if (numericUid) {
+      opts.onDebug?.(`distribution 探针：uid=${numericUid}`);
+      let status;
+      try {
+        status = await checkUserLiveStatus(numericUid);
+      } catch (error) {
+        opts.onDebug?.(
+          `distribution 探针失败：${error instanceof Error ? error.message : String(error)}`,
+        );
+        throw error;
+      }
+      opts.onDebug?.(
+        `distribution 探针结果：live=${status.living} liveStatus=${status.liveStatus ?? "-"} roomId=${status.roomId ?? "-"}`,
+      );
+      if (!status.living) {
+        return {
+          living: false,
+          isLiveRadio: false,
+          roomId: webRoomId,
+          owner: "",
+          title: "",
+          streams: [],
+          sources: [],
+          avatar: "",
+          cover: "",
+          liveId: status.roomId ?? "",
+          uid: opts.uid != null ? String(opts.uid) : "",
+          numericUid,
+          api: "distribution",
+        };
+      }
+      opts.onDebug?.("distribution 判定在播，回落 web 获取房间信息");
+    } else {
+      opts.onDebug?.("distribution 探针跳过：缺少数字 uid，回落 web");
+    }
+    api = "web";
   }
 
   if (api === "mobile" || api === "userHTML") {
@@ -543,6 +666,7 @@ export async function getRoomInfo(
       cover: room?.cover ?? "",
       liveId: room?.id_str ?? "",
       uid: data.sec_uid,
+      numericUid: data.numericUid || undefined,
       api: data.api,
     };
   }
@@ -630,6 +754,7 @@ export async function getRoomInfo(
     cover: room.cover,
     liveId: room.id_str,
     uid: data.sec_uid,
+    numericUid: data.numericUid || undefined,
     api: data.api,
   };
 }

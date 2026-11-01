@@ -445,7 +445,7 @@ interface DouyinRecorderConfig extends RecorderCheckConfig {
   /** 是否使用双屏直播流 */
   doubleScreen: boolean;
   /** 接口类型 */
-  api: "web" | "webHTML" | "mobile" | "userHTML" | "balance" | "random";
+  api: "web" | "webHTML" | "mobile" | "userHTML" | "distribution" | "balance" | "random";
 }
 
 interface XhsRecorderConfig extends RecorderCheckConfig {
@@ -554,6 +554,8 @@ export interface Recorder {
     createTimestamp?: number;
     /** B站主播的uid，抖音的sec_uid */
     recorderUid?: number | string;
+    /** 平台的数字用户 ID（抖音的 user_id），供轻量状态探测接口使用 */
+    numericUid?: string;
     /** 头像 */
     avatar?: string;
     lastRecordTime?: number | null;

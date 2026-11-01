@@ -423,6 +423,7 @@ export const douyinApiTypeOptions = [
   { label: "mobile接口", value: "mobile" },
   { label: "直播html解析", value: "webHTML" },
   { label: "用户html解析", value: "userHTML" },
+  { label: "分发接口(轻量)", value: "distribution" },
   { label: "测试：负载均衡", value: "balance" },
 ];
 
@@ -566,6 +567,7 @@ export const textInfo = {
       tip: `不同的接口对应的底层不同，如果哪天用不了，你也可以切切看，mobile和用户html解析接口必须在3.1.0及以后版本使用才能生效，更多区别见文档。<br/>
             mobile接口也许支持电台直播，该接口对IP有要求<br/>
             web接口支持双屏直播参数<br/>
+            分发接口(轻量)只做在播探测，请求更轻、更不容易触发风控；需要主播的数字uid，添加直播间时会自动获取并保存，老房间首次检测会先走一次web再自动补齐<br/>
             PS: mobile看起来更不容易触发风控，直播html接口是真容易触发风控`,
     },
   },

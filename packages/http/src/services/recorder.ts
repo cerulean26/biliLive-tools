@@ -351,6 +351,10 @@ export async function resolve(url: string) {
     createTimestamp: Date.now(),
     avatar: channelInfo.avatar,
   };
+  // 数字用户 ID 需要持久化，保证首次检测就能走轻量接口
+  if (channelInfo.numericUid) {
+    config.extra.numericUid = channelInfo.numericUid;
+  }
 
   // 根据不同平台设置特定配置
   if (channelInfo.providerId === "DouYin") {

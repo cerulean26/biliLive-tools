@@ -64,6 +64,8 @@ export interface RecorderProvider<E extends AnyObject> {
     title: string;
     owner: string;
     uid?: number | string;
+    /** 平台的数字用户 ID（抖音的 user_id），部分轻量接口需要 */
+    numericUid?: string;
     avatar?: string;
   } | null>;
   createRecorder: (

@@ -303,4 +303,12 @@ export default class RecorderConfig {
     Object.assign(item, recorder);
     this.appConfig.set("recorders", recorders);
   }
+  /** 局部更新 extra，避免把运行时派生字段整包写回房间配置 */
+  public patchExtra(id: string, extra: Partial<Recorder["extra"]>) {
+    const recorders = this.appConfig.get("recorders");
+    const item = recorders.find((item) => item.id === id);
+    if (item == null) return;
+    item.extra = { ...(item.extra ?? {}), ...extra };
+    this.appConfig.set("recorders", recorders);
+  }
 }
