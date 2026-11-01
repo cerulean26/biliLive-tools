@@ -229,3 +229,106 @@ describe("shared recorder videoFileCompleted", () => {
     },
   );
 });
+
+/**
+ * 自动录制总开关（`config.recorder.autoRecord`）对检查循环的启停。
+ *
+ * 原实现把 stop 分支写在 `if (autoCheckLiveStatusAndRecord)` 之内，
+ * 而其条件是 `!autoCheckLiveStatusAndRecord`，两者互斥 ⇒ `stopCheckLoop()` 永不可达，
+ * 关闭总开关后循环继续按 checkInterval 轮询并开录。
+ */
+describe("shared recorder 自动录制总开关", () => {
+  type UpdateHandler = (newVal: unknown, oldVal: unknown, key: string | null) => void;
+
+  let updateHandler: UpdateHandler | null = null;
+  let cfgAutoRecord = false;
+
+  const buildAppConfig = () =>
+    ({
+      getAll: () => ({
+        port: 18010,
+        recorder: {
+          savePath: "records",
+          nameRule: "{title}",
+          autoRecord: cfgAutoRecord,
+          saveDanma2DB: false,
+          saveDanmaStats2DB: false,
+          recordRetryImmediately: false,
+          bilibili: {},
+          douyu: {},
+          huya: {},
+          douyin: {},
+          xhs: {},
+          tiktok: {},
+        },
+        notification: {
+          setting: {},
+          taskNotificationType: {},
+        },
+      }),
+      on: vi.fn((event: string, cb: UpdateHandler) => {
+        if (event === "update") updateHandler = cb;
+      }),
+    }) as any;
+
+  // updateRecorderManager 是未被 await 的 async 调用（见 recorder/index.ts 的 appConfig.on 回调），
+  // 需要用宏任务让它在断言前排空。
+  const flushAsync = async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  beforeEach(() => {
+    updateHandler = null;
+    fakeManager.isCheckLoopRunning = false;
+    vi.mocked(fakeManager.startCheckLoop).mockClear();
+    vi.mocked(fakeManager.stopCheckLoop).mockClear();
+  });
+
+  it("运行中把 autoRecord 由 true 改为 false 时应停止检查循环", async () => {
+    cfgAutoRecord = true;
+    await createRecorderManager(buildAppConfig());
+    // 启动时总开关为开 ⇒ 已启动一次
+    expect(fakeManager.startCheckLoop).toHaveBeenCalledTimes(1);
+
+    // 模拟循环正在运行
+    fakeManager.isCheckLoopRunning = true;
+    cfgAutoRecord = false;
+
+    expect(updateHandler).not.toBeNull();
+    updateHandler!({}, {}, "recorder");
+    await flushAsync();
+
+    expect(fakeManager.stopCheckLoop).toHaveBeenCalledTimes(1);
+  });
+
+  it("运行中把 autoRecord 由 false 改为 true 时应启动检查循环", async () => {
+    cfgAutoRecord = false;
+    await createRecorderManager(buildAppConfig());
+    expect(fakeManager.startCheckLoop).not.toHaveBeenCalled();
+
+    fakeManager.isCheckLoopRunning = false;
+    cfgAutoRecord = true;
+
+    expect(updateHandler).not.toBeNull();
+    updateHandler!({}, {}, "recorder");
+    await flushAsync();
+
+    expect(fakeManager.startCheckLoop).toHaveBeenCalledTimes(1);
+  });
+
+  it("循环已在运行且总开关保持开启时不应重复启停", async () => {
+    cfgAutoRecord = true;
+    await createRecorderManager(buildAppConfig());
+    vi.mocked(fakeManager.startCheckLoop).mockClear();
+
+    fakeManager.isCheckLoopRunning = true;
+
+    expect(updateHandler).not.toBeNull();
+    updateHandler!({}, {}, "recorder");
+    await flushAsync();
+
+    expect(fakeManager.startCheckLoop).not.toHaveBeenCalled();
+    expect(fakeManager.stopCheckLoop).not.toHaveBeenCalled();
+  });
+});
