@@ -466,30 +466,45 @@ export async function createRecorderManager(appConfig: AppConfig) {
     }
     const data = recorderConfig.get(recorder.id);
 
-    data?.sendToWebhook &&
-      axios.post(
-        `http://127.0.0.1:${config.port}/webhook/custom`,
-        {
-          event: "FileOpening",
+    if (data?.sendToWebhook) {
+      const webhookUrl = `http://127.0.0.1:${config.port}/webhook/custom`;
+      const payload = {
+        event: "FileOpening",
+        filePath: filename,
+        roomId: recorder.channelId,
+        time: videoStartTime.toISOString(),
+        title: recorder.liveInfo.title,
+        // 抖音接口偶发只给 sec_uid、不给 nickname；空 username 会被 /webhook/custom 拒绝，
+        // 进而导致 FileOpening/FileClosed 全部丢弃、录制不上传。
+        username: resolveWebhookUsername(
+          recorder.liveInfo.owner,
+          data?.remarks,
+          recorder.channelId,
+        ),
+        remarks: data?.remarks,
+        platform: recorder.providerId.toLowerCase(),
+        software: "biliLive-tools",
+      };
+      // 这里原本是裸 `axios.post(...)`，既没 await 也没 catch：失败连一行日志都没有。
+      // 而接收端要求 FileOpening 与 FileClosed 配对才会触发上传，
+      // 丢了 open 就永远配不上对，所以失败必须留痕。
+      // 保持非阻塞（不 await）：接收端变慢时不该拖住录制完成流程。
+      void axios.post(webhookUrl, payload, { proxy: false, timeout: 10000 }).catch((error) => {
+        logger.error("Manager videoFileCreated webhook error", {
+          recorderId: recorder.id,
+          webhookUrl,
           filePath: filename,
-          roomId: recorder.channelId,
-          time: videoStartTime.toISOString(),
-          title: recorder.liveInfo.title,
-          // 抖音接口偶发只给 sec_uid、不给 nickname；空 username 会被 /webhook/custom 拒绝，
-          // 进而导致 FileOpening/FileClosed 全部丢弃、录制不上传。
-          username: resolveWebhookUsername(
-            recorder.liveInfo.owner,
-            data?.remarks,
-            recorder.channelId,
-          ),
-          remarks: data?.remarks,
-          platform: recorder.providerId.toLowerCase(),
-          software: "biliLive-tools",
-        },
-        {
-          proxy: false,
-        },
-      );
+          ...(axios.isAxiosError(error)
+            ? {
+                code: error.code,
+                message: error.message,
+                status: error.response?.status,
+                data: error.response?.data,
+              }
+            : { error }),
+        });
+      });
+    }
 
     await sendRecorderExternalEvent("file_created", {
       filePath: filename,

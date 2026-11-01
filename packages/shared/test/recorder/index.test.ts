@@ -1,8 +1,10 @@
 import { EventEmitter } from "node:events";
 import fs from "fs-extra";
+import axios from "axios";
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { danmaReport } from "../../src/danmu/index.js";
+import logger from "../../src/utils/log.js";
 
 const fakeManager = Object.assign(new EventEmitter(), {
   autoCheckInterval: 0,
@@ -330,5 +332,96 @@ describe("shared recorder 自动录制总开关", () => {
 
     expect(fakeManager.startCheckLoop).not.toHaveBeenCalled();
     expect(fakeManager.stopCheckLoop).not.toHaveBeenCalled();
+  });
+});
+
+describe("shared recorder videoFileCreated webhook", () => {
+  const buildAppConfig = () =>
+    ({
+      getAll: () => ({
+        port: 18010,
+        recorder: {
+          savePath: "records",
+          nameRule: "{title}",
+          autoRecord: false,
+          saveDanma2DB: false,
+          saveDanmaStats2DB: false,
+          recordRetryImmediately: false,
+          bilibili: {},
+          douyu: {},
+          huya: {},
+          douyin: {},
+          xhs: {},
+        },
+        notification: {
+          setting: {},
+          taskNotificationType: {},
+        },
+      }),
+      on: vi.fn(),
+    }) as any;
+
+  const emitVideoFileCreated = () => {
+    fakeManager.emit("videoFileCreated", {
+      recorder: {
+        id: "recorder-1",
+        providerId: "DouYin",
+        channelId: "95126170078",
+        liveInfo: {
+          title: "她又开始直播了",
+          // 主播昵称为空：抖音接口偶发只返回 sec_uid，这就是 2026-10-26 丢文件的那个状态
+          owner: "",
+          liveId: "live-1",
+          liveStartTime: new Date(),
+        },
+      },
+      filename: "C:/records/a.flv",
+      rawFilename: "C:/records/a_PART000.flv",
+    });
+  };
+
+  beforeAll(async () => {
+    ({ createRecorderManager } = await import("../../src/recorder/index.js"));
+  });
+
+  beforeEach(() => {
+    fakeManager.removeAllListeners();
+    getRecorderConfigMock.mockReset();
+    vi.mocked(axios.post).mockReset();
+    vi.mocked(logger.error).mockReset();
+  });
+
+  it("owner 为空时 FileOpening 的 username 回退到备注名", async () => {
+    getRecorderConfigMock.mockReturnValue({ sendToWebhook: true, remarks: "小果冻（京城大师赛）" });
+    vi.mocked(axios.post).mockResolvedValue({} as never);
+
+    await createRecorderManager(buildAppConfig());
+    emitVideoFileCreated();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "http://127.0.0.1:18010/webhook/custom",
+      expect.objectContaining({
+        event: "FileOpening",
+        username: "小果冻（京城大师赛）",
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("webhook 请求失败时记录 error 日志，不能静默丢弃", async () => {
+    getRecorderConfigMock.mockReturnValue({ sendToWebhook: true, remarks: "小果冻（京城大师赛）" });
+    vi.mocked(axios.post).mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:18010"));
+
+    await createRecorderManager(buildAppConfig());
+    emitVideoFileCreated();
+    // 失败在 .catch 里处理，需要多让出几个 tick
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(logger.error).toHaveBeenCalledWith(
+      "Manager videoFileCreated webhook error",
+      expect.objectContaining({ filePath: "C:/records/a.flv" }),
+    );
   });
 });

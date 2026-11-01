@@ -363,10 +363,13 @@ type DouyinUserProfile = {
 /**
  * 从 web 接口响应里取主播资料：`data.user` 优先，缺失字段回退到 `data.data[0].owner`。
  *
- * 实测（2026-10-26，房间 95126170078）：服务端偶发只返回 `user.sec_uid`，
- * `nickname` / `avatar_thumb` 整个字段缺失，导致 `owner` 为空串；
- * 而空 username 会被 `/webhook/custom` 拒绝，录制完成后无法触发上传。
- * 这里只做「字段级回退」，不改变正常响应的取值。
+ * 依据（2026-10-26，房间 95126170078 的日志）：`data` / `data[0]` / `data.user` 三个对象都在，
+ * 但 `user.nickname` 与 `user.avatar_thumb` 缺失，`owner` 落成空串；
+ * 空 username 会被 `/webhook/custom` 拒绝，FileOpening/FileClosed 全丢，录制完成后无法触发上传。
+ *
+ * ⚠️ `data[0].owner` 是否出现**因房间而异**，不是每次都有（2026-11-02 实测：
+ * 95126170078 有且带完整 `nickname`/`sec_uid`/`avatar_thumb`；812195156626 整个字段不存在）。
+ * 所以这是「有就补上」，取不到仍返回空串，真正的保底由 `resolveWebhookUsername` 负责。
  */
 export function pickDouyinProfile(
   data:
