@@ -219,10 +219,21 @@ describe("utils", () => {
       expect(result).toBe("Hello, Alice!");
     });
 
-    it("should handle missing placeholders gracefully", () => {
+    it("未知变量保留原样（旧实现静默替换为空串）", () => {
+      // 拼错变量名时必须在产物里可见，否则保存路径会静默少一段、无从排查
+      const result = formatTemplate("Hello, {nmae}!", { name: "Alice" });
+      expect(result).toBe("Hello, {nmae}!");
+    });
+
+    it("变量存在但值为 null/undefined 时仍输出空串（与拼错区分）", () => {
+      expect(formatTemplate("[{title}]", { title: null })).toBe("[]");
+      expect(formatTemplate("[{title}]", { title: undefined })).toBe("[]");
+    });
+
+    it("位置参数越界时保留原样", () => {
       const template = "Hello, {0} {1}!";
       const result = formatTemplate(template, "Alice");
-      expect(result).toBe("Hello, Alice !");
+      expect(result).toBe("Hello, Alice {1}!");
     });
 
     it("should handle escaped placeholders", () => {

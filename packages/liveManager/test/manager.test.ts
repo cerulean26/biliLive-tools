@@ -504,6 +504,34 @@ describe("RecorderManager", () => {
       expect(path).toBe("Test Provider/Test Owner/Test Title");
     });
 
+    it("模板里拼错的占位符保留原样，不再静默消失", () => {
+      // U-15：旧实现把未知变量替换成空串，拼错 `{title}` 时路径会静默少一段
+      const manager = createRecorderManager({
+        providers: [testProvider],
+        savePathRule: "{platform}/{owner}/{titel}",
+        autoRemoveSystemReservedChars: true,
+      });
+
+      const recorder = manager.addRecorder({
+        id: "test-recorder",
+        providerId: "test",
+        channelId: "test-channel",
+        quality: "highest",
+        streamPriorities: [],
+        sourcePriorities: [],
+      });
+
+      const path = genSavePathFromRule(manager, recorder, {
+        owner: "Test Owner",
+        title: "Test Title",
+        startTime: Date.now(),
+        liveStartTime: new Date(),
+        recordStartTime: new Date(),
+      });
+
+      expect(path).toBe("Test Provider/Test Owner/{titel}");
+    });
+
     it("应该处理包含系统保留字符的路径", () => {
       const manager = createRecorderManager({
         providers: [testProvider],
