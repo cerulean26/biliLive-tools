@@ -33,10 +33,12 @@
               placeholder="请输入文件命名规则"
               clearable
               spellcheck="false"
+              :status="nameRuleTip ? 'error' : undefined"
               @blur="handleNameRuleBlur"
             />
             <n-checkbox v-model:checked="allowEdit" style="margin: 0 10px"></n-checkbox>
             <template #feedback>
+              <div v-if="nameRuleTip" class="name-rule-tip">{{ nameRuleTip }}</div>
               <span
                 v-for="item in titleList"
                 :key="item.value"
@@ -990,6 +992,7 @@ import {
 } from "@renderer/enums/recorder";
 
 import type { AppConfig } from "@biliLive-tools/types";
+import { describeUnknownNameRuleVars } from "@biliLive-tools/shared/nameRule.js";
 
 const config = defineModel<AppConfig>("data", {
   default: () => {},
@@ -1148,6 +1151,17 @@ const handleNameRuleBlur = async () => {
   }
 };
 
+// 变量名拼错不会在录制时报错：`{titel}` 会被原样写进目录名，`<%= titel %>` 则被 ejs
+// 抛错后原文同样落进文件名。所以只能在输入时就提示出来。
+const nameRuleTip = ref("");
+watch(
+  () => config.value?.recorder?.nameRule,
+  (rule) => {
+    nameRuleTip.value = describeUnknownNameRuleVars(rule ?? "");
+  },
+  { immediate: true },
+);
+
 const confirmCookieLoginRisk = async (platform: string, extraRisk?: string) => {
   const [status] = await confirm.warning({
     title: `${platform} 登录提示`,
@@ -1188,6 +1202,14 @@ const douyinLogin = async () => {
 <style scoped lang="less">
 .item {
   display: flex;
+}
+
+.name-rule-tip {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--error-color, #d03050);
 }
 
 .title-var {

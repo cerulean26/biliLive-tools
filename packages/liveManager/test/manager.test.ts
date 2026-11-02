@@ -532,6 +532,70 @@ describe("RecorderManager", () => {
       expect(path).toBe("Test Provider/Test Owner/{titel}");
     });
 
+    it("拼错变量时输出一条日志，便于事后定位", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const manager = createRecorderManager({
+          providers: [testProvider],
+          savePathRule: "{platform}/{owner}/{titel}",
+          autoRemoveSystemReservedChars: true,
+        });
+
+        const recorder = manager.addRecorder({
+          id: "test-recorder",
+          providerId: "test",
+          channelId: "test-channel",
+          quality: "highest",
+          streamPriorities: [],
+          sourcePriorities: [],
+        });
+
+        genSavePathFromRule(manager, recorder, {
+          owner: "Test Owner",
+          title: "Test Title",
+          startTime: Date.now(),
+          liveStartTime: new Date(),
+          recordStartTime: new Date(),
+        });
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("未知变量 titel"));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("规则合法时不输出告警，避免每场录制刷日志", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const manager = createRecorderManager({
+          providers: [testProvider],
+          savePathRule: "{platform}/{owner}/{title}-{ms}",
+          autoRemoveSystemReservedChars: true,
+        });
+
+        const recorder = manager.addRecorder({
+          id: "test-recorder",
+          providerId: "test",
+          channelId: "test-channel",
+          quality: "highest",
+          streamPriorities: [],
+          sourcePriorities: [],
+        });
+
+        genSavePathFromRule(manager, recorder, {
+          owner: "Test Owner",
+          title: "Test Title",
+          startTime: Date.now(),
+          liveStartTime: new Date(),
+          recordStartTime: new Date(),
+        });
+
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it("应该处理包含系统保留字符的路径", () => {
       const manager = createRecorderManager({
         providers: [testProvider],
