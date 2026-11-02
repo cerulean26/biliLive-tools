@@ -223,7 +223,12 @@ export class FFmpegDownloader extends EventEmitter implements IDownloader {
         // @ts-ignore
         this.command.ffmpegProc?.stdin?.write("q");
       }
-
+    } catch (err) {
+      this.emit("DebugLog", { type: "error", text: String(err) });
+    }
+    // 停流命令失败也必须收尾：flush 是写 `</i>` 的唯一入口（见 streamManager.handleVideoCompleted
+    // → xml_stream_controller.flush），跳过它产物就没有闭合标签、整份 XML 无法预览。
+    try {
       await this.streamManager.handleVideoCompleted();
     } catch (err) {
       this.emit("DebugLog", { type: "error", text: String(err) });

@@ -110,6 +110,22 @@ describe("StreamManager", () => {
     });
   });
 
+  // 收尾不能挂在 recordStartTime 上：弹幕可能先于 ffmpeg 启动到达（controller 在构造函数
+  // 就建好、header 已落盘）；若 ffmpeg 一直没输出启动行，跳过 flush 会留下一份没有
+  // `</i>` 的 XML —— 浏览器解析失败、预览完全打不开。
+  it("ffmpeg 从未启动（recordStartTime 为空）时仍 flush 收尾", async () => {
+    streamManager = new StreamManager(getSavePathMock, false, false, "ffmpeg", "ts");
+    vi.spyOn(streamManager, "emit");
+    const controller = streamManager.getExtraDataController()!;
+
+    expect(controller).toBeTruthy();
+    await streamManager.handleVideoCompleted();
+
+    expect(controller.flush).toHaveBeenCalledTimes(1);
+    // 视频没真正开始录，就不该对外声称「文件已完成」
+    expect(streamManager.emit).not.toHaveBeenCalledWith("videoFileCompleted", expect.anything());
+  });
+
   it("should handle video started without segment", async () => {
     streamManager = new StreamManager(getSavePathMock, false, false, "ffmpeg", "ts");
     vi.spyOn(streamManager, "emit");

@@ -267,7 +267,11 @@ export class BililiveDownloader extends EventEmitter implements IDownloader {
     this.timeoutChecker?.stop();
     try {
       this.command.stop();
-
+    } catch (err) {
+      this.emit("DebugLog", { type: "error", text: String(err) });
+    }
+    // 停流命令失败也必须收尾：flush 是写 `</i>` 的唯一入口，跳过它产物就缺闭合标签。
+    try {
       await this.streamManager.handleVideoCompleted();
     } catch (err) {
       this.emit("DebugLog", { type: "error", text: String(err) });

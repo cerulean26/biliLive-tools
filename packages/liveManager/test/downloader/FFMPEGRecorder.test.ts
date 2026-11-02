@@ -307,6 +307,56 @@ describe("FFmpegDownloader", () => {
       expect(mockFFMPEGBuilder.ffmpegProc.stdin.write).toHaveBeenCalledWith("q");
     });
 
+    // 停流命令失败不能连带跳过收尾：flush 是写 `</i>` 的唯一入口，跳过就产出缺闭合
+    // 标签的 XML（浏览器解析失败、整份预览打不开）。
+    it("发送 q 抛异常时仍执行 handleVideoCompleted", async () => {
+      mockStreamManager.videoFilePath = "/test/path/video.mp4";
+      mockFFMPEGBuilder.ffmpegProc.stdin.write.mockImplementation(() => {
+        throw new Error("write EPIPE");
+      });
+
+      const recorder = new FFmpegDownloader(
+        {
+          url: "https://example.com/stream.flv",
+          getSavePath: vi.fn().mockReturnValue("/test/path/video"),
+          segment: 0,
+          outputOptions: ["-c:v", "copy"],
+          videoFormat: "mp4",
+          formatName: "ts",
+        },
+        mockOnEnd,
+        mockOnUpdateLiveInfo,
+      );
+
+      await recorder.stop();
+
+      expect(mockStreamManager.handleVideoCompleted).toHaveBeenCalledTimes(1);
+    });
+
+    it("kill 抛异常时仍执行 handleVideoCompleted", async () => {
+      mockStreamManager.videoFilePath = "/test/path/video.ts";
+      mockFFMPEGBuilder.kill.mockImplementation(() => {
+        throw new Error("kill failed");
+      });
+
+      const recorder = new FFmpegDownloader(
+        {
+          url: "https://example.com/stream.flv",
+          getSavePath: vi.fn().mockReturnValue("/test/path/video"),
+          segment: 0,
+          outputOptions: ["-c:v", "copy"],
+          videoFormat: "ts",
+          formatName: "ts",
+        },
+        mockOnEnd,
+        mockOnUpdateLiveInfo,
+      );
+
+      await recorder.stop();
+
+      expect(mockStreamManager.handleVideoCompleted).toHaveBeenCalledTimes(1);
+    });
+
     describe("buildOutputOptions method", () => {
       it("should include custom ffmpegOutputOptions", () => {
         const customOptions = ["-preset", "ultrafast", "-crf", "23"];

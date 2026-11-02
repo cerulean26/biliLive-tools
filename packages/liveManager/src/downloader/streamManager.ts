@@ -263,10 +263,14 @@ export class StreamManager extends EventEmitter {
       if (this.segment) {
         await this.segment.handleSegmentEnd();
       } else {
+        const stats = this.extraDataController?.getStats();
+        const extraDataController = this.getExtraDataController();
+        // 收尾（flush 写 `</i>` 与 pk_users）不能挂在 recordStartTime 上：弹幕可能先于
+        // ffmpeg 启动到达（controller 在构造函数就已创建、header 已落盘），若 ffmpeg 一直
+        // 没输出启动行，原判断会整段跳过 flush，留下一份没有闭合标签的 XML ——
+        // 浏览器解析失败、预览完全打不开（实测 Chrome 渲染该文件输出 0 字节）。
+        await extraDataController?.flush();
         if (this.recordStartTime) {
-          const stats = this.extraDataController?.getStats();
-          const extraDataController = this.getExtraDataController();
-          await extraDataController?.flush();
           this.emit("videoFileCompleted", {
             filename: this.videoFilePath,
             stats: stats,
