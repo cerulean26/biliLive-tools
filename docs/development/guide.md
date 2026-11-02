@@ -65,6 +65,21 @@ pnpm run install:bin
 
 如果二进制依赖安装失败或不支持你的平台，请参考 `scripts\install-bin.js` 文件中进行下载
 
+`install-bin.js` **默认直连 GitHub**。这些二进制会随应用分发，而脚本不做 hash 校验，
+所以默认不经过任何第三方中转。国内网络确实需要加速时，用环境变量显式指定代理：
+
+```bash
+BILILIVE_TOOLS_GITHUB_PROXY=https://v6.gh-proxy.org/ pnpm run install:bin
+```
+
+Windows PowerShell：
+
+```powershell
+$env:BILILIVE_TOOLS_GITHUB_PROXY = "https://v6.gh-proxy.org/"; pnpm run install:bin
+```
+
+使用代理时脚本会在开头打印一行提示。注意代理能看到并篡改下载内容，只在你信任它时使用。
+
 创建 `packages\app\resources\bin` 目录，放入以下文件：
 
 - **DanmukuFactory**：[v2.1.2](https://github.com/renmu123/DanmakuFactory)

@@ -5,8 +5,16 @@ import download from "download";
 import { SingleBar } from "cli-progress";
 import JSZip from "jszip";
 
-// GitHub 加速代理，留空则不使用代理
-const GITHUB_PROXY = "https://v6.gh-proxy.org/";
+import { safeJoin } from "./safeJoin.js";
+
+// GitHub 加速代理，默认不用。
+//
+// 这里下载的是**会随应用分发的可执行文件**，而且全程没有 hash / 签名校验：
+// 走第三方中转等于把「最终跑在用户机器上的二进制」交给一个不相干的服务器，
+// 它能读、也能改。因此默认直连（与上游一致），需要加速时显式开启：
+//
+//   BILILIVE_TOOLS_GITHUB_PROXY=https://v6.gh-proxy.org/ pnpm run install:bin
+const GITHUB_PROXY = process.env.BILILIVE_TOOLS_GITHUB_PROXY ?? "";
 
 function proxyUrl(url) {
   if (!GITHUB_PROXY) return url;
@@ -21,7 +29,8 @@ async function unzip(zipFile, destination) {
       const file = data.files[filename];
       if (!file.dir) {
         const content = await file.async("nodebuffer");
-        const filePath = path.join(destination, filename);
+        // 先校验再落盘：即使包内混入越界条目，也不会写出任何东西
+        const filePath = safeJoin(destination, filename);
         fs.ensureDirSync(path.dirname(filePath));
         fs.writeFileSync(filePath, content);
         if (process.platform === "linux" || process.platform === "darwin") {
@@ -199,6 +208,13 @@ async function downloadBaseBinary() {
 }
 
 async function downloadBin() {
+  // 用了代理就要说出来：这是安全相关行为，不该静默发生
+  if (GITHUB_PROXY) {
+    console.warn(`[install-bin] 正在经第三方代理下载：${GITHUB_PROXY}`);
+    console.warn(
+      "[install-bin] 代理可读取并篡改下载内容，本脚本不做 hash 校验；仅在信任该代理时使用",
+    );
+  }
   await downloadBaseBinary();
   await downloadMesio();
   await downloadBililiveRecorder();
