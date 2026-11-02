@@ -378,7 +378,7 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
   /**
    * 样式表护栏：分组渲染发生在 XSL 层（本仓库无 XSLT 处理器可用，无法执行验证），
    * 所以这里断言**产出的样式表里确实带着分组定义**。
-   * 局限：只能证明分组未被删掉，不能证明渲染结果正确 —— 后者靠人工在浏览器里核对。
+   * 局限：只能证明分组未被删掉，不能证明渲染结果正确 —— 后者靠 Chrome 无头手动核对。
    */
   it("产出的样式表含按 battle_id 分组的定义（防误删）", async () => {
     ctrl.addMessage({ ...pkMessage(Date.now(), ["111"]), battleId: "b-1" });
@@ -389,7 +389,17 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
     const end = content.indexOf("</RecorderXmlStyle>") + "</RecorderXmlStyle>".length;
     const style = content.slice(start, end);
 
-    expect(style).toContain('key name="pkByBattle" match="pk" use="@battle_id"');
-    expect(style).toContain("key('pkByBattle',@battle_id)");
+    // `string()` 不可省：`use` 求值成**空节点集**时该节点根本不进索引，缺 battle_id 的场次
+    // 会整场从预览里消失（实测：全部缺失 ⇒ 0 场次 / 0 张表，而非并成一张）。
+    expect(style).toContain('key name="pkByBattle" match="pk" use="string(@battle_id)"');
+    expect(style).toContain("key('pkByBattle',string(@battle_id))");
+
+    // 团队列的 th / td 必须同源：都读组级 `$hasTeam`。
+    // 曾用 `player/@team_rank`（代表节点=首帧）配 `../player/@team_rank`（本帧），
+    // 接口偶发缺字段时表头 5 列而数据行 7 个 td，整表右移。
+    expect(style).not.toContain('test="player/@team_rank"');
+    expect(style).not.toContain('test="../player/@team_rank"');
+    expect(style).toContain('select="$pkRows/player/@team_rank"');
+    expect(style.match(/test="\$hasTeam"/g) ?? []).toHaveLength(2);
   });
 });
