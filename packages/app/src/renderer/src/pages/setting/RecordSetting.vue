@@ -710,7 +710,8 @@
           <h3>调试</h3>
           <div class="disabled-hint">
             以下转储用于排查问题，产物写在视频同目录，<b>不会被自动清理</b>，排查完请手动删除。环境变量
-            BILILIVE_TOOLS_*_RAW_LOG=1 仍可强制开启（设置页与变量取或）
+            BILILIVE_TOOLS_*_RAW_LOG=1 仍可强制开启（设置页与变量取或）。<br />
+            四项都依赖弹幕通道，关闭「弹幕录制」后收不到任何消息，故一并置灰。
           </div>
           <n-form-item
             :class="{

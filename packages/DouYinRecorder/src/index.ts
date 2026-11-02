@@ -273,6 +273,15 @@ const RAW_LOG_ENV_KEYS = {
 
 export type RawLogKind = keyof typeof RAW_LOG_ENV_KEYS;
 
+/**
+ * 转储回执的输出通道。
+ *
+ * 录制会话里注入 `this.emit("DebugLog", …)`：manager 会把它转成 `RecorderDebugLog`，
+ * 由 `shared/src/recorder/index.ts` 写进 main.log。**不能只依赖 console.log** —— 打包版
+ * 从桌面启动时没有控制台，console 输出不会进任何日志文件，开关是否生效将无从判断。
+ */
+export type RawLogReporter = (text: string) => void;
+
 /** 读取单路转储开关（`env` 参数只为便于测试，默认即真实 `process.env`） */
 export function isRawLogEnabled(kind: RawLogKind, env: NodeJS.ProcessEnv = process.env): boolean {
   return env[RAW_LOG_ENV_KEYS[kind]] === "1";
@@ -331,17 +340,23 @@ export function resolveRawLogSwitches(
  * @param suffix 文件名后缀：`${videoPath}_${suffix}_raw.jsonl`
  * @param label 告警前缀（如 `roomRawLog`），用于从日志区分是哪一路转储
  * @param enabled 关闭时返回空操作（连文件都不创建）
+ * @param report 回执输出通道。录制会话注入 `DebugLog` 转成 `RecorderDebugLog` 写进
+ *   main.log；打包版没有控制台，只用 `console.log` 时这些回执谁也看不到。
  */
 function createJsonlRawLogger(
   suffix: string,
   label: string,
   enabled: boolean,
+  report?: RawLogReporter,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
   if (!enabled) return async () => {};
 
+  const log = (text: string) => (report ? report(text) : console.log(text));
+  const warn = (text: string) => (report ? report(text) : console.warn(text));
+
   // 开关在读**环境变量**时是静默的：没这行日志，「环境变量没传到该进程」与
   // 「传到了但这段时间一条消息都没有」两种情况在日志里都是空白，无法区分。
-  console.log(`[${label}] 转储已启用（首条消息到来时才创建文件）`);
+  log(`[${label}] 转储已启用（首条消息到来时才创建文件）`);
 
   let path: string | null = null;
   let ready: Promise<void> | null = null;
@@ -360,19 +375,19 @@ function createJsonlRawLogger(
       // 只在**创建成功**后才报「已启用」：光看开关状态没意义，用户要的是
       // 「到底写没写、写到哪」——没有这行时，未启用与「启用了但一条消息都没来」
       // 在日志里完全无法区分（排查时只能靠猜环境变量）。
-      if (isNewTarget) console.log(`[${label}] 转储已启用 → ${target}`);
+      if (isNewTarget) log(`[${label}] 转储已启用 → ${target}`);
     } catch (err) {
       // 创建失败：复位状态，允许下次重建
       path = null;
       ready = null;
-      console.warn(`[${label}] 创建失败: ${(err as Error)?.message ?? err}`);
+      warn(`[${label}] 创建失败: ${(err as Error)?.message ?? err}`);
       return;
     }
     try {
       const line = JSON.stringify({ tag, at: Date.now(), payload }, longSafeReplacer) + "\n";
       await fs.promises.appendFile(target, line, "utf-8");
     } catch (err) {
-      console.warn(`[${label}] 写入失败: ${(err as Error)?.message ?? err}`);
+      warn(`[${label}] 写入失败: ${(err as Error)?.message ?? err}`);
     }
   };
 }
@@ -405,8 +420,9 @@ function createJsonlRawLogger(
  */
 export function createPkRawLogger(
   enabled: boolean = isRawLogEnabled("pk"),
+  report?: RawLogReporter,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("pk", "pkRawLog", enabled);
+  return createJsonlRawLogger("pk", "pkRawLog", enabled, report);
 }
 
 /**
@@ -425,8 +441,9 @@ export function createPkRawLogger(
  */
 export function createRoomRawLogger(
   enabled: boolean = isRawLogEnabled("room"),
+  report?: RawLogReporter,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("room", "roomRawLog", enabled);
+  return createJsonlRawLogger("room", "roomRawLog", enabled, report);
 }
 
 /**
@@ -452,8 +469,9 @@ export function createRoomRawLogger(
  */
 export function createRankRawLogger(
   enabled: boolean = isRawLogEnabled("rank"),
+  report?: RawLogReporter,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("rank", "rankRawLog", enabled);
+  return createJsonlRawLogger("rank", "rankRawLog", enabled, report);
 }
 
 /**
@@ -473,8 +491,9 @@ export function createRankRawLogger(
  */
 export function createGiftRawLogger(
   enabled: boolean = isRawLogEnabled("gift"),
+  report?: RawLogReporter,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("gift", "giftRawLog", enabled);
+  return createJsonlRawLogger("gift", "giftRawLog", enabled, report);
 }
 
 /**
@@ -1231,18 +1250,22 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     rank: this.rawLogRank,
     gift: this.rawLogGift,
   });
+  // 转储回执统一走 DebugLog → RecorderDebugLog → main.log：打包版没有控制台，
+  // 只写 console 的话「开关开没开、写到哪」在用户机器上完全不可见。
+  const reportRawLog: RawLogReporter = (text) => this.emit("DebugLog", { type: "rawLog", text });
+
   const disabledRawLogHint = describeDisabledRawLogs(rawLogSwitches);
-  if (disabledRawLogHint) console.log(disabledRawLogHint);
+  if (disabledRawLogHint) reportRawLog(disabledRawLogHint);
 
   // PK 原始日志写入器：**每个录制会话一个实例**，状态随会话创建、不跨会话复用。
   // 早期实现是模块级单例，导致第 2 次录制/另一房间写进第 1 次录制的文件（跨会话串台）。
-  const appendPkRawLog = createPkRawLogger(rawLogSwitches.pk);
+  const appendPkRawLog = createPkRawLogger(rawLogSwitches.pk, reportRawLog);
   // 人数消息转储：默认关闭，设 BILILIVE_TOOLS_ROOM_RAW_LOG=1 才写 _room_raw.jsonl
-  const appendRoomRawLog = createRoomRawLogger(rawLogSwitches.room);
+  const appendRoomRawLog = createRoomRawLogger(rawLogSwitches.room, reportRawLog);
   // 贡献榜消息转储：默认关闭，设 BILILIVE_TOOLS_RANK_RAW_LOG=1 才写 _rank_raw.jsonl
-  const appendRankRawLog = createRankRawLogger(rawLogSwitches.rank);
+  const appendRankRawLog = createRankRawLogger(rawLogSwitches.rank, reportRawLog);
   // 礼物原始消息转储（临时调试，与 PK 转储独立）：确认 gift.image 下发了哪些字段。
-  const appendGiftRawLog = createGiftRawLogger(rawLogSwitches.gift);
+  const appendGiftRawLog = createGiftRawLogger(rawLogSwitches.gift, reportRawLog);
 
   client.on("linkMicBattle", (msg) => {
     // user_infos 是 map<int64,...>，protobufjs 把 int64 键转成不可读哈希串；

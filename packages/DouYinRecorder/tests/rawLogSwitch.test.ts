@@ -1,8 +1,12 @@
 import fs from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { describe, it, expect } from "vitest";
 
 import {
+  createPkRawLogger,
   describeDisabledRawLogs,
   isRawLogEnabled,
   resolveRawLogSwitches,
@@ -142,15 +146,21 @@ describe("resolveRawLogSwitches:: 设置页开关与环境变量取或", () => {
 describe("checkLiveStatusAndRecord 的接线", () => {
   const src = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 
-  it("全关提示确实被打印", () => {
-    expect(src).toContain("if (disabledRawLogHint) console.log(disabledRawLogHint);");
+  it("全关提示走 DebugLog 通道（console.log 在打包版没有任何出口）", () => {
+    expect(src).toContain("if (disabledRawLogHint) reportRawLog(disabledRawLogHint);");
+    expect(src).toContain('this.emit("DebugLog", { type: "rawLog", text })');
+    expect(src).not.toContain("console.log(disabledRawLogHint)");
   });
 
-  it("四路写入器接收同一份开关值（不再各自读 env）", () => {
-    expect(src).toContain("createPkRawLogger(rawLogSwitches.pk)");
-    expect(src).toContain("createRoomRawLogger(rawLogSwitches.room)");
-    expect(src).toContain("createRankRawLogger(rawLogSwitches.rank)");
-    expect(src).toContain("createGiftRawLogger(rawLogSwitches.gift)");
+  it("四路写入器接收同一份开关值与同一回执通道", () => {
+    for (const call of [
+      "createPkRawLogger(rawLogSwitches.pk, reportRawLog)",
+      "createRoomRawLogger(rawLogSwitches.room, reportRawLog)",
+      "createRankRawLogger(rawLogSwitches.rank, reportRawLog)",
+      "createGiftRawLogger(rawLogSwitches.gift, reportRawLog)",
+    ]) {
+      expect(src).toContain(call);
+    }
   });
 
   it("开关值来自 resolveRawLogSwitches，且把四个配置项都传进去", () => {
@@ -158,5 +168,35 @@ describe("checkLiveStatusAndRecord 的接线", () => {
     for (const field of ["rawLogPk", "rawLogRoom", "rawLogRank", "rawLogGift"]) {
       expect(src).toContain(`this.${field}`);
     }
+  });
+});
+
+/**
+ * 正向回执：用户勾了开关、录完一场，必须有地方能确认「确实开起来了、写到哪」。
+ *
+ * 早期两条回执只走 console.log，打包版（无控制台、stdout 不落盘）里等于没有，
+ * 因此这里锁住「回执由调用方注入的通道输出」这一契约。
+ */
+describe("回执通道（注入的 reporter）", () => {
+  it("开启后立刻回报「已启用」，首条消息落盘后再回报具体路径", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rawlog-report-"));
+    const lines: string[] = [];
+    const append = createPkRawLogger(true, (text) => lines.push(text));
+
+    // 不需要等消息：会话一开始就能确认开关生效
+    expect(lines.some((l) => l.includes("转储已启用（首条消息到来时才创建文件）"))).toBe(true);
+
+    const videoPath = join(dir, "v");
+    await append(videoPath, "pk", { n: 1 });
+
+    expect(lines.some((l) => l.includes(`转储已启用 → ${videoPath}_pk_raw.jsonl`))).toBe(true);
+
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it("关闭时不产生任何回执", () => {
+    const lines: string[] = [];
+    createPkRawLogger(false, (text) => lines.push(text));
+    expect(lines).toEqual([]);
   });
 });
