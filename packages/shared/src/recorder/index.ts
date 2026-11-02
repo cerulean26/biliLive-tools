@@ -343,10 +343,14 @@ export async function createRecorderManager(appConfig: AppConfig) {
     // 更新每个平台的检查配置
     manager.providerCheckConfig = managerOptions.providerCheckConfig;
 
-    if (autoCheckLiveStatusAndRecord && !manager.isCheckLoopRunning) {
-      manager.startCheckLoop();
-    } else if (!autoCheckLiveStatusAndRecord && manager.isCheckLoopRunning) {
-      manager.stopCheckLoop();
+    if (autoCheckLiveStatusAndRecord) {
+      if (autoCheckLiveStatusAndRecord && !manager.isCheckLoopRunning) {
+        manager.startCheckLoop();
+      }
+
+      if (!autoCheckLiveStatusAndRecord && manager.isCheckLoopRunning) {
+        manager.stopCheckLoop();
+      }
     }
 
     for (const recorderOpts of recorderConfig.list()) {
