@@ -54,12 +54,64 @@ export const parseXmlFile = async (input: string, parseRaw = false) => {
 /**
  * 解析弹幕数据为对象
  */
+const toArray = <T>(value: T | T[] | null | undefined): T[] => {
+  if (value == null) return [];
+  return Array.isArray(value) ? value : [value];
+};
+
+/** 抖音新增节点（PK / 在线人数 / 贡献榜 / 礼物图标）的原始形态。 */
+export interface XmlExtras {
+  /** 内嵌样式表原文；源文件没有时是 `null`（调用方回退到内置旧版）。 */
+  style: string | null;
+  styleTag: "RecorderXmlStyle" | "BililiveRecorderXmlStyle" | null;
+  gi: any[];
+  room: any[];
+  rank: any[];
+  rankUsers: any[];
+  pk: any[];
+  pkUsers: any[];
+}
+
+/**
+ * 取根节点下的新增节点（纯函数）。
+ *
+ * 只从 `<i>` 直接取，不复用 `traversalObject`：那会递归进 `<rank>`/`<pk>`，
+ * 把子节点里的 `u`/`user` 也当成顶层结果，造成映射表串味。
+ */
+export function parseXmlExtras(jObj: any): XmlExtras {
+  const root = jObj?.i ?? jObj ?? {};
+  const hasRecorder = root.RecorderXmlStyle != null;
+  const hasBili = root.BililiveRecorderXmlStyle != null;
+  const style = hasRecorder
+    ? root.RecorderXmlStyle
+    : hasBili
+      ? root.BililiveRecorderXmlStyle
+      : null;
+  return {
+    style: typeof style === "string" ? style : null,
+    styleTag: hasRecorder ? "RecorderXmlStyle" : hasBili ? "BililiveRecorderXmlStyle" : null,
+    gi: toArray(root.gi),
+    room: toArray(root.room),
+    // `<rank>` 里嵌 `<u>`、`<pk>` 里嵌 `<player>`：解析结果里子节点可能是单个对象，
+    // 统一成数组，否则重建时 `<u>` 只有一条会被写成对象（属性错位）。
+    rank: toArray(root.rank).map((item: any) => ({ ...item, u: toArray(item?.u) })),
+    rankUsers: toArray(root.rank_users).flatMap((item: any) => toArray(item?.user)),
+    pk: toArray(root.pk).map((item: any) => ({ ...item, player: toArray(item?.player) })),
+    pkUsers: toArray(root.pk_users).flatMap((item: any) => toArray(item?.user)),
+  };
+}
+
 export const parseXmlObj = async (XMLdata: string, parseRaw: boolean = false) => {
   const parser = new XMLParser({
     ignoreAttributes: parseRaw ? false : ["raw"],
     parseTagValue: false,
+    // 内嵌样式表必须原样保留：一旦被解析成对象树再重建，缩进与空标签形态都会变，
+    // 合并产物就与录制器写出的不一致。与 `generateMergedXmlContent` 的 builder 端对应。
+    stopNodes: ["i.RecorderXmlStyle", "i.BililiveRecorderXmlStyle"],
     isArray: (name) => {
       if (["d", "gift", "guard", "sc"].includes(name)) return true;
+      // 抖音新增节点统一按数组返回，避免「只有 1 条时是对象、多条时是数组」两种形态
+      if (["room", "rank", "pk", "u", "user", "player"].includes(name)) return true;
       return false;
     },
   });
@@ -82,7 +134,7 @@ export const parseXmlObj = async (XMLdata: string, parseRaw: boolean = false) =>
     }
   });
 
-  return { jObj, danmuku, sc, guard, gift };
+  return { jObj, danmuku, sc, guard, gift, extras: parseXmlExtras(jObj) };
 };
 
 export const parseMetadata = async (input: string) => {

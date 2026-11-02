@@ -16,7 +16,7 @@ import { DanmakuFactory } from "../danmu/danmakuFactory.js";
 import { generateDanmakuImage } from "../danmu/hotProgress.js";
 import { DanmuTask, taskQueue } from "./task.js";
 import { convertImage2Video, readVideoMeta, getBinPath, parseMeta } from "./video.js";
-import { parseXmlFile } from "../danmu/index.js";
+import { parseXmlFile, type XmlExtras } from "../danmu/index.js";
 import { XMLBuilder } from "fast-xml-parser";
 
 import type { DanmuConfig, DanmaOptions, HotProgressOptions } from "@biliLive-tools/types";
@@ -212,7 +212,7 @@ const parseXmlMetadata = async (
  * @returns
  */
 const genProcessedXml = async (input: string, output: string, filterFunction: string) => {
-  const { jObj, danmuku, sc, guard, gift } = await parseXmlFile(input, true);
+  const { jObj, danmuku, sc, guard, gift, extras } = await parseXmlFile(input, true);
   const metadata = await parseXmlMetadata(jObj, { danmaFilePath: input });
   const events = [
     ...createXmlEvents(danmuku, "danmu"),
@@ -221,12 +221,15 @@ const genProcessedXml = async (input: string, output: string, filterFunction: st
     ...createXmlEvents(gift, "gift"),
   ];
   const processedBuckets = processXmlItems(events, filterFunction);
+  // 自定义函数只作用于 4 类弹幕；PK / 人数 / 贡献榜原样带过来，否则「处理一下弹幕」
+  // 会把这些新节点整块丢掉。
   const xmlData = generateMergedXmlContent(
     processedBuckets.danmu as unknown as DanmuItem[],
     processedBuckets.gift,
     processedBuckets.sc,
     processedBuckets.guard,
     metadata,
+    extras,
   );
   await fs.writeFile(output, xmlData);
   return output;
@@ -456,6 +459,7 @@ interface VideoDataItem {
   sc: CommonItem[];
   guard: CommonItem[];
   gift: CommonItem[];
+  extras: XmlExtras;
 }
 
 /**
@@ -506,6 +510,9 @@ const RECORDER_XML_STYLE = `<z:stylesheet version="1.0" id="s" xml:id="s" xmlns:
 
 /**
  * 生成合并后的XML内容（纯函数）
+ *
+ * @param extras 抖音新增节点（PK / 在线人数 / 贡献榜 / 礼物图标）与源文件的样式表。
+ *   缺省时行为与旧版一致：只输出 4 类弹幕节点，样式表用内置旧版。
  */
 export function generateMergedXmlContent(
   mergedDanmuku: DanmuItem[],
@@ -513,10 +520,16 @@ export function generateMergedXmlContent(
   mergedSc: CommonItem[],
   mergedGuard: CommonItem[],
   metadata: Record<string, any> | null = null,
+  extras: XmlExtras | null = null,
 ): string {
-  const styleTag = metadata?.BililiveRecorderVersion
-    ? "BililiveRecorderXmlStyle"
-    : "RecorderXmlStyle";
+  // 样式表**跟着源文件走**：合并的是同一场直播的分段，样式表版本一致；只有当源文件
+  // 没有内嵌样式表（外部生成的 XML）时才回退到内置旧版。这样录制器升级样式后，
+  // 合并产物不会被打回旧版（旧实现硬编码内置常量，新节点因此全部不显示）。
+  const styleTag =
+    extras?.styleTag ??
+    (metadata?.BililiveRecorderVersion ? "BililiveRecorderXmlStyle" : "RecorderXmlStyle");
+  const styleContent = extras?.style ?? RECORDER_XML_STYLE;
+
   const builder = new XMLBuilder({
     ignoreAttributes: false,
     attributeNamePrefix: "@_",
@@ -530,16 +543,38 @@ export function generateMergedXmlContent(
     i: {
       metadata,
       BililiveRecorderVersion: BililiveRecorderVersion,
-      [styleTag]: RECORDER_XML_STYLE,
+      [styleTag]: styleContent,
+      // 礼物图标表要先于 gift 出现：XSL 查表时按 ID 索引，顺序不影响，但可读性更好
+      ...(extras?.gi?.length ? { gi: extras.gi } : {}),
       d: mergedDanmuku,
       gift: mergedGift,
       sc: mergedSc,
       guard: mergedGuard,
+      ...(extras?.room?.length ? { room: extras.room } : {}),
+      ...(extras?.rank?.length ? { rank: extras.rank } : {}),
+      ...(extras?.pk?.length ? { pk: extras.pk } : {}),
+      ...(extras?.rankUsers?.length ? { rank_users: { user: extras.rankUsers } } : {}),
+      ...(extras?.pkUsers?.length ? { pk_users: { user: extras.pkUsers } } : {}),
     },
   });
 
   return `<?xml version="1.0" encoding="utf-8"?>\n<?xml-stylesheet type="text/xsl" href="#s"?>\n${xmlContent}`;
 }
+
+/** 映射表按主键去重：合并多个分段时同一个礼物/用户会重复出现。 */
+const dedupeByKey = <T>(items: T[], keyOf: (item: T) => unknown): T[] => {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of items) {
+    const key = keyOf(item);
+    if (typeof key === "string" && key !== "") {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    out.push(item);
+  }
+  return out;
+};
 
 /**
  * 根据视频合并xml弹幕
@@ -583,7 +618,7 @@ export const mergeXml = async (
     }
 
     // 解析XML文件
-    const { jObj, danmuku, sc, guard, gift } = await parseXmlFile(file.danmakuPath, true);
+    const { jObj, danmuku, sc, guard, gift, extras } = await parseXmlFile(file.danmakuPath, true);
 
     const metadata = await parseXmlMetadata(jObj, {
       videoFilePath: file.videoPath,
@@ -599,6 +634,7 @@ export const mergeXml = async (
       sc: sc || [],
       guard: guard || [],
       gift: gift || [],
+      extras,
     });
 
     cumulativeDuration += duration;
@@ -610,6 +646,17 @@ export const mergeXml = async (
   const mergedGuard: CommonItem[] = [];
   const mergedGift: CommonItem[] = [];
 
+  const mergedExtras: XmlExtras = {
+    style: null,
+    styleTag: null,
+    gi: [],
+    room: [],
+    rank: [],
+    rankUsers: [],
+    pk: [],
+    pkUsers: [],
+  };
+
   const metadata = options.saveMeta ? videoData[0]?.meta : null;
 
   for (const data of videoData) {
@@ -620,7 +667,32 @@ export const mergeXml = async (
     mergedSc.push(...processDanmuOffset(data.sc, data.videoDuration, data.startOffset));
     mergedGuard.push(...processDanmuOffset(data.guard, data.videoDuration, data.startOffset));
     mergedGift.push(...processDanmuOffset(data.gift, data.videoDuration, data.startOffset));
+
+    // 新节点：时间序列（room/rank/pk）按 `@ts` 做偏移，与弹幕同一口径；
+    // `pk/@timestamp` 是绝对毫秒（真实发生时刻），不偏移。
+    const { extras } = data;
+    mergedExtras.room.push(
+      ...processDanmuOffset(extras.room, data.videoDuration, data.startOffset),
+    );
+    mergedExtras.rank.push(
+      ...processDanmuOffset(extras.rank, data.videoDuration, data.startOffset),
+    );
+    mergedExtras.pk.push(...processDanmuOffset(extras.pk, data.videoDuration, data.startOffset));
+    mergedExtras.gi.push(...extras.gi);
+    mergedExtras.rankUsers.push(...extras.rankUsers);
+    mergedExtras.pkUsers.push(...extras.pkUsers);
+
+    // 样式表取第一份有内嵌样式表的源文件
+    if (!mergedExtras.style && extras.style) {
+      mergedExtras.style = extras.style;
+      mergedExtras.styleTag = extras.styleTag;
+    }
   }
+
+  // 映射表去重：同一礼物/用户在多个分段里会重复出现
+  mergedExtras.gi = dedupeByKey(mergedExtras.gi, (item) => item?.["@_i"]);
+  mergedExtras.rankUsers = dedupeByKey(mergedExtras.rankUsers, (item) => item?.["@_uid"]);
+  mergedExtras.pkUsers = dedupeByKey(mergedExtras.pkUsers, (item) => item?.["@_uid"]);
 
   // 生成XML内容
   const xmlContent = generateMergedXmlContent(
@@ -629,6 +701,7 @@ export const mergeXml = async (
     mergedSc,
     mergedGuard,
     metadata,
+    mergedExtras,
   );
 
   // 写入合并后的XML文件

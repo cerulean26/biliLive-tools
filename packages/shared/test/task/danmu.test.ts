@@ -14,6 +14,7 @@ import {
   mergeXml,
   convertXml2Ass,
 } from "../../src/task/danmu.js";
+import { parseXmlExtras, parseXmlObj } from "../../src/danmu/index.js";
 
 describe("processDanmuOffset", () => {
   // 测试普通弹幕(p属性)的时间偏移
@@ -484,5 +485,107 @@ describe("processXmlItems", () => {
     expect(result.gift).toHaveLength(0);
     expect(result.sc).toHaveLength(0);
     expect(result.guard).toHaveLength(0);
+  });
+});
+
+describe("parseXmlExtras", () => {
+  const xml = `<i>
+<metadata><room_id>1</room_id></metadata>
+<RecorderXmlStyle><z:stylesheet version="1.0"><z:template match="/"/></z:stylesheet></RecorderXmlStyle>
+<gi i="6937" n="点亮粉丝团" u="a.png"></gi>
+<room ts="1.5" online="5712"></room>
+<rank ts="0"><u uid="u1" nick="A"></u></rank>
+<rank_users><user uid="u1" nick="A" a="100x100/x"></user></rank_users>
+<pk ts="3" battle_id="B1"><player uid="u1" score="10" rank="1"></player></pk>
+<pk_users><user uid="u1" nick="甲"></user></pk_users>
+</i>`;
+
+  it("应从根节点取新增节点，且嵌套子节点也统一成数组", async () => {
+    const { extras } = await parseXmlObj(xml, true);
+    expect(extras.gi).toHaveLength(1);
+    expect(extras.room[0]).toMatchObject({ "@_ts": "1.5", "@_online": "5712" });
+    // 单条时必须也是数组：若是对象，重建 XML 会把它写成属性错位的兄弟节点
+    expect(Array.isArray(extras.rank[0].u)).toBe(true);
+    expect(extras.rank[0].u[0]).toMatchObject({ "@_uid": "u1", "@_nick": "A" });
+    expect(Array.isArray(extras.pk[0].player)).toBe(true);
+    expect(extras.rankUsers[0]).toMatchObject({ "@_uid": "u1", "@_a": "100x100/x" });
+    expect(extras.pkUsers).toHaveLength(1);
+    expect(extras.styleTag).toBe("RecorderXmlStyle");
+    expect(extras.style).toContain("z:stylesheet");
+  });
+
+  it("没有内嵌样式表时 style 为 null，调用方回退内置旧版", async () => {
+    const { extras } = await parseXmlObj(`<i><d p="1">hi</d></i>`, true);
+    expect(extras.style).toBeNull();
+    expect(extras.styleTag).toBeNull();
+    expect(extras.gi).toEqual([]);
+    expect(extras.pk).toEqual([]);
+  });
+});
+
+describe("mergeXml 保留抖音新增节点", () => {
+  const styleMarker = "MERGED-STYLE-MARKER";
+  const style = `<z:stylesheet version="1.0" id="s"><z:output method="html"/><z:template match="/"><html><h1>${styleMarker}</h1></html></z:template></z:stylesheet>`;
+
+  const buildXml = (battleId: string, ts: string, online: string) => `<i>
+<metadata><user_name>主播</user_name><room_id>1</room_id></metadata>
+<RecorderXmlStyle>${style}</RecorderXmlStyle>
+<gi i="6937" n="点亮粉丝团" u="a.png"></gi>
+<room ts="${ts}" online="${online}"></room>
+<rank ts="${ts}"><u uid="u1" nick="A"></u></rank>
+<rank_users><user uid="u1" nick="A" a="100x100/x"></user></rank_users>
+<pk timestamp="1000" ts="${ts}" battle_id="${battleId}"><player uid="u1" score="10" rank="1"></player></pk>
+<pk_users><user uid="u1" nick="甲"></user></pk_users>
+</i>`;
+
+  it("两份输入：节点相加、ts 偏移、映射表去重、样式表沿用源文件", async () => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "bililive-merge-extras-"));
+    const readVideoMeta = vi.spyOn(video, "readVideoMeta").mockResolvedValue({
+      format: { duration: 10 },
+    } as Awaited<ReturnType<typeof video.readVideoMeta>>);
+    try {
+      const a = join(directory, "a.xml");
+      const b = join(directory, "b.xml");
+      const output = join(directory, "merged.xml");
+      await fs.writeFile(a, buildXml("B1", "1.5", "5712"));
+      await fs.writeFile(b, buildXml("B2", "0.5", "5700"));
+
+      await mergeXml(
+        [
+          { videoPath: join(directory, "a.mp4"), danmakuPath: a },
+          { videoPath: join(directory, "b.mp4"), danmakuPath: b },
+        ],
+        { output, saveMeta: true },
+      );
+
+      const raw = await fs.readFile(output, "utf8");
+      // 样式表跟着源文件走：内置旧版没有这个标记，出现即证明没被回退
+      expect(raw).toContain(styleMarker);
+
+      const parsed = new XMLParser({
+        ignoreAttributes: false,
+        parseTagValue: false,
+        isArray: (name) => ["gi", "room", "rank", "pk", "u", "user", "player"].includes(name),
+      }).parse(raw);
+
+      expect(parsed.i.pk).toHaveLength(2);
+      expect(parsed.i.pk[0]["@_battle_id"]).toBe("B1");
+      expect(parsed.i.pk[1]["@_battle_id"]).toBe("B2");
+      // 第二份 ts=0.5 加上第一份时长 10s
+      expect(parsed.i.pk[0]["@_ts"]).toBe("1.500");
+      expect(parsed.i.pk[1]["@_ts"]).toBe("10.500");
+      expect(parsed.i.pk[1]["@_timestamp"]).toBe("1000");
+
+      expect(parsed.i.room).toHaveLength(2);
+      expect(parsed.i.room[1]["@_online"]).toBe("5700");
+
+      // 映射表按主键去重：两份输入内容相同，合并后各只剩 1 条
+      expect(parsed.i.gi).toHaveLength(1);
+      expect(parsed.i.rank_users.user).toHaveLength(1);
+      expect(parsed.i.pk_users.user).toHaveLength(1);
+    } finally {
+      readVideoMeta.mockRestore();
+      await fs.remove(directory);
+    }
   });
 });
