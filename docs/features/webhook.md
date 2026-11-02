@@ -82,20 +82,21 @@ blrec 的 Webhook 依赖于"视频文件创建"和"视频文件完成"两个事�
 
 #### 参数说明
 
-| 参数              | 类型   | 必填 | 说明                                                    |
-| ----------------- | ------ | ---- | ------------------------------------------------------- |
-| `event`           | string | 是   | 事件类型：`FileClosed`、`FileOpening`、`FileError`      |
-| `filePath`        | string | 是   | 视频文件的绝对路径                                      |
-| `coverPath`       | string | 否   | 视频封面的绝对路径，为空时会读取同名jpg文件             |
-| `danmuPath`       | string | 否   | 视频弹幕xml文件，为空时会读取同名xml文件                |
-| `roomId`          | number | 是   | 房间号，用于断播续传                                    |
-| `time`            | string | 是   | 用于标题格式化的时间，示例："2021-05-14T17:52:54.946"   |
-| `title`           | string | 是   | 标题，用于格式化视频标题                                |
-| `username`        | string | 是   | 主播名称，用于格式化视频标题                            |
-| `platform`        | string | 否   | 视频平台，用于某些地方的占位符，默认为 custom           |
-| `software`        | string | 否   | 软件平台，用于多软件的冲突以及某些占位符，默认为 custom |
-| `live_start_time` | string | 否   | 直播开始时间，用于弹幕分析                              |
-| `live_title`      | string | 否   | 直播标题，用于弹幕分析                                  |
+| 参数              | 类型   | 必填 | 说明                                                      |
+| ----------------- | ------ | ---- | --------------------------------------------------------- |
+| `event`           | string | 是   | 事件类型：`FileClosed`、`FileOpening`、`FileError`        |
+| `filePath`        | string | 是   | 视频文件的绝对路径                                        |
+| `coverPath`       | string | 否   | 视频封面的绝对路径，为空时会读取同名jpg文件               |
+| `danmuPath`       | string | 否   | 视频弹幕xml文件，为空时会读取同名xml文件                  |
+| `roomId`          | number | 是   | 房间号，用于断播续传                                      |
+| `time`            | string | 是   | 用于标题格式化的时间，示例："2021-05-14T17:52:54.946"     |
+| `title`           | string | 是   | 标题，用于格式化视频标题                                  |
+| `username`        | string | 是   | 主播名称，用于格式化视频标题                              |
+| `remarks`         | string | 否   | 主播备注名，`username` 为空时用于回退；非字符串值会被忽略 |
+| `platform`        | string | 否   | 视频平台，用于某些地方的占位符，默认为 custom             |
+| `software`        | string | 否   | 软件平台，用于多软件的冲突以及某些占位符，默认为 custom   |
+| `live_start_time` | string | 否   | 直播开始时间，用于弹幕分析                                |
+| `live_title`      | string | 否   | 直播标题，用于弹幕分析                                    |
 
 ::: tip platform 的某种用处
 当上传配置中稿件类型设置为"转载"且转载来源为空时，系统会自动生成转载来源，如果无法匹配平台或生成链接失败，会使用房间号作为转载来源：

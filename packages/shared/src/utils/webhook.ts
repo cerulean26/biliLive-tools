@@ -97,19 +97,34 @@ export function formatSeasonTitle(
 }
 
 /**
+ * 把外部 JSON 里的任意值转成去空白的字符串；非字符串、非有限数值一律视为空。
+ *
+ * `/webhook/custom` 的 body 由第三方构造，类型断言只在编译期有效：
+ * 直接 `value.trim()` 遇到 `{"remarks": 123}` 会抛 TypeError，
+ * 让请求以 500 结束，比原来的必填校验更难排查。
+ */
+export function toTrimmedText(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return "";
+}
+
+/**
  * webhook 事件里的 `username` 兜底：主播昵称 → 备注名 → 房间号。
  *
  * 抖音 `webcast/room/web/enter` 偶发只返回 `sec_uid`、不返回 `nickname`，
  * 而 `/webhook/custom` 会拒绝空 username（500），
  * 导致录制完成后 FileOpening/FileClosed 全被丢弃、文件永远不上传。
  * 该函数只用于事件标识，不参与业务展示。
+ *
+ * 参数声明为 `unknown` 是刻意的：入参来自未经校验的请求体。
  */
 export function resolveWebhookUsername(
-  username: string | null | undefined,
-  remarks: string | null | undefined,
-  roomId: string | number,
+  username: unknown,
+  remarks: unknown,
+  roomId: unknown,
 ): string {
-  return username?.trim() || remarks?.trim() || String(roomId);
+  return toTrimmedText(username) || toTrimmedText(remarks) || toTrimmedText(roomId);
 }
 
 /**
