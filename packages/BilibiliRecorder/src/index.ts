@@ -434,6 +434,15 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
 
     try {
       danmaClient.stop();
+    } catch (err) {
+      this.emit("DebugLog", {
+        type: "common",
+        text: `stop danma error: ${String(err)}`,
+      });
+    }
+    // 停下载器是 XML 收尾（flush 写 `</i>`）的唯一入口，不能与停弹幕共用 try：
+    // 前一步抛异常会跳过它，产物就永久缺闭合标签、整份预览打不开。
+    try {
       await downloader.stop();
     } catch (err) {
       this.emit("DebugLog", {

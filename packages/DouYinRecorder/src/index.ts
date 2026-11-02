@@ -774,8 +774,25 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
             `；场次 ${pkStats.total} 场（开始建缓存 ${pkStats.byBattle} / 结束建缓存 ${pkStats.byBattleFinish}）`,
         });
       }
-
+    } catch (err) {
+      this.emit("DebugLog", {
+        type: "common",
+        text: `stop record error: ${String(err)}`,
+      });
+    }
+    // 上面这块（礼物缓存 flush、PK 统计）任一步抛异常都会连带跳过 `downloader.stop()`。
+    // 它是 XML 收尾（flush 写 `</i>`）的唯一入口：跳过 ⇒ 产物永久缺闭合标签、浏览器
+    // 解析失败、整份预览打不开（实测 311 个抖音 XML 里已有 8 个缺 `</i>`）。
+    // 所以关闭与停止各自独立成一块，任何一步失败都不再影响其余步骤。
+    try {
       client.close();
+    } catch (err) {
+      this.emit("DebugLog", {
+        type: "common",
+        text: `close danma error: ${String(err)}`,
+      });
+    }
+    try {
       await downloader.stop();
     } catch (err) {
       this.emit("DebugLog", {
@@ -783,8 +800,6 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         text: `stop record error: ${String(err)}`,
       });
     }
-    // 与上游保持一致：此处不设 finally 兜底。代价是本块任一步抛异常都会跳过 close 与
-    // downloader.stop()（上游同构，残余风险见审计报告 M-4）。
     this.usedStream = undefined;
     this.usedSource = undefined;
     this.emit("RecordStop", { recordHandle: this.recordHandle, reason });
