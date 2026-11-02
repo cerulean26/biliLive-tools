@@ -106,11 +106,11 @@ export interface RoomStats {
 /**
  * 直播间贡献榜（前三名）快照。
  *
- * 取自 `WebcastRoomRankMessage.ranks[]`：实测恒为 3 条、条目**只有** `user`（没有 `scoreStr`），
- * 未声明字段 3 里有显式 `rank` 1..9 且与数组下标严格对齐 —— 所以**数组顺序就是名次**，
- * 消息上不再单独带 rank 字段。
- *
- * ⚠️ 拿不到贡献值（`scoreStr`/`profileHidden` 实测 204/204 都没下发），只有「谁在榜上」。
+ * 取自 `WebcastRoomRankMessage.ranks[]`：实测恒为 3 条，条目**只下发** `user`
+ * （条目级 `RoomRank` 已声明 `scoreStr(2)` / `profileHidden(3)`，实测 204/204 都没下发）。
+ * 名次靠**数组顺序**：消息级那个未声明字段 3 里带显式 `rank` 1..9，与下标严格对齐 ——
+ * 但它属于未声明字段，decode 时已被丢弃，所以这里只存顺序、不另存 rank。
+ * ⚠️ 别按 `profileHidden` 读名次：那是条目级已声明的 `bool`，与承载 `rank` 的消息级字段不是同一个。
  * ⚠️ 服务端把它当**状态广播**：同一份快照按 ~1.4 s 节拍重推，甚至换新 msgId 而内容逐字不变
  * （实测 30 s 收到 21 条，只有 3 个 msgId 且三者内容相同）。去重见控制器的 `lastRank`。
  */

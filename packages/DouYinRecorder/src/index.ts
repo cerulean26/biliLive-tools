@@ -515,11 +515,14 @@ export function createRoomRawLogger(
  *
  * 目的：`WebcastRoomRankMessage` 是贡献榜的唯一推送通道（实测约 2 秒一条）。
  * 2026-10-25 wire 级实测（68 + 32 条快照，两个在播房间）结论：
- * - `ranks`（proto 字段 2）**恒为 3 条**，每条只有 `user`；
- *   `score_str(2)` / `profile_hidden(3)` 服务端**一个字节都没下发**
+ * - `ranks`（`RoomRankMessage.ranks`，字段 2）**恒为 3 条**，每条只有 `user`；
+ *   条目级 `RoomRank` 声明了 `score_str(2)` / `profile_hidden(3)`，服务端**一个字节都没下发**
  *   （wire 里条目内只有字段 1 ⇒ 不是 wiretype 声明错，是字段缺失）
- * - 下标 +1 == 名次：与未声明字段 3 里的显式 `rank`（1..9）逐一对应
- * - 消息里还有**未声明的字段 3**：贡献榜前 9 名（`user` + 显式 `rank`），当前被 pbjs 丢弃
+ * - 名次只能靠**数组顺序**推断（下标 +1）：消息级还有一组**未声明的字段 3**（前 9 名的 `user`
+ *   + 显式 `rank` 1..9），decode 时被 pbjs 丢弃，但它证明服务端已按名次排好
+ * ⚠️ **两个「字段 3」不在同一层**：条目级 `RoomRank.profile_hidden=3` 是 `bool`（已声明、不下发，
+ *   一旦下发就能在 `toJSON` 里看到）；消息级那个**未声明**字段才承载 `rank`。`bool` 槽装不下
+ *   用户列表 ⇒ 结构上不可能是同一个字段。
  * ⇒ 这条消息给不出贡献值，只能给「名次 + 用户」。
  *
  * ⚠️ 本转储写的是 `toJSON()` 结果，**看不到未声明字段**；要做 wire 级取证需 hook `decode`。
@@ -882,12 +885,15 @@ export function buildRoomStatsMessage(
 /**
  * 从 `WebcastRoomRankMessage` 构造 `room_rank` 消息（纯函数，便于单测）。
  *
- * **数组顺序即名次**：`ranks[0]` 就是第 1 名，消息上不再另带 rank。依据是未声明字段 3 里的显式
- * `rank` 实测为 1..9 递增、且前 3 名的 uid 与 `ranks` 逐一相等 —— 服务端已按名次排好。
+ * **数组顺序即名次**：`ranks[0]` 就是第 1 名，消息上不再另带 rank。依据是**消息级**未声明字段 3 里的
+ * 显式 `rank` 实测为 1..9 递增、且前 3 名的 uid 与 `ranks` 逐一相等 —— 服务端已按名次排好。
  *
- * 只取 `user.id` / `user.nickName` / `user.AvatarThumb.uri` 三项。**不要 `scoreStr`**：proto 里虽然
- * 声明了 `score_str`(2) 与 `profile_hidden`(3)，但实测 204/204 条目都没下发过，wire 上也找不到
- * `/2/bytes/2`、`/2/bytes/3` 这两条路径 ⇒ 贡献值这条路目前是死的，别在类型上假装有。
+ * 只取 `user.id` / `user.nickName` / `user.AvatarThumb.uri` 三项。**不要 `scoreStr`**：条目级
+ * `RoomRank` 虽然声明了 `score_str`(2) 与 `profile_hidden`(3)，但实测 204/204 条目都没下发过，
+ * wire 上也找不到 `/2/bytes/2`、`/2/bytes/3` 这两条路径 ⇒ 贡献值这条路目前是死的，别在类型上假装有。
+ *
+ * ⚠️ 不要拿 `profileHidden` 当名次用：它是条目级已声明的 `bool`，与消息级承载 `rank` 的未声明
+ * 字段不是同一个，按它读只会得到一个布尔值。
  *
  * @param options.useServerTimestamp 是否用服务端 createTime 作时间戳（与 `room_stats` 同一口径）
  * @param options.save 用户是否开启「贡献榜」开关；`false` 时返回 `null`
