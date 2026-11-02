@@ -1,7 +1,10 @@
 import { expect, describe, it, beforeEach, afterEach, vi } from "vitest";
 import fs from "fs-extra";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { PathResolver } from "../src/services/webhook/PathResolver.js";
+import { FOLDER_STRUCTURE_VARS } from "@biliLive-tools/shared/nameRule.js";
+import log from "@biliLive-tools/shared/utils/log.js";
 
 const tempDir = path.join(process.cwd(), "temp-test-path-resolver");
 
@@ -232,6 +235,50 @@ describe("PathResolver", () => {
       const result = PathResolver.formatFolderStructure(template, params);
 
       expect(result).toBe("2024/01/05");
+    });
+
+    it("拼错的占位符会原样留在目录名里", () => {
+      const params = {
+        platform: "bilibili",
+        user: "testuser",
+        liveStartTime: new Date("2024-03-15T10:30:00Z"),
+      };
+
+      const result = PathResolver.formatFolderStructure("{{platform}}/{{usr}}", params);
+
+      expect(result).toBe("bilibili/{{usr}}");
+    });
+
+    it("拼错的占位符会输出一条日志", () => {
+      const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+      try {
+        PathResolver.formatFolderStructure("{{usr}}", {
+          platform: "bilibili",
+          user: "testuser",
+          liveStartTime: new Date("2024-03-15T10:30:00Z"),
+        });
+
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("未知变量"));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("目录结构白名单覆盖 formatFolderStructure 支持的全部占位符", () => {
+      // 读实现源码取 formatParams 的键：以后新增占位符而白名单没跟上，这条会红
+      const source = fs.readFileSync(
+        fileURLToPath(new URL("../src/services/webhook/PathResolver.ts", import.meta.url)),
+        "utf8",
+      );
+      const start = source.indexOf("const formatParams = {");
+      expect(start).toBeGreaterThan(-1);
+      const segment = source.slice(start, source.indexOf("};", start));
+      const keys = [...segment.matchAll(/\n\s{6}(\w+):/g)].map((match) => match[1]);
+
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys) {
+        expect(FOLDER_STRUCTURE_VARS).toContain(key);
+      }
     });
 
     it("应该处理不包含占位符的模板", () => {

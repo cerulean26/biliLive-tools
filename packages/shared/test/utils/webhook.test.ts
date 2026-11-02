@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 import {
+  formatDesc,
   formatPartTitle,
   formatSeasonTitle,
   formatTime,
@@ -8,6 +9,7 @@ import {
   resolveWebhookUsername,
   toTrimmedText,
 } from "../../src/utils/webhook";
+import log from "../../src/utils/log";
 
 describe("formatSeasonTitle", () => {
   it("默认模板保留视频标题中的特殊字符和占位符文本", () => {
@@ -232,6 +234,50 @@ describe("toTrimmedText", () => {
   it("非字符串非数值一律视为空", () => {
     for (const value of [null, undefined, {}, [], true, () => 1, Symbol("x")]) {
       expect(toTrimmedText(value)).toBe("");
+    }
+  });
+});
+
+describe("模板里的未知变量会留痕", () => {
+  const options = {
+    title: "直播标题",
+    username: "主播A",
+    time: "2026-11-03T00:00:00.000Z",
+    roomId: "12345",
+    filename: "2026-11-03 录像",
+  };
+
+  it("标题模板拼错时输出一条日志", () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+    try {
+      const out = formatTitle(options, "【{{user}}】{{titel}}");
+
+      expect(out).toContain("{{titel}}");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("未知变量"));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("简介模板里不支持 mediaTitle 时也会提示", () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+    try {
+      formatDesc(options, "{{mediaTitle}}");
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("mediaTitle"));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("合法模板不输出日志", () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+    try {
+      formatTitle(options, "【{{user}}】{{title}}-{{now}}");
+
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
     }
   });
 });

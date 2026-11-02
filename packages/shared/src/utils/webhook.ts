@@ -1,6 +1,24 @@
 import ejs from "ejs";
 import log from "./log.js";
 import type { PartTitleFormatOptions } from "@biliLive-tools/types";
+import {
+  UPLOAD_DESC_VARS,
+  UPLOAD_PART_TITLE_VARS,
+  UPLOAD_TITLE_VARS,
+  findUnknownTemplateVars,
+} from "../nameRule.js";
+
+/**
+ * 模板里的占位符拼错时不会报错：`{{key}}` 是逐个已知键替换，未知键原样留下；
+ * `<%= ... %>` 会被 ejs 抛错后原文留下。两者都会把字面量带进最终标题/简介，
+ * 所以这里补一条日志留痕（用户可见的提示在设置页）。
+ */
+function warnUnknownTemplateVars(rendered: string, allowed: string[], kind: string): void {
+  const unknown = findUnknownTemplateVars(rendered, allowed, "double-brace");
+  if (unknown.length > 0) {
+    log.warn(`${kind}里有未知变量：${unknown.join("、")}（原文：${rendered}）`);
+  }
+}
 
 /**
  * 支持{{title}},{{user}},{{now}}等占位符，会覆盖预设中的标题，如【{{user}}】{{title}}-{{now}}<br/>
@@ -72,6 +90,8 @@ export function formatTitle(
     .replaceAll("{{mediaTitle}}", () => options.mediaTitle ?? "{{mediaTitle}}")
     .trim()
     .slice(0, 80);
+
+  warnUnknownTemplateVars(renderText, UPLOAD_TITLE_VARS, "标题模板");
 
   return title;
 }
@@ -195,6 +215,8 @@ export function formatDesc(
     .trim()
     .slice(0, 2000);
 
+  warnUnknownTemplateVars(renderText, UPLOAD_DESC_VARS, "简介模板");
+
   return desc;
 }
 
@@ -261,6 +283,8 @@ export function formatPartTitle(options: PartTitleFormatOptions, template: strin
     .replaceAll("{{hasDanmaStr}}", hasDanmaStr)
     .trim()
     .slice(0, 80);
+
+  warnUnknownTemplateVars(renderText, UPLOAD_PART_TITLE_VARS, "分P标题模板");
 
   return title;
 }

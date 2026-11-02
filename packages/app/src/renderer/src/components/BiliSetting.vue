@@ -22,11 +22,13 @@
           v-model:value="options.config.title"
           placeholder="请输入视频标题"
           clearable
+          :status="titleVarError ? 'error' : undefined"
         />
         <n-button style="margin-right: 10px" @click="previewTitle(options.config.title)"
           >预览</n-button
         >
         <template #feedback>
+          <div v-if="titleVarError" class="template-var-error">{{ titleVarError }}</div>
           <span
             v-for="item in titleList"
             :key="item.value"
@@ -48,6 +50,7 @@
           clearable
           style="margin-right: 10px"
           spellcheck="false"
+          :status="partTitleVarError ? 'error' : undefined"
         />
         <n-button
           style="margin-right: 10px"
@@ -55,6 +58,7 @@
           >预览</n-button
         >
         <template #feedback>
+          <div v-if="partTitleVarError" class="template-var-error">{{ partTitleVarError }}</div>
           <span
             v-for="item in partTitleList"
             :key="item.value"
@@ -154,6 +158,7 @@
           :maxlength="descMaxLength"
           show-count
           type="textarea"
+          :status="descVarError ? 'error' : undefined"
           :autosize="{
             minRows: 4,
           }"
@@ -162,6 +167,7 @@
           >预览</n-button
         >
         <template #feedback>
+          <div v-if="descVarError" class="template-var-error">{{ descVarError }}</div>
           <span
             v-for="item in titleList"
             :key="item.value"
@@ -474,6 +480,7 @@
           clearable
           style="margin-right: 10px"
           spellcheck="false"
+          :status="seasonTitleVarError ? 'error' : undefined"
         />
         <n-button
           style="margin-right: 10px"
@@ -481,6 +488,7 @@
           >预览</n-button
         >
         <template #feedback>
+          <div v-if="seasonTitleVarError" class="template-var-error">{{ seasonTitleVarError }}</div>
           <span
             v-for="item in seasonTitleList"
             :key="item.value"
@@ -533,6 +541,12 @@ import { useConfirm, useBreakpoints } from "@renderer/hooks";
 import { uuid } from "@renderer/utils";
 
 import { uploadTitleTemplate } from "@renderer/enums";
+import {
+  UPLOAD_DESC_VARS,
+  UPLOAD_PART_TITLE_VARS,
+  UPLOAD_TITLE_VARS,
+  describeUnknownTemplateVars,
+} from "@biliLive-tools/shared/nameRule.js";
 import { useAppConfig, useUploadPreset, useUserInfoStore } from "@renderer/stores";
 import { templateRef } from "@vueuse/core";
 import { cloneDeep, isEqual } from "lodash-es";
@@ -1111,6 +1125,33 @@ const handleTopicChange = (topicName: string) => {
 };
 
 const titleList = ref(uploadTitleTemplate);
+
+// 模板里的变量名拼错时，渲染结果会带着字面量（如 {{titel}}）进入标题/简介，
+// 而这些内容审核通过后就是公开稿件，所以输入时就要指出来。
+const titleVarError = computed(() =>
+  describeUnknownTemplateVars(
+    options.value?.config?.title ?? "",
+    UPLOAD_TITLE_VARS,
+    "double-brace",
+  ),
+);
+const partTitleVarError = computed(() =>
+  describeUnknownTemplateVars(
+    options.value?.config?.partTitleTemplate ?? "",
+    UPLOAD_PART_TITLE_VARS,
+    "double-brace",
+  ),
+);
+const descVarError = computed(() =>
+  describeUnknownTemplateVars(options.value?.config?.desc ?? "", UPLOAD_DESC_VARS, "double-brace"),
+);
+const seasonTitleVarError = computed(() =>
+  describeUnknownTemplateVars(
+    options.value?.config?.seasonTitleTemplate ?? "",
+    UPLOAD_TITLE_VARS,
+    "double-brace",
+  ),
+);
 const titleTip = computed(() => {
   const base = `上限80字，多余的会被截断。<br/>
   占位符用于支持webhook中的相关功能，如【{{user}}】{{title}}-{{now}}<br/>
@@ -1597,6 +1638,14 @@ const creationStatementList = ref([
     flex: none;
   }
 }
+.template-var-error {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--error-color, #d03050);
+}
+
 .title-var {
   display: inline-block;
   margin-top: 4px;

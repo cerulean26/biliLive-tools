@@ -310,7 +310,14 @@
               >
               </Tip>
             </template>
-            <n-input v-model:value="editingConfig.folderStructure" placeholder="请输入目录结构" />
+            <n-input
+              v-model:value="editingConfig.folderStructure"
+              placeholder="请输入目录结构"
+              :status="folderStructureVarError ? 'error' : undefined"
+            />
+            <div v-if="folderStructureVarError" class="template-var-error">
+              {{ folderStructureVarError }}
+            </div>
           </n-form-item>
           <n-form-item label="同步文件类型">
             <n-checkbox-group v-model:value="editingConfig.targetFiles">
@@ -390,6 +397,10 @@ import { uuid, sha256 } from "@renderer/utils";
 
 import { syncApi } from "@renderer/apis";
 import { useConfirm } from "@renderer/hooks";
+import {
+  FOLDER_STRUCTURE_VARS,
+  describeUnknownTemplateVars,
+} from "@biliLive-tools/shared/nameRule.js";
 
 import type { AppConfig, SyncType, SyncConfig, AliyunPanDriveType } from "@biliLive-tools/types";
 
@@ -637,6 +648,16 @@ const editingConfig = ref<SyncConfig>({
   stringFilters: [],
 });
 
+// 目录结构里的占位符拼错时，同步会把 `{{xxx}}` 字面量当成文件夹名创建出来
+// （PathResolver.formatFolderStructure 只替换已知键），所以这里即时校验。
+const folderStructureVarError = computed(() =>
+  describeUnknownTemplateVars(
+    editingConfig.value?.folderStructure ?? "",
+    FOLDER_STRUCTURE_VARS,
+    "double-brace",
+  ),
+);
+
 const syncConfigModalVisible = ref(false);
 
 const getSyncSourceLabel = (value: string) => {
@@ -744,6 +765,14 @@ const saveSyncConfig = () => {
 </script>
 
 <style scoped lang="less">
+.template-var-error {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--error-color, #d03050);
+}
+
 .item {
   display: flex;
 }
