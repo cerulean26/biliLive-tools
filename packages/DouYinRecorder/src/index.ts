@@ -1,5 +1,4 @@
 import path from "node:path";
-import fs from "node:fs";
 import mitt from "mitt";
 import {
   defaultFromJSON,
@@ -16,7 +15,6 @@ import type {
   RecordHandle,
   Comment,
   GiveGift,
-  Message,
 } from "@bililive-tools/manager";
 
 import { getInfo, getStream } from "./stream.js";
