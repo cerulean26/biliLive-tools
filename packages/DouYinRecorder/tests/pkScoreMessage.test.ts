@@ -121,20 +121,19 @@ describe("buildPkScoreMessage:: 正常路径", () => {
     expect(out!.timestamp).toBe(1_700_000_000_000);
   });
 
-  it("createTime 缺失时回落到 now（不是 0）", () => {
-    const out = buildPkScoreMessage({ userScores: [{ userId: "A" }] }, true, 1_700_000_123_000);
+  it("createTime 缺失时得到 NaN（与上游同构，已知缺陷 U-6）", () => {
+    const out = buildPkScoreMessage({ userScores: [{ userId: "A" }] }, true);
 
-    expect(out!.timestamp).toBe(1_700_000_123_000);
+    expect(Number.isNaN(out!.timestamp)).toBe(true);
   });
 
-  it('createTime 为字符串 "0" 时同样回落到 now', () => {
+  it('createTime 为字符串 "0" 时得到 0（与上游同构，已知缺陷 U-6）', () => {
     const out = buildPkScoreMessage(
       { userScores: [{ userId: "A" }], common: { createTime: "0" } },
       true,
-      1_700_000_124_000,
     );
 
-    expect(out!.timestamp).toBe(1_700_000_124_000);
+    expect(out!.timestamp).toBe(0);
   });
 });
 

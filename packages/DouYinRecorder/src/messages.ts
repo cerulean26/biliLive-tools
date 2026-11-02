@@ -12,7 +12,6 @@
  */
 import type { Message } from "@bililive-tools/manager";
 
-import { resolveTimestamp } from "./messageTimestamp.js";
 import { sortPkPlayers } from "./pkNickname.js";
 
 /**
@@ -41,15 +40,17 @@ export function buildRoomStatsMessage(
   const online = String(msg.displayValue ?? "");
   if (!online) return null;
 
+  // 与上游 gift 同一口径：createTime 秒/毫秒混用，> 1e10 视为毫秒；不额外加守卫
+  const createTime = Number(msg.common?.createTime);
+  const timestamp = useServerTimestamp
+    ? createTime > 9_999_999_999
+      ? createTime
+      : createTime * 1000
+    : (options.now ?? Date.now());
+
   return {
     type: "room_stats",
-    // createTime 有秒/毫秒两种口径（实测两种都出现过），单位交给 resolveTimestamp 统一判别；
-    // 缺失 / "0" 时回落到 now，不再产出 timestamp=0（会静默排到时间线最前）
-    timestamp: resolveTimestamp(msg.common?.createTime, {
-      useServerTimestamp,
-      unit: "ms",
-      now: options.now,
-    }),
+    timestamp,
     online,
   };
 }
@@ -105,15 +106,17 @@ export function buildRoomRankMessage(
   // 空榜不生成消息：写了会让 XSL 多出一个空表，且与「本场没有榜」无法区分。
   if (users.length === 0) return null;
 
+  // 与上游 gift 同一口径：createTime 秒/毫秒混用，> 1e10 视为毫秒；不额外加守卫
+  const createTime = Number(msg.common?.createTime);
+  const timestamp = useServerTimestamp
+    ? createTime > 9_999_999_999
+      ? createTime
+      : createTime * 1000
+    : (options.now ?? Date.now());
+
   return {
     type: "room_rank",
-    // createTime 实测有秒/毫秒两种口径，单位交给 resolveTimestamp 统一判别；
-    // 缺失 / "0" 时回落到 now，不再产出 timestamp=0（会静默排到时间线最前）
-    timestamp: resolveTimestamp(msg.common?.createTime, {
-      useServerTimestamp,
-      unit: "ms",
-      now: options.now,
-    }),
+    timestamp,
     users,
   };
 }
@@ -158,13 +161,13 @@ export function buildPkScoreMessage(
   const userScores = msg.userScores ?? [];
   if (userScores.length === 0) return null;
 
-  // createTime 实测有秒/毫秒两种口径，单位交给 resolveTimestamp 统一判别；
-  // 缺失 / "0" 时回落到 now，不再产出 timestamp=0（会静默排到时间线最前）
-  const timestamp = resolveTimestamp(msg.common?.createTime, {
-    useServerTimestamp,
-    unit: "ms",
-    now,
-  });
+  // 与上游 gift 同一口径：createTime 秒/毫秒混用，> 1e10 视为毫秒；不额外加守卫
+  const createTime = Number(msg.common?.createTime);
+  const timestamp = useServerTimestamp
+    ? createTime > 9_999_999_999
+      ? createTime
+      : createTime * 1000
+    : now;
 
   // 按名次确定性排序，消除抖音推送顺序逐帧轮转导致的表格行序乱跳
   const players = sortPkPlayers(

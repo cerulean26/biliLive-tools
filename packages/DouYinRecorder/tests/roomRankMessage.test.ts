@@ -155,24 +155,22 @@ describe("buildRoomRankMessage:: 时间戳口径", () => {
     expect(out?.timestamp).toBeLessThanOrEqual(Date.now());
   });
 
-  it("createTime 缺失时回落到 now（不是 0）", () => {
-    const now = 1_700_000_011_000;
+  it("createTime 缺失时得到 NaN（与上游同构，已知缺陷 U-6）", () => {
     const out = buildRoomRankMessage(
       { ranks: [{ user: { id: "1" } }] },
-      { useServerTimestamp: true, now },
+      { useServerTimestamp: true },
     );
 
-    expect(out?.timestamp).toBe(now);
+    expect(Number.isNaN(out?.timestamp)).toBe(true);
   });
 
-  it('createTime 为字符串 "0" 时同样回落到 now', () => {
-    const now = 1_700_000_012_000;
+  it('createTime 为字符串 "0" 时得到 0（与上游同构，已知缺陷 U-6）', () => {
     const out = buildRoomRankMessage(
       { ranks: [{ user: { id: "1" } }], common: { createTime: "0" } },
-      { useServerTimestamp: true, now },
+      { useServerTimestamp: true },
     );
 
-    expect(out?.timestamp).toBe(now);
+    expect(out?.timestamp).toBe(0);
   });
 });
 
