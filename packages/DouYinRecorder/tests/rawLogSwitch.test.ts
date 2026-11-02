@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -198,5 +198,48 @@ describe("回执通道（注入的 reporter）", () => {
     const lines: string[] = [];
     createPkRawLogger(false, (text) => lines.push(text));
     expect(lines).toEqual([]);
+  });
+});
+
+/**
+ * 体积上限：产物不落日志目录、不随视频删除、也不自动清理，没有上限时
+ * 长时间开着（尤其礼物一路）会把磁盘吃满。上限必须真的截断，且只告警一次。
+ */
+describe("体积上限", () => {
+  const readLines = async (p: string) =>
+    (await readFile(p, "utf-8")).trim().split("\n").filter(Boolean);
+
+  it("超过上限后停止写入，并只告警一次", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rawlog-limit-"));
+    const reports: string[] = [];
+    const limit = 400;
+    const append = createPkRawLogger(true, (t) => reports.push(t), limit);
+    const videoPath = join(dir, "v");
+
+    for (let i = 0; i < 50; i++) {
+      await append(videoPath, "pk", { n: i, pad: "x".repeat(40) });
+    }
+
+    const lines = await readLines(`${videoPath}_pk_raw.jsonl`);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.length).toBeLessThan(50);
+    // 落盘内容不超上限
+    expect((await readFile(`${videoPath}_pk_raw.jsonl`)).byteLength).toBeLessThanOrEqual(limit);
+
+    const warns = reports.filter((l) => l.includes("体积上限"));
+    expect(warns.length).toBe(1);
+
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it("上限不影响正常小文件写入", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rawlog-limit-ok-"));
+    const append = createPkRawLogger(true, () => {});
+    const videoPath = join(dir, "v");
+
+    for (let i = 0; i < 5; i++) await append(videoPath, "pk", { n: i });
+
+    expect((await readLines(`${videoPath}_pk_raw.jsonl`)).length).toBe(5);
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
   });
 });

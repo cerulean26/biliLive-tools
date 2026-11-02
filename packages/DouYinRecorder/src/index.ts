@@ -282,6 +282,14 @@ export type RawLogKind = keyof typeof RAW_LOG_ENV_KEYS;
  */
 export type RawLogReporter = (text: string) => void;
 
+/**
+ * 单路转储的单文件体积上限（默认 50 MB）。
+ *
+ * 产物落在视频目录、不随视频删除、也不会自动清理，所以必须有兜底：礼物一路
+ * 单行约 2 KB、单场可达数 MB，长时间开着不限量会把磁盘吃满。
+ */
+export const RAW_LOG_MAX_BYTES = 50 * 1024 * 1024;
+
 /** 读取单路转储开关（`env` 参数只为便于测试，默认即真实 `process.env`） */
 export function isRawLogEnabled(kind: RawLogKind, env: NodeJS.ProcessEnv = process.env): boolean {
   return env[RAW_LOG_ENV_KEYS[kind]] === "1";
@@ -342,12 +350,15 @@ export function resolveRawLogSwitches(
  * @param enabled 关闭时返回空操作（连文件都不创建）
  * @param report 回执输出通道。录制会话注入 `DebugLog` 转成 `RecorderDebugLog` 写进
  *   main.log；打包版没有控制台，只用 `console.log` 时这些回执谁也看不到。
+ * @param maxBytes 单文件体积上限（`<=0` 视为不限制）。产物落视频目录且不自动清理，
+ *   礼物一路单场可达数 MB，没有上限时长时间开着的磁盘代价无法预估。
  */
 function createJsonlRawLogger(
   suffix: string,
   label: string,
   enabled: boolean,
   report?: RawLogReporter,
+  maxBytes: number = RAW_LOG_MAX_BYTES,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
   if (!enabled) return async () => {};
 
@@ -360,6 +371,8 @@ function createJsonlRawLogger(
 
   let path: string | null = null;
   let ready: Promise<void> | null = null;
+  let writtenBytes = 0;
+  let limitReached = false;
 
   return async (videoPath, tag, payload) => {
     if (!videoPath) return;
@@ -370,6 +383,8 @@ function createJsonlRawLogger(
         path = target;
         // 覆盖写：同一场录制若重跑，不保留上次的旧数据
         ready = fs.promises.writeFile(target, "", "utf-8");
+        writtenBytes = 0;
+        limitReached = false;
       }
       await ready;
       // 只在**创建成功**后才报「已启用」：光看开关状态没意义，用户要的是
@@ -385,7 +400,18 @@ function createJsonlRawLogger(
     }
     try {
       const line = JSON.stringify({ tag, at: Date.now(), payload }, longSafeReplacer) + "\n";
+      const lineBytes = Buffer.byteLength(line, "utf-8");
+      // 只告警一次：到上限后每来一条都报警会把日志刷满，反而淹没其它信息
+      if (limitReached) return;
+      if (maxBytes > 0 && writtenBytes + lineBytes > maxBytes) {
+        limitReached = true;
+        warn(
+          `[${label}] 已达到体积上限 ${(maxBytes / 1024 / 1024).toFixed(1)} MB，停止写入 → ${target}`,
+        );
+        return;
+      }
       await fs.promises.appendFile(target, line, "utf-8");
+      writtenBytes += lineBytes;
     } catch (err) {
       warn(`[${label}] 写入失败: ${(err as Error)?.message ?? err}`);
     }
@@ -421,8 +447,9 @@ function createJsonlRawLogger(
 export function createPkRawLogger(
   enabled: boolean = isRawLogEnabled("pk"),
   report?: RawLogReporter,
+  maxBytes?: number,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("pk", "pkRawLog", enabled, report);
+  return createJsonlRawLogger("pk", "pkRawLog", enabled, report, maxBytes);
 }
 
 /**
@@ -442,8 +469,9 @@ export function createPkRawLogger(
 export function createRoomRawLogger(
   enabled: boolean = isRawLogEnabled("room"),
   report?: RawLogReporter,
+  maxBytes?: number,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("room", "roomRawLog", enabled, report);
+  return createJsonlRawLogger("room", "roomRawLog", enabled, report, maxBytes);
 }
 
 /**
@@ -470,8 +498,9 @@ export function createRoomRawLogger(
 export function createRankRawLogger(
   enabled: boolean = isRawLogEnabled("rank"),
   report?: RawLogReporter,
+  maxBytes?: number,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("rank", "rankRawLog", enabled, report);
+  return createJsonlRawLogger("rank", "rankRawLog", enabled, report, maxBytes);
 }
 
 /**
@@ -492,8 +521,9 @@ export function createRankRawLogger(
 export function createGiftRawLogger(
   enabled: boolean = isRawLogEnabled("gift"),
   report?: RawLogReporter,
+  maxBytes?: number,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("gift", "giftRawLog", enabled, report);
+  return createJsonlRawLogger("gift", "giftRawLog", enabled, report, maxBytes);
 }
 
 /**
