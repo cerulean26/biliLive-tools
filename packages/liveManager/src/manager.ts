@@ -825,6 +825,9 @@ export function genSavePathFromRule<
     savePathRule = ejs.render(savePathRule, params);
   } catch (error) {
     console.error("模板解析错误", error, savePathRule, params);
+    // 渲染失败时 savePathRule 保持原文（上游同构），路径里会出现 `<%= titel %>` 这样的字面量。
+    // 上游这里只有 console.error，而打包版没有控制台出口，用户完全看不到发生了什么。
+    console.warn(`[savePathRule] 模板渲染失败，将原样使用：${savePathRule}`);
   }
   return formatTemplate(savePathRule, params);
 }

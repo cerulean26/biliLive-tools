@@ -564,6 +564,41 @@ describe("RecorderManager", () => {
       }
     });
 
+    it("ejs 变量拼错时保留原文并输出告警", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const manager = createRecorderManager({
+          providers: [testProvider],
+          savePathRule: "{platform}/<%= titel %>",
+          autoRemoveSystemReservedChars: true,
+        });
+
+        const recorder = manager.addRecorder({
+          id: "test-recorder",
+          providerId: "test",
+          channelId: "test-channel",
+          quality: "highest",
+          streamPriorities: [],
+          sourcePriorities: [],
+        });
+
+        const path = genSavePathFromRule(manager, recorder, {
+          owner: "Test Owner",
+          title: "Test Title",
+          startTime: Date.now(),
+          liveStartTime: new Date(),
+          recordStartTime: new Date(),
+        });
+
+        expect(path).toBe("Test Provider/<%= titel %>");
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("模板渲染失败"));
+      } finally {
+        warn.mockRestore();
+        error.mockRestore();
+      }
+    });
+
     it("规则合法时不输出告警，避免每场录制刷日志", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
