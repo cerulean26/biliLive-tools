@@ -6,6 +6,7 @@ import {
   formatTime,
   formatTitle,
   resolveWebhookUsername,
+  toTrimmedText,
 } from "../../src/utils/webhook";
 
 describe("formatSeasonTitle", () => {
@@ -190,5 +191,47 @@ describe("resolveWebhookUsername", () => {
   it("去除首尾空白", () => {
     expect(resolveWebhookUsername("  主播A  ", "", 1)).toBe("主播A");
     expect(resolveWebhookUsername("", "  备注B  ", 1)).toBe("备注B");
+  });
+});
+
+/**
+ * 入参来自第三方构造的 JSON，类型断言只在编译期有效。
+ * `{"username":"","remarks":123}` 曾在 `remarks?.trim()` 处抛 TypeError（500）。
+ */
+describe("resolveWebhookUsername 对非字符串入参不抛错", () => {
+  it("remarks 是数字时按字符串使用", () => {
+    expect(resolveWebhookUsername("", 123, 1)).toBe("123");
+    // 0 转成 "0" 是有效字符串，不再回退到房间号
+    expect(resolveWebhookUsername(undefined, 0, 1)).toBe("0");
+  });
+
+  it("对象/布尔/数组视为空，回退到房间号", () => {
+    expect(resolveWebhookUsername("", {}, 42)).toBe("42");
+    expect(resolveWebhookUsername({}, [], 42)).toBe("42");
+    expect(resolveWebhookUsername(true, false, 42)).toBe("42");
+  });
+
+  it("全部无法解析时返回空串而不是抛错", () => {
+    expect(resolveWebhookUsername({}, [], {})).toBe("");
+  });
+});
+
+describe("toTrimmedText", () => {
+  it("字符串去首尾空白", () => {
+    expect(toTrimmedText("  主播A  ")).toBe("主播A");
+    expect(toTrimmedText("   ")).toBe("");
+  });
+
+  it("有限数值转字符串，NaN/Infinity 视为空", () => {
+    expect(toTrimmedText(123)).toBe("123");
+    expect(toTrimmedText(0)).toBe("0");
+    expect(toTrimmedText(Number.NaN)).toBe("");
+    expect(toTrimmedText(Number.POSITIVE_INFINITY)).toBe("");
+  });
+
+  it("非字符串非数值一律视为空", () => {
+    for (const value of [null, undefined, {}, [], true, () => 1, Symbol("x")]) {
+      expect(toTrimmedText(value)).toBe("");
+    }
   });
 });

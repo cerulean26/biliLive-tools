@@ -5,7 +5,7 @@ import { Client } from "@renmu/bili-api";
 
 import { handler, appConfig } from "../index.js";
 import log from "@biliLive-tools/shared/utils/log.js";
-import { resolveWebhookUsername } from "@biliLive-tools/shared/utils/webhook.js";
+import { resolveWebhookUsername, toTrimmedText } from "@biliLive-tools/shared/utils/webhook.js";
 import recorderService from "../services/recorder.js";
 import { parseMeta } from "@biliLive-tools/shared/task/video.js";
 import { sleep } from "@bililive-tools/manager/utils.js";
@@ -263,6 +263,9 @@ router.post("/webhook/custom", async (ctx) => {
   // 主播昵称可能为空（抖音偶发只返回 sec_uid），回退到备注名/房间号，
   // 避免 FileOpening/FileClosed 因 500 被丢弃、录制完成后永远不触发上传。
   const username = resolveWebhookUsername(event.username, event.remarks, event.roomId);
+  // remarks 是第三方可自由构造的字段，这里统一规整一次：
+  // 非字符串会被后续标题模板的 `remarks.trim()` 打挂，不能原样往下传。
+  const remarks = toTrimmedText(event.remarks) || undefined;
   if (["FileOpening", "FileClosed"].includes(event.event)) {
     if (!event.time) {
       throw new Error("time is required");
@@ -286,7 +289,7 @@ router.post("/webhook/custom", async (ctx) => {
       time: event.time,
       title: event.title,
       username: username,
-      remarks: event.remarks,
+      remarks: remarks,
       coverPath: event?.coverPath,
       danmuPath: event?.danmuPath,
       platform: event?.platform || "custom",
