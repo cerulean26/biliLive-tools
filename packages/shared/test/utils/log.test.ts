@@ -70,4 +70,15 @@ describe("sanitizeLogArgs", () => {
     expect(result.id).toBe("r1");
     expect(result.self).toBe(result);
   });
+
+  it("函数值只保留占位符，不打印源码", () => {
+    const stop = async () => {};
+    const cut = () => {};
+    const [result] = sanitizeLogArgs([{ id: "r1", stop, cut }]);
+
+    expect(result.id).toBe("r1");
+    expect(result.stop).toBe("[Function: stop]");
+    expect(result.cut).toBe("[Function: cut]");
+    expect(JSON.stringify(result)).not.toContain("=>");
+  });
 });

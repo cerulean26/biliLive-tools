@@ -397,7 +397,7 @@ export async function createRecorderManager(appConfig: AppConfig) {
     }
   });
   manager.on("RecordStart", ({ recorder, recordHandle }) => {
-    logger.info("Manager start", recorder, recordHandle);
+    logger.info("Manager start", recorder, omit(recordHandle, ["stop", "cut"]));
     if (!recorder.extra) recorder.extra = {};
     const timestamp = Date.now();
     recorder.extra.lastRecordTime = timestamp;

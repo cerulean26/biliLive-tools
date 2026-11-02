@@ -66,6 +66,8 @@ const isPlainObject = (value: object) => {
  * 打日志而改动调用方仍在使用的对象。
  */
 const sanitizeValue = (value: any, seen: WeakMap<object, any>, depth: number): any => {
+  // 函数没有可序列化的状态，且 electron-log 会把函数 toString() 成整段源码写进日志
+  if (typeof value === "function") return `[Function: ${value.name || "anonymous"}]`;
   if (value === null || typeof value !== "object" || depth > 4) return value;
   if (Buffer.isBuffer(value)) return value;
 
