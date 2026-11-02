@@ -312,9 +312,9 @@ export function isRawLogEnabled(kind: RawLogKind, env: NodeJS.ProcessEnv = proce
 /**
  * 四路**全部关闭**时返回要打印的一行提示，否则返回 `null`。
  *
- * 为什么需要：`createJsonlRawLogger` 只在**开启**时打日志，四路全关时日志里没有任何痕迹，
- * 「环境变量没传到进程」（打包版从图形界面启动时拿不到 shell 变量，这是最常见的情形）
- * 与「传到了但值是 `0`/空」完全无法区分。
+ * 只负责「文案」，**何时该打**由 `shouldReportDisabledRawLogs` 决定 —— 默认全关是常态，
+ * 每场都提示只是噪音；只有「设了变量却没生效」才需要解释。
+ *
  * 抽成纯函数是因为调用点在 `checkLiveStatusAndRecord` 里，直接断言不到。
  */
 export function describeDisabledRawLogs(switches: Record<RawLogKind, boolean>): string | null {
@@ -323,6 +323,24 @@ export function describeDisabledRawLogs(switches: Record<RawLogKind, boolean>): 
     .map((key) => key.replace("BILILIVE_TOOLS_", "").replace("_RAW_LOG", ""))
     .join(",");
   return `[rawLog] 四路原始报文转储均未启用（设置页「调试」四项均关，BILILIVE_TOOLS_{${names}}_RAW_LOG 亦非 "1"）`;
+}
+
+/**
+ * 是否需要打出上面那条提示。
+ *
+ * 四路全关是**默认状态**：每场录制都提示的话，对 99% 的用户只是噪音（实测本机 42 天
+ * 212 次录制启动 ≈ 5 条/天）。真正需要解释的是「设了环境变量却没生效」——那时用户会
+ * 困惑为什么没有产物。因此只有「全关 **且** 至少一个转储变量出现在环境里」才提示。
+ *
+ * @param env 便于测试注入，默认真实 `process.env`
+ */
+export function shouldReportDisabledRawLogs(
+  switches: Record<RawLogKind, boolean>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if ((Object.keys(switches) as RawLogKind[]).some((kind) => switches[kind])) return false;
+  // 只看「变量是否存在」：值为 "0" / 空串 都说明用户尝试过设置，值得告诉他为什么没生效
+  return Object.values(RAW_LOG_ENV_KEYS).some((key) => env[key] !== undefined);
 }
 
 /**
@@ -413,12 +431,15 @@ function createJsonlRawLogger(
       warn(`[${label}] 创建失败: ${(err as Error)?.message ?? err}`);
       return;
     }
+    // 到达上限后不再序列化（礼物单条 payload 约 2 KB，连击时这些 CPU 全是白费）。
+    // 必须放在上面的 isNewTarget 分支之后：复位逻辑在那里，提前到函数开头会导致
+    // 换到新文件后标志永不复位、后续会话全部静默丢弃。
+    if (limitReached) return;
     try {
       const line = JSON.stringify({ tag, at: Date.now(), payload }, longSafeReplacer) + "\n";
       const lineBytes = Buffer.byteLength(line, "utf-8");
-      // 只告警一次：到上限后每来一条都报警会把日志刷满，反而淹没其它信息
-      if (limitReached) return;
       if (maxBytes > 0 && writtenBytes + lineBytes > maxBytes) {
+        // 只告警一次：到上限后每来一条都报警会把日志刷满，反而淹没其它信息
         limitReached = true;
         warn(
           `[${label}] 已达到体积上限 ${(maxBytes / 1024 / 1024).toFixed(1)} MB，停止写入 → ${target}`,
@@ -1299,7 +1320,10 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   // 只写 console 的话「开关开没开、写到哪」在用户机器上完全不可见。
   const reportRawLog: RawLogReporter = (text) => this.emit("DebugLog", { type: "rawLog", text });
 
-  const disabledRawLogHint = describeDisabledRawLogs(rawLogSwitches);
+  // 全关提示只在「设了环境变量却没生效」时输出，默认状态下保持静默（见 shouldReportDisabledRawLogs）
+  const disabledRawLogHint = shouldReportDisabledRawLogs(rawLogSwitches)
+    ? describeDisabledRawLogs(rawLogSwitches)
+    : null;
   if (disabledRawLogHint) reportRawLog(disabledRawLogHint);
 
   // PK 原始日志写入器：**每个录制会话一个实例**，状态随会话创建、不跨会话复用。

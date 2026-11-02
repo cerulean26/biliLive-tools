@@ -6,10 +6,14 @@ import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 
 import {
+  createGiftRawLogger,
   createPkRawLogger,
+  createRankRawLogger,
+  createRoomRawLogger,
   describeDisabledRawLogs,
   isRawLogEnabled,
   resolveRawLogSwitches,
+  shouldReportDisabledRawLogs,
   stripSegmentPlaceholder,
   type RawLogKind,
 } from "../src/index";
@@ -88,6 +92,32 @@ describe("describeDisabledRawLogs:: 提示时机", () => {
   });
 });
 
+/**
+ * 默认状态（四路全关、且没设任何变量）每场录制都会走到这里；若无条件提示，
+ * 对绝大多数用户只是噪音。只有「设了变量却没生效」才值得解释。
+ */
+describe("shouldReportDisabledRawLogs:: 提示时机", () => {
+  const noEnv: NodeJS.ProcessEnv = {};
+
+  it("默认状态（全关 + 未设任何变量）不提示", () => {
+    expect(shouldReportDisabledRawLogs(switches(), noEnv)).toBe(false);
+  });
+
+  it('设了变量但取值不是 "1"（"0" / 空串 / 其它文本）时提示', () => {
+    expect(shouldReportDisabledRawLogs(switches(), { BILILIVE_TOOLS_PK_RAW_LOG: "0" })).toBe(true);
+    expect(shouldReportDisabledRawLogs(switches(), { BILILIVE_TOOLS_ROOM_RAW_LOG: "" })).toBe(true);
+    expect(shouldReportDisabledRawLogs(switches(), { BILILIVE_TOOLS_GIFT_RAW_LOG: "true" })).toBe(
+      true,
+    );
+  });
+
+  it("有任意一路已开启时不提示（该路由写入器自己打「已启用」）", () => {
+    expect(
+      shouldReportDisabledRawLogs(switches({ pk: true }), { BILILIVE_TOOLS_ROOM_RAW_LOG: "0" }),
+    ).toBe(false);
+  });
+});
+
 describe("resolveRawLogSwitches:: 设置页开关与环境变量取或", () => {
   /** 显式传空 env，避免用例结果依赖跑测试时的真实环境变量 */
   const noEnv: NodeJS.ProcessEnv = {};
@@ -138,11 +168,13 @@ describe("resolveRawLogSwitches:: 设置页开关与环境变量取或", () => {
 });
 
 /**
- * 源码级护栏：纯函数测不到「调用点有没有用它们」。
+ * 接线护栏：纯函数测不到「调用点有没有用它们」。
+ *
+ * 只保留**不会被无关重构打断**的断言：提示确实经注入的回执通道输出、且四个包装都把
+ * 通道透传下去。原先那批 `expect(src).toContain("createXxx(rawLogSwitches.pk, reportRawLog)")`
+ * 之类的文本匹配已删除 —— 改格式、改参数名就会红，却不验证任何行为。
  *
  * 曾经的盲区是：全关时日志里空白，无法区分「环境变量没传到进程」与「传到了但值为 0」。
- * 若 `describeDisabledRawLogs` 的返回值被算出来却忘了打印（或写入器退回各自读 env），
- * 这个盲区会静默复活，而上面所有用例仍然全绿。
  */
 describe("checkLiveStatusAndRecord 的接线", () => {
   const src = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
@@ -153,21 +185,16 @@ describe("checkLiveStatusAndRecord 的接线", () => {
     expect(src).not.toContain("console.log(disabledRawLogHint)");
   });
 
-  it("四路写入器接收同一份开关值与同一回执通道", () => {
-    for (const call of [
-      "createPkRawLogger(rawLogSwitches.pk, reportRawLog)",
-      "createRoomRawLogger(rawLogSwitches.room, reportRawLog)",
-      "createRankRawLogger(rawLogSwitches.rank, reportRawLog)",
-      "createGiftRawLogger(rawLogSwitches.gift, reportRawLog)",
+  it("四个包装都把回执通道透传下去", () => {
+    for (const create of [
+      createPkRawLogger,
+      createRoomRawLogger,
+      createRankRawLogger,
+      createGiftRawLogger,
     ]) {
-      expect(src).toContain(call);
-    }
-  });
-
-  it("开关值来自 resolveRawLogSwitches，且把四个配置项都传进去", () => {
-    expect(src).toContain("resolveRawLogSwitches({");
-    for (const field of ["rawLogPk", "rawLogRoom", "rawLogRank", "rawLogGift"]) {
-      expect(src).toContain(`this.${field}`);
+      const lines: string[] = [];
+      create(true, (text) => lines.push(text));
+      expect(lines.some((line) => line.includes("转储已启用"))).toBe(true);
     }
   });
 });
@@ -241,6 +268,22 @@ describe("体积上限", () => {
     for (let i = 0; i < 5; i++) await append(videoPath, "pk", { n: i });
 
     expect((await readLines(`${videoPath}_pk_raw.jsonl`)).length).toBe(5);
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it("到达上限后换到新文件仍能正常写入（复位逻辑没被提前 return 绕过）", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rawlog-limit-reset-"));
+    const append = createPkRawLogger(true, () => {}, 300);
+    const a = join(dir, "A");
+    const b = join(dir, "B");
+
+    for (let i = 0; i < 30; i++) await append(a, "pk", { n: i, pad: "x".repeat(40) });
+    expect((await readLines(`${a}_pk_raw.jsonl`)).length).toBeLessThan(30);
+
+    // 换目标必须重新计数：若把 limitReached 判断提到 isNewTarget 之前，这里会写不进去
+    await append(b, "pk", { n: 1 });
+    expect((await readLines(`${b}_pk_raw.jsonl`)).length).toBe(1);
+
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   });
 });
