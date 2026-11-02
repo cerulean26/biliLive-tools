@@ -395,12 +395,9 @@ router.post("/cut", async (ctx) => {
     task.on("task-end", () => {
       const uid = options?.uploadOptions?.uid;
       const file = options?.uploadOptions?.filePath;
-      // 与 /bili/upload 保持一致：不传这个的话 removeOriginAfterUploadCheck 会被丢掉
-      biliApi.addMedia([file], options?.uploadOptions?.config, uid, {
-        afterUploadDeletAction: options?.uploadOptions?.removeOriginAfterUploadCheck
-          ? "deleteAfterCheck"
-          : "none",
-      });
+      // 不透传 afterUploadDeletAction：切片页「导出并上传」弹窗没有「审核通过后删除」选项，
+      // 传了也无入口可设，保持与上游一致。
+      biliApi.addMedia([file], options?.uploadOptions?.config, uid);
     });
   }
 
