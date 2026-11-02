@@ -1330,13 +1330,9 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         type: "common",
         text: `stop record error: ${String(err)}`,
       });
-    } finally {
-      // try 里那次 close 放在 downloader.stop() 之前，是为了保持「先断弹幕、再停下载」的时序。
-      // 但它位于本 fork 新增的清理逻辑之后：礼物缓存清理与 PK 昵称统计任意一处抛异常，
-      // 都会连带跳过 close，结果是录制已停、弹幕连接却还活着（继续收消息、心跳、断线重连）。
-      // 这里兜底再调一次。上游 close() 只在 OPEN 时才真正关闭，重复调用安全（已实测）。
-      client.close();
     }
+    // 与上游保持一致：此处不设 finally 兜底。代价是本块任一步抛异常都会跳过 close 与
+    // downloader.stop()（上游同构，残余风险见审计报告 M-4）。
     this.usedStream = undefined;
     this.usedSource = undefined;
     this.emit("RecordStop", { recordHandle: this.recordHandle, reason });
