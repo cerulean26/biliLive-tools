@@ -493,8 +493,9 @@ async function getRoomInfoByMobile(
   } = {},
 ): Promise<RoomInfo> {
   if (!secUserId) {
-    console.error(opts);
-    throw new Error("Mobile API need secUserId, please set uid field");
+    throw new Error(
+      `Mobile API need secUserId, please set uid field（${describeCookie(opts.auth)}）`,
+    );
   }
   if (typeof secUserId === "number") {
     throw new Error("Mobile API need secUserId string, please set uid field");
