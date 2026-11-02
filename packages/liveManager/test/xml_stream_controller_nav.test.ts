@@ -111,12 +111,14 @@ describe("空区块抑制：上船 / SC / 礼物按数据条件渲染", () => {
     expect(xml).toContain('</table><h2 id="d">弹幕</h2>');
   });
 
-  it("PK / PK选手沿用既有的 /i/pk、/i/pk_users 条件（抖音产物不渲染）", async () => {
+  it("PK 章节沿用 /i/pk 条件；「PK选手」映射表章节已移除（数据冗余）", async () => {
     const xml = await writeXml();
 
     expect(xml).toContain('<z:if test="/i/pk"><tr><td><a href="#pk">PK</a></td>');
     expect(xml).toContain('<z:if test="/i/pk"><h2 id="pk">PK分数</h2>');
-    expect(xml).toContain('<z:if test="/i/pk_users"><h2 id="pk_users">PK选手</h2>');
+    // 2026-11-03 移除该章节：映射表内容与 PK 表完全重复（实测 24 个含 PK 的产物
+    // 全部同时有 pk_users，「有表无帧」为 0）。数据节点保留，PK 表仍按 @uid 查表翻译。
+    expect(xml).not.toContain('id="pk_users"');
   });
 });
 
