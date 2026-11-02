@@ -290,6 +290,20 @@ export type RawLogReporter = (text: string) => void;
  */
 export const RAW_LOG_MAX_BYTES = 50 * 1024 * 1024;
 
+/**
+ * 去掉 ffmpeg / mesio 分段模板里的占位符。
+ *
+ * 分段录制时 `downloader.videoFilePath` 是**未展开的模板**（ffmpeg `-PART%03d`、mesio `-PART%i`）：
+ * 它对编码器是模板，对 `fs` 却是字面量路径。视频本体不靠它命名 —— app 从 ffmpeg/mesio 的
+ * stderr 解析真实写入路径，段结束再 rename 成命名规则算出的文件名（`Segment.handleSegmentEnd`）；
+ * 转储只有这一个路径来源，不剥离就会把占位符写进磁盘文件名。
+ *
+ * 只在「占位符紧跟扩展名」时剥离，避免误伤标题里恰好含有同样文本的情况。
+ */
+export function stripSegmentPlaceholder(videoPath: string): string {
+  return videoPath.replace(/-PART(?:%(?:0\d+)?d|%i)(?=\.[^.]+$)/, "");
+}
+
 /** 读取单路转储开关（`env` 参数只为便于测试，默认即真实 `process.env`） */
 export function isRawLogEnabled(kind: RawLogKind, env: NodeJS.ProcessEnv = process.env): boolean {
   return env[RAW_LOG_ENV_KEYS[kind]] === "1";
@@ -376,7 +390,8 @@ function createJsonlRawLogger(
 
   return async (videoPath, tag, payload) => {
     if (!videoPath) return;
-    const target = `${videoPath}_${suffix}_raw.jsonl`;
+    // 分段模式下 videoPath 是 `-PART%03d` 这类未展开模板，必须先剥掉占位符
+    const target = `${stripSegmentPlaceholder(videoPath)}_${suffix}_raw.jsonl`;
     const isNewTarget = path !== target;
     try {
       if (isNewTarget) {

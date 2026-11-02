@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,6 +10,7 @@ import {
   describeDisabledRawLogs,
   isRawLogEnabled,
   resolveRawLogSwitches,
+  stripSegmentPlaceholder,
   type RawLogKind,
 } from "../src/index";
 
@@ -240,6 +241,43 @@ describe("体积上限", () => {
     for (let i = 0; i < 5; i++) await append(videoPath, "pk", { n: i });
 
     expect((await readLines(`${videoPath}_pk_raw.jsonl`)).length).toBe(5);
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  });
+});
+
+/**
+ * 分段模式下 `videoFilePath` 是未展开模板（ffmpeg `-PART%03d` / mesio `-PART%i`），
+ * 直接拼文件名会把占位符写进磁盘。视频本体靠 stderr 解析 + rename 命名，转储没有
+ * 那条链路，只能在这里剥离。
+ */
+describe("分段占位符剥离", () => {
+  it("剥掉 ffmpeg / mesio 的占位符，保留扩展名", () => {
+    expect(stripSegmentPlaceholder("C:/v/video-PART%03d.flv")).toBe("C:/v/video.flv");
+    expect(stripSegmentPlaceholder("C:/v/video-PART%i.flv")).toBe("C:/v/video.flv");
+    expect(stripSegmentPlaceholder("C:/v/video-PART%d.flv")).toBe("C:/v/video.flv");
+  });
+
+  it("非分段路径原样返回", () => {
+    for (const p of ["C:/v/video.flv", "C:/v/video-PART001.flv", "C:/v/video-part%03d.flv"]) {
+      expect(stripSegmentPlaceholder(p)).toBe(p);
+    }
+  });
+
+  it("占位符后面没有扩展名时不剥离（避免误伤标题）", () => {
+    const p = "C:/v/标题-PART%03d";
+    expect(stripSegmentPlaceholder(p)).toBe(p);
+  });
+
+  it("端到端：模板路径经写入器落盘后文件名不含 %", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rawlog-seg-"));
+    const append = createPkRawLogger(true, () => {});
+
+    await append(join(dir, "video-PART%03d.flv"), "pk", { n: 1 });
+
+    const files = await readdir(dir);
+    expect(files).toEqual(["video.flv_pk_raw.jsonl"]);
+    expect(files.some((f) => f.includes("%"))).toBe(false);
+
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   });
 });
