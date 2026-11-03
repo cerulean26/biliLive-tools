@@ -9,7 +9,6 @@ import {
   createDownloader,
   enqueuePkNicknameBackfill,
   resolveXmlPathFromVideoPath,
-  buildRecorderDebugLog,
 } from "@bililive-tools/manager";
 import type {
   Recorder,
@@ -406,9 +405,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     if (this.savePk !== false && typeof data?.filename === "string") {
       void enqueuePkNicknameBackfill(resolveXmlPathFromVideoPath(data.filename), {
         query: queryPkNicknameForBackfill,
-        // 透传级别：`buildRecorderDebugLog` 在负载上附加可选 `level`，上游 `DebugLog`
-        // 接口本身不变；shared 侧监听器按 level 落盘（成功=debug，异常=info/warn）。
-        onLog: (text, level) => this.emit("DebugLog", buildRecorderDebugLog(text, level)),
+        // 日志直接进 `DebugLog` 通道（与上游一致：该通道无级别，落盘一律 info）。
+        onLog: (text) => this.emit("DebugLog", { type: "common", text }),
       });
     }
   });
