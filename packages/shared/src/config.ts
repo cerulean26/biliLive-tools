@@ -21,12 +21,34 @@ function getBackupPath(filepath: string): string {
   return `${filepath}${CONFIG_BACKUP_SUFFIX}`;
 }
 
+function getBakTmpPath(backupPath: string): string {
+  return `${backupPath}.${process.pid}.${Date.now()}.tmp`;
+}
+
+function safeUnlink(filepath?: string) {
+  if (!filepath) return;
+  try {
+    if (fs.existsSync(filepath)) fs.unlinkSync(filepath);
+  } catch {
+    // 清理失败不影响主流程
+  }
+}
+
 function readJsonFile(filepath: string): any {
   const text = fs.readFileSync(filepath, "utf-8");
   if (!text.trim()) {
     throw new Error(`配置文件为空: ${filepath}`);
   }
   return JSON.parse(text);
+}
+
+/** 目标文件已存在时沿用它的权限位，避免替换后放宽（用户可能把含 passKey 的配置设为 600） */
+function getExistingMode(filepath: string): number | undefined {
+  try {
+    return fs.statSync(filepath).mode & 0o777;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -47,7 +69,7 @@ function writeTempFile(filepath: string, content: string): string {
 
   let fd: number | undefined;
   try {
-    fd = fs.openSync(tmpPath, "w");
+    fd = fs.openSync(tmpPath, "w", getExistingMode(filepath));
     fs.writeFileSync(fd, content, { encoding: "utf-8" });
     fs.fsyncSync(fd);
     fs.closeSync(fd);
@@ -61,43 +83,80 @@ function writeTempFile(filepath: string, content: string): string {
         // ignore
       }
     }
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore
-    }
+    safeUnlink(tmpPath);
     throw error;
   }
 }
 
 /**
- * 备份当前配置到 `.bak`。
+ * 把当前主文件复制成「待提交的备份」，返回临时备份路径。
  *
+ * 不在替换主文件之前直接覆盖 `.bak`：保存失败时 `.bak` 应保持上一版，
+ * 而不是退化成与主文件同版（那样会白白吃掉一版历史）。
  * 只有当前文件能解析时才备份：避免把损坏/空文件覆盖掉唯一可用的 `.bak`。
- * 备份失败（磁盘满、权限）只告警，不阻塞本次保存。
  */
-function backupConfigFile(filepath: string): void {
-  if (!fs.existsSync(filepath)) return;
+function prepareBackup(filepath: string): string | undefined {
+  if (!fs.existsSync(filepath)) return undefined;
 
   try {
     readJsonFile(filepath);
   } catch {
     log.warn("当前配置无法解析，跳过备份以保留既有 .bak", { filepath });
+    return undefined;
+  }
+
+  const bakTmpPath = getBakTmpPath(getBackupPath(filepath));
+  try {
+    fs.copyFileSync(filepath, bakTmpPath);
+    return bakTmpPath;
+  } catch (error) {
+    safeUnlink(bakTmpPath);
+    log.warn("备份配置文件失败，继续保存", { filepath, error });
+    return undefined;
+  }
+}
+
+/** 主文件替换成功后再提交备份；失败只告警，不影响本次保存结果 */
+function commitBackup(filepath: string, bakTmpPath?: string) {
+  if (!bakTmpPath) return;
+  try {
+    fs.renameSync(bakTmpPath, getBackupPath(filepath));
+  } catch (error) {
+    safeUnlink(bakTmpPath);
+    log.warn("提交配置备份失败", { filepath, error });
+  }
+}
+
+/**
+ * 保证 `.bak` 存在且可解析，否则用当前主文件重建。
+ *
+ * 没有这一步时，首次启动（保存时目标文件还不存在）不会产生 `.bak`，
+ * 于是一次损坏就没有任何可回退的副本。
+ */
+function ensureBackup(filepath: string) {
+  const backupPath = getBackupPath(filepath);
+
+  try {
+    readJsonFile(backupPath);
+    return;
+  } catch {
+    // 不存在或已损坏 → 下面重建
+  }
+
+  try {
+    readJsonFile(filepath);
+  } catch {
+    // 主文件本身不可用，没有可复制的来源
     return;
   }
 
-  const backupPath = getBackupPath(filepath);
-  const tmpBackupPath = `${backupPath}.${process.pid}.${Date.now()}.tmp`;
+  const bakTmpPath = getBakTmpPath(backupPath);
   try {
-    fs.copyFileSync(filepath, tmpBackupPath);
-    fs.renameSync(tmpBackupPath, backupPath);
+    fs.copyFileSync(filepath, bakTmpPath);
+    fs.renameSync(bakTmpPath, backupPath);
   } catch (error) {
-    try {
-      if (fs.existsSync(tmpBackupPath)) fs.unlinkSync(tmpBackupPath);
-    } catch {
-      // ignore
-    }
-    log.warn("备份配置文件失败，继续保存", { filepath, error });
+    safeUnlink(bakTmpPath);
+    log.warn("创建配置备份失败", { filepath, error });
   }
 }
 
@@ -106,8 +165,10 @@ export default class Config extends TypedEmitter<ConfigEvents> {
   data: {
     [propName: string]: any;
   };
-  /** 本次进程内已备份的损坏文件，避免重复生成 .corrupt-* */
+  /** 本轮损坏已保留的副本，避免同一轮里反复生成 `.corrupt-*`；成功保存后重置 */
   private preservedCorruptPath?: string;
+  /** 回退到 `.bak` 的告警只打一次，避免读路径（get 默认不走缓存）刷屏 */
+  private fallbackWarned = false;
 
   constructor() {
     super();
@@ -132,26 +193,25 @@ export default class Config extends TypedEmitter<ConfigEvents> {
     return get(this.data, key);
   }
   save() {
+    let tmpPath: string | undefined;
+    let bakTmpPath: string | undefined;
     try {
       const content = JSON.stringify(this.data);
-      const tmpPath = writeTempFile(this.filepath, content);
+      tmpPath = writeTempFile(this.filepath, content);
+      bakTmpPath = prepareBackup(this.filepath);
 
-      try {
-        backupConfigFile(this.filepath);
-        // 临时文件与目标同目录，同一卷上的 rename 是原子替换：
-        // 失败时目标文件仍是旧版本，不会出现 0 字节/半截 JSON。
-        fs.renameSync(tmpPath, this.filepath);
-      } catch (error) {
-        try {
-          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-        } catch {
-          // ignore
-        }
-        throw error;
-      }
+      // 临时文件与目标同目录，同一卷上的 rename 是原子替换：
+      // 失败时目标文件仍是旧版本，不会出现 0 字节/半截 JSON。
+      fs.renameSync(tmpPath, this.filepath);
+      tmpPath = undefined;
+
+      commitBackup(this.filepath, bakTmpPath);
+      bakTmpPath = undefined;
 
       this.preservedCorruptPath = undefined;
     } catch (error) {
+      safeUnlink(tmpPath);
+      safeUnlink(bakTmpPath);
       log.error("保存配置文件失败", { filepath: this.filepath, error });
       throw error;
     }
@@ -161,12 +221,19 @@ export default class Config extends TypedEmitter<ConfigEvents> {
   }
   init(filepath: string, initData: { [propName: string]: any } = {}) {
     this.filepath = filepath;
+    this.fallbackWarned = false;
+
     if (!fs.existsSync(this.filepath)) {
       this.data = initData;
     } else {
       try {
-        this.read();
-        this.data = defaultsDeep(this.data, initData);
+        const { data, fromBackup } = this.loadData();
+        this.data = defaultsDeep(data, initData);
+        if (fromBackup) {
+          // 保留损坏文件供排查；修复主文件只在 init 做，读路径不写盘
+          this.preserveCorruptFile();
+          this.repairMainFileFromBackup();
+        }
       } catch (e) {
         // 保留损坏文件供排查；不要直接覆盖，否则无法定位是磁盘满还是崩溃
         this.preserveCorruptFile();
@@ -182,6 +249,9 @@ export default class Config extends TypedEmitter<ConfigEvents> {
       // 磁盘满时 save 会失败；此时原文件保持不动，应用仍可用内存配置启动
       log.error("初始化配置保存失败", { filepath, error });
     }
+
+    // 首次启动没有 `.bak` 时补一份，否则第一次损坏就无备份可回退
+    ensureBackup(this.filepath);
   }
   clear() {
     // 清空文件
@@ -189,46 +259,66 @@ export default class Config extends TypedEmitter<ConfigEvents> {
     this.save();
   }
   read() {
-    let primaryError: unknown;
+    this.data = this.loadData().data;
+    return this.data;
+  }
 
+  /**
+   * 读取配置：主文件不可解析时改用 `.bak` 内容。
+   *
+   * 纯读，不写盘。修复主文件的动作交给 `init()`：`AppConfig.get()` 默认
+   * 不走缓存，若在读路径里恢复主文件，"配置损坏且不可写" 时每次 get 都会
+   * 变成一次临时文件写入 + fsync + 告警。
+   */
+  private loadData(): { data: any; fromBackup: boolean } {
     try {
-      this.data = readJsonFile(this.filepath);
-      return this.data;
+      return { data: readJsonFile(this.filepath), fromBackup: false };
     } catch (error) {
-      primaryError = error;
-    }
-
-    const backupPath = getBackupPath(this.filepath);
-    if (fs.existsSync(backupPath)) {
-      try {
-        const backupData = readJsonFile(backupPath);
-        this.preserveCorruptFile();
-
-        // 用 .bak 恢复主文件；失败时本次仍返回 .bak 内容，不阻塞调用方
+      const backupPath = getBackupPath(this.filepath);
+      if (fs.existsSync(backupPath)) {
         try {
-          const backupText = fs.readFileSync(backupPath, "utf-8");
-          const tmpPath = writeTempFile(this.filepath, backupText);
-          fs.renameSync(tmpPath, this.filepath);
-          log.warn("主配置文件损坏，已从 .bak 恢复", { filepath: this.filepath });
-        } catch (restoreError) {
-          log.warn("从 .bak 恢复主配置失败，本次使用 .bak 内容", {
-            filepath: this.filepath,
-            restoreError,
-          });
+          const data = readJsonFile(backupPath);
+          if (!this.fallbackWarned) {
+            this.fallbackWarned = true;
+            log.warn("主配置文件无法解析，本次改用 .bak 内容", {
+              filepath: this.filepath,
+              error,
+            });
+          }
+          return { data, fromBackup: true };
+        } catch (backupError) {
+          if (!this.fallbackWarned) {
+            this.fallbackWarned = true;
+            log.error("主配置与 .bak 均无法解析", {
+              filepath: this.filepath,
+              primaryError: error,
+              backupError,
+            });
+          }
         }
-
-        this.data = backupData;
-        return this.data;
-      } catch (backupError) {
-        log.error("主配置与 .bak 均无法解析", {
-          filepath: this.filepath,
-          primaryError,
-          backupError,
-        });
       }
-    }
 
-    throw primaryError instanceof Error ? primaryError : new Error(String(primaryError));
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+  }
+
+  /** 主文件损坏但 `.bak` 可用时，用 `.bak` 内容重写主文件 */
+  private repairMainFileFromBackup() {
+    const backupPath = getBackupPath(this.filepath);
+    let tmpPath: string | undefined;
+    try {
+      const backupText = fs.readFileSync(backupPath, "utf-8");
+      tmpPath = writeTempFile(this.filepath, backupText);
+      fs.renameSync(tmpPath, this.filepath);
+      tmpPath = undefined;
+      log.warn("主配置文件损坏，已从 .bak 恢复", { filepath: this.filepath });
+    } catch (error) {
+      safeUnlink(tmpPath);
+      log.warn("从 .bak 恢复主配置失败，本次使用 .bak 内容", {
+        filepath: this.filepath,
+        error,
+      });
+    }
   }
 
   private preserveCorruptFile() {

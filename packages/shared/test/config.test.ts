@@ -12,6 +12,7 @@ vi.mock("../src/utils/log.js", () => ({
 }));
 
 import Config, { AppConfig } from "../src/config.js";
+import log from "../src/utils/log.js";
 
 describe("Config", () => {
   let tempDir: string;
@@ -216,6 +217,130 @@ describe("Config", () => {
     config.init(configPath, { ok: true });
 
     expect(config.read()).toEqual({ ok: true });
+  });
+
+  it("首次初始化后即存在可回退的 .bak", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+
+    expect(JSON.parse(fs.readFileSync(`${configPath}.bak`, "utf-8"))).toEqual({ count: 1 });
+  });
+
+  it("read 回退到 .bak 时不改写主文件，也不留临时文件", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+    config.set("count", 2); // .bak = { count: 1 }
+
+    fs.writeFileSync(configPath, "{broken-json");
+
+    expect(config.read()).toEqual({ count: 1 });
+    // 读路径不允许有写副作用：主文件保持损坏状态，修复只发生在 init
+    expect(fs.readFileSync(configPath, "utf-8")).toBe("{broken-json");
+    expect(fs.readdirSync(tempDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("init 修复主文件失败时不留临时文件", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+    config.set("count", 2); // .bak = { count: 1 }
+
+    fs.writeFileSync(configPath, "{broken-json");
+
+    const originalRename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation(((
+      from: fs.PathLike,
+      to: fs.PathLike,
+    ) => {
+      if (to === configPath) throw new Error("模拟 EPERM");
+      return originalRename(from, to);
+    }) as typeof fs.renameSync);
+
+    try {
+      const recovered = new Config();
+      recovered.init(configPath, { default: true });
+      expect(recovered.read()).toEqual({ count: 1 });
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(fs.readdirSync(tempDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("保存失败时 .bak 保持上一版，不被压成与主文件同版", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+    config.set("count", 2); // .bak = { count: 1 }
+
+    const originalRename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation(((
+      from: fs.PathLike,
+      to: fs.PathLike,
+    ) => {
+      if (to === configPath) throw new Error("模拟 ENOSPC");
+      return originalRename(from, to);
+    }) as typeof fs.renameSync);
+
+    try {
+      expect(() => config.set("count", 3)).toThrow("模拟 ENOSPC");
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(JSON.parse(fs.readFileSync(configPath, "utf-8"))).toEqual({ count: 2 });
+    expect(JSON.parse(fs.readFileSync(`${configPath}.bak`, "utf-8"))).toEqual({ count: 1 });
+  });
+
+  it("同一轮损坏只保留一份 .corrupt 副本", () => {
+    fs.writeFileSync(configPath, "not-json");
+    fs.writeFileSync(`${configPath}.bak`, "also-not-json");
+
+    const originalRename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation(((
+      from: fs.PathLike,
+      to: fs.PathLike,
+    ) => {
+      if (to === configPath) throw new Error("模拟 ENOSPC");
+      return originalRename(from, to);
+    }) as typeof fs.renameSync);
+
+    try {
+      const config = new Config();
+      config.init(configPath, { first: true });
+      // 保存仍然失败，preservedCorruptPath 未被清空，第二次不应再生成副本
+      config.init(configPath, { second: true });
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(fs.readdirSync(tempDir).filter((name) => name.includes(".corrupt-"))).toHaveLength(1);
+  });
+
+  it("主文件与 .bak 都损坏时，用重建后的配置补齐 .bak", () => {
+    fs.writeFileSync(configPath, "not-json");
+    fs.writeFileSync(`${configPath}.bak`, "also-not-json");
+
+    const config = new Config();
+    config.init(configPath, { recovered: true });
+
+    expect(JSON.parse(fs.readFileSync(`${configPath}.bak`, "utf-8"))).toEqual({ recovered: true });
+  });
+
+  it("回退到 .bak 的告警只打一次，不会随 get 次数刷屏", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+    config.set("count", 2);
+
+    fs.writeFileSync(configPath, "{broken-json");
+    vi.mocked(log.warn).mockClear();
+
+    config.get("count");
+    config.get("count");
+    config.get("count");
+
+    const fallbackWarnings = vi
+      .mocked(log.warn)
+      .mock.calls.filter((call) => call[0] === "主配置文件无法解析，本次改用 .bak 内容");
+    expect(fallbackWarnings).toHaveLength(1);
   });
 });
 
