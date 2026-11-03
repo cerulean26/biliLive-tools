@@ -34,12 +34,115 @@ function safeUnlink(filepath?: string) {
   }
 }
 
+/** 配置文件的合法根形状：普通对象。`{}` 必须保留（`clear()` 的产物） */
+function isConfigObject(data: unknown): data is Record<string, any> {
+  return data !== null && typeof data === "object" && !Array.isArray(data);
+}
+
+/** 磁盘满等写入失败的关键信息在 error.code 上，显式记录以免日志里只剩一句 message */
+function getErrorCode(error: unknown): string | undefined {
+  if (error === null || typeof error !== "object" || !("code" in error)) return undefined;
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === undefined ? undefined : String(code);
+}
+
+/**
+ * 读取并解析配置文件。
+ *
+ * 判据不止「JSON.parse 是否抛错」：`null`/数组/字符串/数字都能 parse，但赋给
+ * `this.data` 后 `set()` 改的是非索引属性、`stringify` 时被丢弃，用户改设置会
+ * 静默失效。这类内容按损坏处理，走与空文件相同的回退路径。
+ * 顺带剥掉 UTF-8 BOM：Windows 记事本另存为会把 BOM 写进 `.json`，而
+ * `JSON.parse("\uFEFF{...}")` 直接抛错。
+ */
 function readJsonFile(filepath: string): any {
-  const text = fs.readFileSync(filepath, "utf-8");
+  const text = fs.readFileSync(filepath, "utf-8").replace(/^\uFEFF/, "");
   if (!text.trim()) {
     throw new Error(`配置文件为空: ${filepath}`);
   }
-  return JSON.parse(text);
+  const data = JSON.parse(text);
+  if (!isConfigObject(data)) {
+    throw new Error(`配置文件内容不是对象: ${filepath}`);
+  }
+  return data;
+}
+
+/** 按未闭合的括号栈生成补全串，用于把截断的 JSON 接回去 */
+function buildClosers(stack: string[]): string {
+  let closers = "";
+  for (let i = stack.length - 1; i >= 0; i--) {
+    closers += stack[i] === "{" ? "}" : "]";
+  }
+  return closers;
+}
+
+/** 抢救时最多回退的结构边界数，避免病态输入把启动拖住 */
+const SALVAGE_MAX_ATTEMPTS = 50;
+
+/**
+ * 从被截断的配置文本里抢救可解析的部分。
+ *
+ * 磁盘满/断电导致的中断几乎总是「尾部缺失」：前面的键值对仍然完整，只是 JSON
+ * 没有闭合。此时直接落到默认值会让用户丢掉全部设置（2026-10-16 事故即如此），
+ * 所以按结构边界从后往前回退，找到最长的可解析前缀再补齐括号。
+ *
+ * 只在主文件与 `.bak` 都读不出时作为最后手段使用；原文由 `.corrupt-*` 保留。
+ */
+function salvageTruncatedObject(text: string): Record<string, any> | undefined {
+  const source = text.replace(/^\uFEFF/, "");
+  if (!source.trim()) return undefined;
+
+  const candidates: { end: number; closers: string }[] = [];
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+    } else if (char === "{" || char === "[") {
+      stack.push(char);
+    } else if (char === "}" || char === "]") {
+      stack.pop();
+      if (stack.length === 0) {
+        // 顶层值已经闭合，后面的内容都是垃圾，没必要再往后看
+        candidates.push({ end: i + 1, closers: "" });
+        break;
+      }
+      candidates.push({ end: i + 1, closers: buildClosers(stack) });
+    } else if (char === "," && stack.length > 0) {
+      // 逗号前是完整的成员，从这里截断只丢掉尚未写完的那一个
+      candidates.push({ end: i, closers: buildClosers(stack) });
+    }
+  }
+
+  // 末尾直接补括号：截断点正好落在完整值之后时能救回全部剩余内容
+  if (stack.length > 0) {
+    candidates.push({ end: source.length, closers: buildClosers(stack) });
+  }
+
+  // 越靠后的边界保留的数据越多，从后往前试
+  const attempts = candidates.slice(-SALVAGE_MAX_ATTEMPTS).reverse();
+  for (const candidate of attempts) {
+    const prefix = source.slice(0, candidate.end).trimEnd();
+    try {
+      const data = JSON.parse(prefix + candidate.closers);
+      if (isConfigObject(data)) return data;
+    } catch {
+      // 这个边界救不回来，继续往前退
+    }
+  }
+
+  return undefined;
 }
 
 /** 目标文件已存在时沿用它的权限位，避免替换后放宽（用户可能把含 passKey 的配置设为 600） */
@@ -212,7 +315,12 @@ export default class Config extends TypedEmitter<ConfigEvents> {
     } catch (error) {
       safeUnlink(tmpPath);
       safeUnlink(bakTmpPath);
-      log.error("保存配置文件失败", { filepath: this.filepath, error });
+      // 磁盘满/权限不足时唯一有用的信息是 error.code，单独记一份便于事后定性
+      log.error("保存配置文件失败", {
+        filepath: this.filepath,
+        code: getErrorCode(error),
+        error,
+      });
       throw error;
     }
   }
@@ -237,9 +345,22 @@ export default class Config extends TypedEmitter<ConfigEvents> {
       } catch (e) {
         // 保留损坏文件供排查；不要直接覆盖，否则无法定位是磁盘满还是崩溃
         this.preserveCorruptFile();
-        this.data = initData;
-        log.error(e);
-        log.error("读取配置文件失败，初始化配置");
+
+        // 没有可用的 `.bak` 时，磁盘满留下的通常是「尾部被截断」的配置，
+        // 前面大部分设置仍然完整，尽力救回来比整份落回默认值好
+        const salvaged = this.salvageCorruptFile();
+        if (salvaged) {
+          this.data = defaultsDeep(salvaged, initData);
+          log.warn("配置文件损坏，已尽力恢复可解析部分，请检查设置是否完整", {
+            filepath: this.filepath,
+            corruptBackup: this.preservedCorruptPath,
+            error: e,
+          });
+        } else {
+          this.data = initData;
+          log.error(e);
+          log.error("读取配置文件失败，初始化配置");
+        }
       }
     }
 
@@ -247,7 +368,11 @@ export default class Config extends TypedEmitter<ConfigEvents> {
       this.save();
     } catch (error) {
       // 磁盘满时 save 会失败；此时原文件保持不动，应用仍可用内存配置启动
-      log.error("初始化配置保存失败", { filepath, error });
+      log.error("初始化配置保存失败", {
+        filepath,
+        code: getErrorCode(error),
+        error,
+      });
     }
 
     // 首次启动没有 `.bak` 时补一份，否则第一次损坏就无备份可回退
@@ -299,6 +424,26 @@ export default class Config extends TypedEmitter<ConfigEvents> {
       }
 
       throw error instanceof Error ? error : new Error(String(error));
+    }
+  }
+
+  /**
+   * 主文件与 `.bak` 都读不出时的最后手段：从损坏文本里抢救可解析的部分。
+   *
+   * 读的是主文件原本的内容（`preserveCorruptFile` 已经另存了一份），返回
+   * `undefined` 表示连部分恢复也做不到，调用方应回落到默认配置。
+   */
+  private salvageCorruptFile(): Record<string, any> | undefined {
+    try {
+      const text = fs.readFileSync(this.filepath, "utf-8");
+      return salvageTruncatedObject(text);
+    } catch (error) {
+      log.warn("读取损坏的配置文件失败，无法尝试恢复", {
+        filepath: this.filepath,
+        code: getErrorCode(error),
+        error,
+      });
+      return undefined;
     }
   }
 

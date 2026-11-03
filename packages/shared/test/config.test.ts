@@ -342,6 +342,130 @@ describe("Config", () => {
       .mock.calls.filter((call) => call[0] === "主配置文件无法解析，本次改用 .bak 内容");
     expect(fallbackWarnings).toHaveLength(1);
   });
+
+  it("配置被截断时尽力恢复可解析的部分，而不是整份落回默认值", () => {
+    // 复刻 2026-10-16 事故：写入被中断，尾部缺失，且当时没有 .bak 可回退
+    fs.writeFileSync(
+      configPath,
+      '{"host":"0.0.0.0","port":18010,"recorder":{"savePath":"D:/records"},"webhook":{"list":',
+    );
+
+    const config = new Config();
+    config.init(configPath, { port: 1, restored: false });
+
+    expect(config.read()).toEqual({
+      host: "0.0.0.0",
+      port: 18010,
+      recorder: { savePath: "D:/records" },
+      restored: false,
+    });
+  });
+
+  it("截断点落在完整值之后时能补回括号，数组也能一起恢复", () => {
+    fs.writeFileSync(configPath, '{"list":[1,2,3');
+
+    const config = new Config();
+    config.init(configPath, {});
+
+    expect(config.read()).toEqual({ list: [1, 2, 3] });
+  });
+
+  it("抢救成功后仍保留 .corrupt 原文，并留一条告警", () => {
+    const truncated = '{"host":"0.0.0.0","port":18010,"extra":';
+    fs.writeFileSync(configPath, truncated);
+    vi.mocked(log.warn).mockClear();
+
+    const config = new Config();
+    config.init(configPath, { default: true });
+
+    const corruptFiles = fs.readdirSync(tempDir).filter((name) => name.includes(".corrupt-"));
+    expect(corruptFiles).toHaveLength(1);
+    expect(fs.readFileSync(path.join(tempDir, corruptFiles[0]), "utf-8")).toBe(truncated);
+
+    const salvageWarnings = vi
+      .mocked(log.warn)
+      .mock.calls.filter(
+        (call) => call[0] === "配置文件损坏，已尽力恢复可解析部分，请检查设置是否完整",
+      );
+    expect(salvageWarnings).toHaveLength(1);
+  });
+
+  it("有可用的 .bak 时优先用 .bak，不去抢救半截的主文件", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+    config.set("count", 2); // .bak = { count: 1 }
+
+    fs.writeFileSync(configPath, '{"count":99,"broken":');
+
+    const recovered = new Config();
+    recovered.init(configPath, {});
+
+    expect(recovered.read()).toEqual({ count: 1 });
+  });
+
+  it.each([
+    ["null", "null"],
+    ["数组", "[]"],
+    ["数字", "123"],
+    ["字符串", '"abc"'],
+  ])("主文件是 %s 时按损坏处理，不会让配置退化成非对象", (_label, content) => {
+    fs.writeFileSync(configPath, content);
+
+    const config = new Config();
+    config.init(configPath, { ok: true });
+
+    expect(config.read()).toEqual({ ok: true });
+    expect(fs.readdirSync(tempDir).filter((name) => name.includes(".corrupt-"))).toHaveLength(1);
+  });
+
+  it("空对象是合法状态（clear 的产物），不会被当成损坏", () => {
+    fs.writeFileSync(configPath, "{}");
+
+    const config = new Config();
+    config.init(configPath, {});
+
+    expect(config.read()).toEqual({});
+    expect(fs.readdirSync(tempDir).filter((name) => name.includes(".corrupt-"))).toHaveLength(0);
+  });
+
+  it("带 UTF-8 BOM 的配置按正常文件读取，不判为损坏", () => {
+    // Windows 记事本另存为 UTF-8 会给 .json 加 BOM，JSON.parse 直接抛错
+    fs.writeFileSync(configPath, `\uFEFF${JSON.stringify({ count: 1 })}`);
+
+    const config = new Config();
+    config.init(configPath, { default: true });
+
+    expect(config.read()).toEqual({ count: 1, default: true });
+    expect(fs.readdirSync(tempDir).filter((name) => name.includes(".corrupt-"))).toHaveLength(0);
+  });
+
+  it("保存失败时日志带上 error.code，便于区分磁盘满与权限问题", () => {
+    const config = new Config();
+    config.init(configPath, { count: 1 });
+    vi.mocked(log.error).mockClear();
+
+    const originalRename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation(((
+      from: fs.PathLike,
+      to: fs.PathLike,
+    ) => {
+      if (to === configPath) {
+        throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+      }
+      return originalRename(from, to);
+    }) as typeof fs.renameSync);
+
+    try {
+      expect(() => config.set("count", 2)).toThrow("no space left on device");
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(log.error).toHaveBeenCalledWith(
+      "保存配置文件失败",
+      expect.objectContaining({ code: "ENOSPC" }),
+    );
+  });
 });
 
 describe("AppConfig", () => {
