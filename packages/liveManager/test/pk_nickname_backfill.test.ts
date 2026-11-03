@@ -205,6 +205,62 @@ describe("backfillPkNicknames", () => {
   });
 });
 
+/**
+ * 录制器侧是 `void enqueuePkNicknameBackfill(...)`，返回值被丢弃 ⇒ 日志是**唯一**能看出
+ * 「补全到底有没有生效」的地方。所以每种非 `no-pending` 结果都必须留痕，而常态的
+ * `no-pending` 必须安静（分段录制下每段都会走一次，打了就是刷屏）。
+ */
+describe("补全结果的日志留痕", () => {
+  function collect() {
+    const lines: string[] = [];
+    return { lines, onLog: (text: string) => lines.push(text) };
+  }
+
+  it("全部补到：一条日志，含条数与文件名", async () => {
+    const file = await writeXml("log-ok.xml", buildXml({ pending: ["2", "3"] }));
+    const { lines, onLog } = collect();
+
+    await backfillPkNicknames(file, { query: async () => "乙", onLog });
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("[PK] 昵称补全：2/2 已写入");
+    expect(lines[0]).toContain("log-ok.xml");
+  });
+
+  it("部分补到：日志带上剩余数量（下次还要补）", async () => {
+    const file = await writeXml("log-part.xml", buildXml({ pending: ["2", "3"] }));
+    const { lines, onLog } = collect();
+
+    await backfillPkNicknames(file, {
+      query: async (uid) => (uid === "2" ? "乙" : null),
+      onLog,
+    });
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("1/2 已写入");
+    expect(lines[0]).toContain("1 个留待下次");
+  });
+
+  it("一个都没补到：也要留痕（否则等同于静默失败）", async () => {
+    const file = await writeXml("log-none.xml", buildXml({ pending: ["2"] }));
+    const { lines, onLog } = collect();
+
+    await backfillPkNicknames(file, { query: async () => null, onLog });
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("1 个全部未取到");
+  });
+
+  it("没有待补清单时不打日志（绝大多数分段都是这个结果，打了就是每段刷一条）", async () => {
+    const file = await writeXml("log-idle.xml", buildXml({ users: [["1", "甲"]] }));
+    const { lines, onLog } = collect();
+
+    await backfillPkNicknames(file, { query: async () => "乙", onLog });
+
+    expect(lines).toHaveLength(0);
+  });
+});
+
 describe("enqueuePkNicknameBackfill", () => {
   it("同一文件重复入队只跑一次", async () => {
     const file = await writeXml("j.xml", buildXml({ pending: ["2"] }));

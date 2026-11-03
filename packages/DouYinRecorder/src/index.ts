@@ -405,7 +405,9 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     if (this.savePk !== false && typeof data?.filename === "string") {
       void enqueuePkNicknameBackfill(resolveXmlPathFromVideoPath(data.filename), {
         query: queryPkNicknameForBackfill,
-        onLog: (text) => this.emit("DebugLog", { type: "pkNickname", text }),
+        // type 用 "common" 与上面「[PK] 昵称缓存」统计日志一致（DebugLog 按 type 分类展示）；
+        // `logger.info` 只过滤 ffmpeg，所以这些文本会原样进 main.log。
+        onLog: (text) => this.emit("DebugLog", { type: "common", text }),
       });
     }
   });

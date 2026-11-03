@@ -88,10 +88,43 @@ export async function backfillPkNicknames(
     remaining: total,
   });
 
+  /** 日志里带文件名：一次录制会产生多个分段，只有文件名能让结论对到具体某一段 */
+  const name = path.basename(xmlPath);
+  /**
+   * 结果留痕。
+   *
+   * 录制器侧是 `void enqueuePkNicknameBackfill(...)`，返回值被丢弃 ⇒ 补全有没有生效、
+   * 还剩几个，**只能**从这条日志看出来。所以除 `no-pending` 外每种结果都必须打：
+   * 没有清单的段（无 PK，或 battle 覆盖了全部选手）是绝大多数，打出来只是刷屏。
+   */
+  const report = (result: PkNicknameBackfillResult): PkNicknameBackfillResult => {
+    switch (result.status) {
+      case "resolved":
+        log(`[PK] 昵称补全：${result.resolved}/${result.total} 已写入（${name}）`);
+        break;
+      case "partial":
+        log(
+          `[PK] 昵称补全：${result.resolved}/${result.total} 已写入，` +
+            `${result.remaining} 个留待下次（${name}）`,
+        );
+        break;
+      case "unresolved":
+        log(`[PK] 昵称补全：${result.total} 个全部未取到，留待下次（${name}）`);
+        break;
+      case "aborted":
+        // 具体原因在上面的失败日志里（找不到 `</i>` / rename 失败），这里补上数量
+        log(`[PK] 昵称补全中止：${result.total} 个仍待补（${name}）`);
+        break;
+      case "no-pending":
+        break;
+    }
+    return result;
+  };
+
   const tail = await readTailText(xmlPath, TAIL_BYTES);
-  if (tail === null) return empty("no-pending");
+  if (tail === null) return report(empty("no-pending"));
   const pending = parsePkPendingComment(tail);
-  if (!pending) return empty("no-pending");
+  if (!pending) return report(empty("no-pending"));
 
   const found = new Map<string, string>();
   await mapWithConcurrency(pending, opts.concurrency ?? DEFAULT_CONCURRENCY, async (uid) => {
@@ -103,13 +136,13 @@ export async function backfillPkNicknames(
     }
   });
 
-  if (found.size === 0) return empty("unresolved", pending.length);
+  if (found.size === 0) return report(empty("unresolved", pending.length));
 
   const remaining = pending.filter((uid) => !found.has(uid));
   const closeOffset = await findLastCloseTagOffset(xmlPath);
   if (closeOffset < 0) {
     log(`文件里找不到 </i>，放弃补写：${xmlPath}`);
-    return empty("aborted", pending.length);
+    return report(empty("aborted", pending.length));
   }
 
   const tmpPath = `${xmlPath}.pkbackfill.tmp`;
@@ -129,15 +162,15 @@ export async function backfillPkNicknames(
       `PK 昵称补写失败（保留原文件，稍后重试）：${xmlPath} —— ` +
         (error instanceof Error ? error.message : String(error)),
     );
-    return empty("aborted", pending.length);
+    return report(empty("aborted", pending.length));
   }
 
-  return {
+  return report({
     status: remaining.length > 0 ? "partial" : "resolved",
     total: pending.length,
     resolved: found.size,
     remaining: remaining.length,
-  };
+  });
 }
 
 /** 读文件尾部文本；文件不存在时返回 `null`（调用方按「没活干」处理） */
