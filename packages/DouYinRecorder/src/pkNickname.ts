@@ -137,9 +137,14 @@ const PK_NICKNAME_WARNED_LIMIT = 2000;
  * `flush` 前等待「在途昵称查询」的最长时间（ms）。
  *
  * 批量补齐昵称时会等待在途查询收尾；若某个查询卡住，不能被它拖住录制收尾。
- * 取值依据：api 通常 ~100ms（ttwid 注册可能再 +250ms），3s 足够富余。
+ * 取值依据（实测：单次 profile 250–470ms，ttwid 注册再 +~100ms）：
+ * 并发 4 ⇒ 一块约 500ms；实测每份产物约 5.6 人 ⇒ 2 块约 1s。
+ * 故 1.5s 让常见场次完整跑完，同时把 flush 丢条窗口（M-1）从 3s 砍半。
+ * ⚠️ 被截断的 uid **不记失败**：请求仍在后台跑完并写入缓存，只是本次映射表拿不到
+ * （见下方 race 语义）。但一个文件只有一段映射表（一 controller 一次 flush）
+ * ⇒ 本次截断即该文件永久缺这个 uid 的昵称。
  */
-export const PK_NICKNAME_FLUSH_WAIT_TIMEOUT = 3_000;
+export const PK_NICKNAME_FLUSH_WAIT_TIMEOUT = 1_500;
 /** flush 时批量补查的并发上限：兼顾速度与「不触发风控」 */
 const PK_NICKNAME_FLUSH_CONCURRENCY = 4;
 

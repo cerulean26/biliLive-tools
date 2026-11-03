@@ -418,6 +418,25 @@ describe("resolvePendingPkNicknames: flush 前批量补齐昵称", () => {
     expect(r.size).toBe(0);
   });
 
+  it("被总超时截断的 uid 不记失败，后台结果仍落缓存供下次复用", async () => {
+    // 截断只意味着「本次拿不到」，不能在 uid 上留下永久/瞬时失败记录 ——
+    // 否则一次慢网络会把该 uid 推进 transientFailures，连续三轮就永久拉黑。
+    const query = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+      return { status: "found", nickname: "迟到" } as const;
+    });
+
+    const first = await resolvePendingPkNicknames(store, ["u10"], { query, timeoutMs: 30 });
+    expect(first.size).toBe(0); // 本次预算内没拿到
+    expect(store.failed.has("u10")).toBe(false); // 不永久拉黑
+    expect(store.transientFailures.has("u10")).toBe(false); // 也不算一次失败
+
+    await new Promise((r) => setTimeout(r, 200)); // 等后台请求收尾
+    const second = await resolvePendingPkNicknames(store, ["u10"], { timeoutMs: 30 });
+    expect(second.get("u10")).toBe("迟到"); // 下次直接命中
+    expect(query).toHaveBeenCalledTimes(1); // 命中缓存，不重复请求
+  });
+
   it("会先在途查询收尾、再回读缓存（等待是承重的）", async () => {
     let settled = false;
     const inflight = new Promise<void>((resolve) => {
