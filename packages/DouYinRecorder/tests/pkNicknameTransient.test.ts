@@ -18,8 +18,10 @@ import { classifyProfileResponse } from "../src/douyin_api.js";
  *   - `getUserNickname`（douyin_api.ts）：网络层产出 `{ found | not_found | unavailable }`
  *   - `routePkNicknameResult`（index.ts）：消费该结果，写入对应状态
  *
- * ⚠️ 设计上**不做任何自动重试**：任何失败都只是「本次未取到」，记入 `store.failed` 后
- * 本会话不再查 —— 持续故障下反复打接口会触发风控，而封 IP 不可逆。需要重查由用户重启程序。
+ * ⚠️ 失败**分级**（N-7 修复后）：`not_found` 一次即永久跳过；`unavailable` 只累计轮数，
+ * 连续 3 轮才永久跳过；一轮内失败占比过半（样本 ≥5）时熔断中止本轮剩余查询。
+ * 防护落在「轮」这一层而不是逐个 uid 静默放弃 —— 否则 ttwid 未就绪或一次网络抖动
+ * 就会让整场昵称永久退化成 `@uid`（每次 flush 只有 3 秒预算，慢一轮很常见）。
  */
 
 // ── getUserNickname 的网络隔离 ─────────────────────────────────────────────
@@ -300,17 +302,85 @@ describe("resolvePendingPkNicknames: flush 前批量补齐昵称", () => {
     expect(r.get("b")).toBe("nick-b");
   });
 
-  it("unavailable → 不返回、记入不再查询；**第二次 flush 不再发请求**（不做重试）", async () => {
+  it("unavailable → 单轮不拉黑，连续 3 轮才永久放弃（N-7）", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const query = vi.fn(async () => ({ status: "unavailable" }) as const);
-      const first = await resolvePendingPkNicknames(store, ["u4"], { query });
-      expect(first.size).toBe(0);
-      expect(store.failed.has("u4")).toBe(true);
 
-      const second = await resolvePendingPkNicknames(store, ["u4"], { query });
-      expect(second.size).toBe(0);
-      expect(query).toHaveBeenCalledTimes(1); // 核心：不重试，避免持续故障下反复打接口
+      // 第 1、2 轮：只是「本次未取到」，不得写 failed，且计数递增
+      for (let round = 1; round <= 2; round++) {
+        expect((await resolvePendingPkNicknames(store, ["u4"], { query })).size).toBe(0);
+        expect(store.failed.has("u4")).toBe(false);
+        expect(store.transientFailures.get("u4")).toBe(round);
+      }
+      expect(query).toHaveBeenCalledTimes(2);
+
+      // 第 3 轮达到上限 → 升级为永久跳过
+      await resolvePendingPkNicknames(store, ["u4"], { query });
+      expect(store.failed.has("u4")).toBe(true);
+      expect(query).toHaveBeenCalledTimes(3);
+
+      // 第 4 轮起不再发请求
+      await resolvePendingPkNicknames(store, ["u4"], { query });
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("连续"));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("中途查到就清零：偶发失败不会被累计成永久拉黑（N-7）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const query = vi
+        .fn()
+        .mockResolvedValueOnce({ status: "unavailable" })
+        .mockResolvedValueOnce({ status: "unavailable" })
+        .mockResolvedValueOnce({ status: "found", nickname: "第三次成功" })
+        .mockResolvedValueOnce({ status: "unavailable" });
+      await resolvePendingPkNicknames(store, ["u4b"], { query });
+      await resolvePendingPkNicknames(store, ["u4b"], { query });
+      const ok = await resolvePendingPkNicknames(store, ["u4b"], { query });
+      expect(ok.get("u4b")).toBe("第三次成功");
+      expect(store.transientFailures.has("u4b")).toBe(false); // 成功即清零
+
+      // 已拿到昵称的 uid 不会再被查询（缓存命中），故后续轮次既不计失败也不拉黑
+      await resolvePendingPkNicknames(store, ["u4b"], { query });
+      expect(store.failed.has("u4b")).toBe(false);
+      expect(query).toHaveBeenCalledTimes(3);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("writePkNickname 成功后清零连续失败计数", () => {
+    store.transientFailures.set("u4c", 2);
+    writePkNickname(store, "u4c", "拿到了", "api");
+    expect(store.transientFailures.has("u4c")).toBe(false);
+  });
+
+  it("熔断：一轮内失败占比过半且样本 ≥5 → 中止本轮剩余 uid，且不写永久失败（N-7）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const query = vi.fn(async () => ({ status: "unavailable" }) as const);
+      const uids = Array.from({ length: 10 }, (_, i) => `b${i}`);
+      await resolvePendingPkNicknames(store, uids, { query });
+
+      // 并发 4：第 1 块 4 个（样本不足不熔断）→ 第 2 块把样本推到 8/8 ⇒ 熔断，剩 2 个不查
+      expect(query).toHaveBeenCalledTimes(8);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("中止本轮剩余"));
+      expect(store.failed.size).toBe(0); // 熔断只是「本轮不可用」
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("少量 uid 全失败不触发熔断（样本不足时占比无意义）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const query = vi.fn(async () => ({ status: "unavailable" }) as const);
+      await resolvePendingPkNicknames(store, ["c1", "c2", "c3"], { query });
+      expect(query).toHaveBeenCalledTimes(3); // 三个都查了，没有因 100% 失败而提前中止
     } finally {
       warn.mockRestore();
     }

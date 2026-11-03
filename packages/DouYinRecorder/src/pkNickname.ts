@@ -57,14 +57,19 @@ export interface PkNicknameStore {
   /** uid -> 昵称（带来源与更新时间） */
   cache: Map<string, PkNicknameEntry>;
   /**
-   * 本会话**不再查询**的 uid。两类都记在这里：
-   * - 服务端确认「查无此人」（`status_code` 3170 / 2）
-   * - 本次未取到（ttwid / 网络 / HTTP / 响应体异常）
+   * **永久**不再查询的 uid，只有两种来源：
+   * - 服务端确认「查无此人」（`status_code` 3170 / 2）；
+   * - 同一 uid 连续 `PK_NICKNAME_TRANSIENT_MAX` 轮 `unavailable`（判为「该 uid 恒异常」）。
    *
-   * 后果一致（都避免持续故障下反复打接口触发风控），但含义不同 ——
-   * 前者是结论（重启也没用），后者只是一次没拿到（重启可重查）。告警措辞据此区分。
+   * ⚠️ 单轮 `unavailable` **不**进这里：它多半与 uid 无关（ttwid 未就绪 / 网络抖动 /
+   * 响应体异常），按 uid 记账等于把环境故障误记成用户属性。
    */
   failed: Set<string>;
+  /**
+   * 连续 `unavailable` 的次数（uid -> 轮数），达到 `PK_NICKNAME_TRANSIENT_MAX` 才升级进
+   * `failed`；查到昵称即清零（见 `writePkNickname`）。
+   */
+  transientFailures: Map<string, number>;
   /** 进行中的查询，用于同一 uid 的并发去重 */
   pending: Map<string, Promise<GetUserNicknameResult | null>>;
   /** 已就「未取到 / 查不到」提示过的 uid，避免刷屏 */
@@ -86,6 +91,7 @@ export function createPkNicknameStore(): PkNicknameStore {
   return {
     cache: new Map(),
     failed: new Set(),
+    transientFailures: new Map(),
     pending: new Map(),
     warnedFailed: new Set(),
   };
@@ -111,6 +117,20 @@ export function getPkNicknameStore(key: string): PkNicknameStore {
 
 /** 本会话不再查询的 uid 上限（D3：原无上限，长跑进程单调增长） */
 const PK_NICKNAME_FAILED_LIMIT = 2000;
+/** `transientFailures` 的上限（与 `failed` 同量级，防长跑进程单调增长） */
+const PK_NICKNAME_TRANSIENT_LIMIT = 2000;
+/**
+ * 同一 uid 连续多少轮 `unavailable` 才判「恒异常」并永久跳过。
+ *
+ * 单轮失败不拉黑：ttwid 未就绪、一次网络抖动都会让整批 `unavailable`，按 uid 记账
+ * 会把环境故障变成整场的永久降级（N-7）。真正的防护是**本轮级别**的熔断，
+ * 见 `resolvePendingPkNicknames`。
+ */
+const PK_NICKNAME_TRANSIENT_MAX = 3;
+/** 熔断最小样本量：uid 太少时占比无意义（4 个里挂 3 个不该直接中止） */
+const PK_NICKNAME_BREAKER_MIN_SAMPLES = 5;
+/** 熔断阈值：一轮里 `unavailable` 占比超过它 ⇒ 判接口整体不可用 */
+const PK_NICKNAME_BREAKER_RATIO = 0.5;
 /** 已提示过「查不到昵称」的 uid 上限（D3） */
 const PK_NICKNAME_WARNED_LIMIT = 2000;
 /**
@@ -160,6 +180,7 @@ export function writePkNickname(
   if (store.cache.has(uid)) store.cache.delete(uid);
   store.cache.set(uid, { nickname, source, updatedAt: Date.now() });
   store.failed.delete(uid);
+  store.transientFailures.delete(uid);
   return true;
 }
 
@@ -174,6 +195,15 @@ function touchPkCacheEntry(store: PkNicknameStore, uid: string): void {
   store.cache.set(uid, entry);
 }
 
+/** Map 版上限保护（`transientFailures` 用）：超出后淘汰最早插入的键 */
+function capMap<K, V>(map: Map<K, V>, limit: number): void {
+  while (map.size > limit) {
+    const it = map.keys().next();
+    if (it.done) break;
+    map.delete(it.value);
+  }
+}
+
 /** 上限保护：超出后淘汰最旧的一条，防止长期进程无界增长（与 store.cache 的上限对称，D3） */
 function capSet(set: Set<string>, limit: number): void {
   if (set.size > limit) {
@@ -182,19 +212,50 @@ function capSet(set: Set<string>, limit: number): void {
   }
 }
 
-/**
- * 把 uid 标记为「本会话不再查询」并只告警一次。
- *
- * `not_found`（服务端确认不存在）与 `unavailable`（本次未取到）都用它 ——
- * **后果一致**（都不再查，避免持续故障下反复打接口触发风控），只有告警措辞区分原因。
- */
-function markPkNicknameSkipped(store: PkNicknameStore, uid: string, reason: string): void {
-  store.failed.add(uid);
-  capSet(store.failed, PK_NICKNAME_FAILED_LIMIT);
+/** 同一 uid 只告警一次（避免逐轮刷屏） */
+function warnAboutPkNickname(store: PkNicknameStore, uid: string, reason: string): void {
   if (store.warnedFailed.has(uid)) return;
   store.warnedFailed.add(uid);
   capSet(store.warnedFailed, PK_NICKNAME_WARNED_LIMIT);
   console.warn(`[PK] uid ${uid} ${reason}`);
+}
+
+/**
+ * 把 uid 标记为**永久**不再查询（服务端确认查无此人）。
+ *
+ * 只有 `not_found` 走这里：它是结论（重启也没用），与「本次没拿到」不是一回事。
+ */
+function markPkNicknameSkipped(store: PkNicknameStore, uid: string, reason: string): void {
+  store.failed.add(uid);
+  store.transientFailures.delete(uid);
+  capSet(store.failed, PK_NICKNAME_FAILED_LIMIT);
+  warnAboutPkNickname(store, uid, reason);
+}
+
+/**
+ * 记录一次「本次未取到」（ttwid / 网络 / HTTP / 响应体异常）。
+ *
+ * **不立即拉黑**：这类失败与 uid 无关，单轮拉黑会把「ttwid 还没就绪」或一次网络抖动
+ * 变成整场的永久降级（N-7）。连续 `PK_NICKNAME_TRANSIENT_MAX` 轮仍失败才升级为永久
+ * 跳过（应对「该 uid 恒异常」）；持续故障由本轮熔断挡在更外层。
+ */
+function markPkNicknameUnavailable(store: PkNicknameStore, uid: string, reason: string): void {
+  const attempts = (store.transientFailures.get(uid) ?? 0) + 1;
+  store.transientFailures.set(uid, attempts);
+  capMap(store.transientFailures, PK_NICKNAME_TRANSIENT_LIMIT);
+  if (attempts < PK_NICKNAME_TRANSIENT_MAX) {
+    warnAboutPkNickname(
+      store,
+      uid,
+      `${reason}（第 ${attempts}/${PK_NICKNAME_TRANSIENT_MAX} 次，下一轮重试）`,
+    );
+    return;
+  }
+  store.failed.add(uid);
+  store.transientFailures.delete(uid);
+  capSet(store.failed, PK_NICKNAME_FAILED_LIMIT);
+  // 升级为永久跳过时必告警一次：此时该 uid 已进 failed，不会再被查询，因此不会重复
+  console.warn(`[PK] uid ${uid} ${reason}（已连续 ${attempts} 次未取到，本会话不再查）`);
 }
 
 /**
@@ -203,8 +264,8 @@ function markPkNicknameSkipped(store: PkNicknameStore, uid: string, reason: stri
  * - not_found    → onNotFound（服务端确认该 uid 不存在）
  * - unavailable  → onUnavailable（本次未取到：ttwid / 网络 / HTTP / 响应体异常）
  *
- * ⚠️ 两者**后果相同、含义不同**：调用方都记入「不再查」，但日志必须区分 ——
- * `not_found` 是结论（重启也没用），`unavailable` 只是这一次没拿到（重启可重查）。
+ * ⚠️ 两者**含义与后果都不同**：`not_found` 是结论 ⇒ 永久跳过；`unavailable` 只是这一次
+ * 没拿到 ⇒ 只累计轮数（连续多轮才放弃），并受本轮熔断统一兜住。
  *
  * 抽成纯函数以便单测 + 变异验证。
  */
@@ -285,6 +346,11 @@ export async function resolvePendingPkNicknames(
     const inflight = opts.inflight ?? [...store.pending.values()];
     if (inflight.length > 0) await Promise.allSettled(inflight);
 
+    // 本轮熔断计数：`unavailable` 占比过高说明是环境整体不可用（ttwid / 网络），
+    // 继续逐个 uid 硬撞只会扩大请求、并把同一场环境故障记成每个 uid 的账。
+    let settled = 0;
+    let unavailable = 0;
+
     for (let i = 0; i < todo.length; i += concurrency) {
       const chunk = todo.slice(i, i + concurrency);
       await Promise.all(
@@ -311,15 +377,27 @@ export async function resolvePendingPkNicknames(
               );
             },
             onUnavailable: () => {
-              markPkNicknameSkipped(
-                store,
-                uid,
-                "本次未取到昵称（原因见上一条日志），本会话不再查询；需要重查请重启程序。",
-              );
+              unavailable += 1;
+              markPkNicknameUnavailable(store, uid, "本次未取到昵称（ttwid / 网络 / 响应体异常）");
             },
           });
+          settled += 1;
         }),
       );
+
+      // 熔断判定放在整块结束后：块内并发已发出去，掐断也省不下请求，
+      // 真正的收益是「不再为剩余 uid 各撞一次」。
+      if (
+        unavailable >= PK_NICKNAME_BREAKER_MIN_SAMPLES &&
+        unavailable / Math.max(settled, 1) > PK_NICKNAME_BREAKER_RATIO
+      ) {
+        const remaining = todo.length - (i + chunk.length);
+        console.warn(
+          `[PK] 本轮昵称查询 ${unavailable}/${settled} 失败，判定接口整体不可用，` +
+            `中止本轮剩余 ${remaining} 个 uid（不记为永久失败，下次 flush 重试）`,
+        );
+        break;
+      }
     }
   })();
   try {
