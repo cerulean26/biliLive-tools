@@ -32,6 +32,7 @@ import {
   buildPkUserMapXml,
   parsePkPendingComment,
 } from "./pk_nickname_xml.js";
+import type { RecorderLogLevel } from "./recorder_log.js";
 
 /** 待补清单永远在文件末尾，读这么多字节足够（注释里只有 uid，几十个也才几百字节） */
 const TAIL_BYTES = 8 * 1024;
@@ -67,8 +68,14 @@ export interface PkNicknameBackfillOptions {
   /** 单个 uid → 昵称；返回 `null` 表示本次没拿到（保留待补，下次重试） */
   query: (uid: string) => Promise<string | null>;
   concurrency?: number;
-  /** 诊断日志出口；录制器接 DebugLog，测试可忽略 */
-  onLog?: (text: string) => void;
+  /**
+   * 诊断日志出口；录制器接 DebugLog 并**透传 level**，测试可忽略。
+   *
+   * level 决定这条日志落到 main.log 的哪一级：
+   * - `debug`：常态结果（补齐成功）—— 每段录制都可能出现，收紧 logLevel 时应当消失
+   * - `info` / `warn`：需要人关注的结果（部分失败、全部失败、中止）
+   */
+  onLog?: (text: string, level: RecorderLogLevel) => void;
 }
 
 /**
@@ -96,24 +103,29 @@ export async function backfillPkNicknames(
    * 录制器侧是 `void enqueuePkNicknameBackfill(...)`，返回值被丢弃 ⇒ 补全有没有生效、
    * 还剩几个，**只能**从这条日志看出来。所以除 `no-pending` 外每种结果都必须打：
    * 没有清单的段（无 PK，或 battle 覆盖了全部选手）是绝大多数，打出来只是刷屏。
+   *
+   * 分级原则：**成功是常态**（每段都可能有待补），记 `debug`；只要有人没补上就是
+   * 需要关注的事，记 `info` / `warn`。这样把 `logLevel` 收紧到 info 时，
+   * 天天刷屏的「已写入」会安静下来，而真正的异常仍然留着。
    */
   const report = (result: PkNicknameBackfillResult): PkNicknameBackfillResult => {
     switch (result.status) {
       case "resolved":
-        log(`[PK] 昵称补全：${result.resolved}/${result.total} 已写入（${name}）`);
+        log(`[PK] 昵称补全：${result.resolved}/${result.total} 已写入（${name}）`, "debug");
         break;
       case "partial":
         log(
           `[PK] 昵称补全：${result.resolved}/${result.total} 已写入，` +
             `${result.remaining} 个留待下次（${name}）`,
+          "info",
         );
         break;
       case "unresolved":
-        log(`[PK] 昵称补全：${result.total} 个全部未取到，留待下次（${name}）`);
+        log(`[PK] 昵称补全：${result.total} 个全部未取到，留待下次（${name}）`, "warn");
         break;
       case "aborted":
         // 具体原因在上面的失败日志里（找不到 `</i>` / rename 失败），这里补上数量
-        log(`[PK] 昵称补全中止：${result.total} 个仍待补（${name}）`);
+        log(`[PK] 昵称补全中止：${result.total} 个仍待补（${name}）`, "warn");
         break;
       case "no-pending":
         break;
@@ -132,7 +144,10 @@ export async function backfillPkNicknames(
       const nickname = await opts.query(uid);
       if (nickname) found.set(uid, nickname);
     } catch (error) {
-      log(`uid ${uid} 补查昵称失败：${error instanceof Error ? error.message : String(error)}`);
+      log(
+        `uid ${uid} 补查昵称失败：${error instanceof Error ? error.message : String(error)}`,
+        "warn",
+      );
     }
   });
 
@@ -141,7 +156,7 @@ export async function backfillPkNicknames(
   const remaining = pending.filter((uid) => !found.has(uid));
   const closeOffset = await findLastCloseTagOffset(xmlPath);
   if (closeOffset < 0) {
-    log(`文件里找不到 </i>，放弃补写：${xmlPath}`);
+    log(`文件里找不到 </i>，放弃补写：${xmlPath}`, "warn");
     return report(empty("aborted", pending.length));
   }
 
@@ -161,6 +176,7 @@ export async function backfillPkNicknames(
     log(
       `PK 昵称补写失败（保留原文件，稍后重试）：${xmlPath} —— ` +
         (error instanceof Error ? error.message : String(error)),
+      "warn",
     );
     return report(empty("aborted", pending.length));
   }
@@ -258,6 +274,7 @@ export function enqueuePkNicknameBackfill(
       opts.onLog?.(
         `PK 昵称补全任务异常：${xmlPath} —— ` +
           (error instanceof Error ? error.message : String(error)),
+        "error",
       );
       return null;
     })

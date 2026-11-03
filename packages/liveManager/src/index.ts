@@ -24,6 +24,8 @@ export type {
   PkNicknameBackfillResult,
   PkNicknameBackfillStatus,
 } from "./pk_nickname_backfill.js";
+export { buildRecorderDebugLog, isRecorderLogLevel, RECORDER_LOG_LEVELS } from "./recorder_log.js";
+export type { RecorderDebugLogPayload, RecorderLogLevel } from "./recorder_log.js";
 export { checkTitleKeywordsWhileRecording, checkTitleKeywordsBeforeRecord } from "./utils.js";
 export { utils };
 

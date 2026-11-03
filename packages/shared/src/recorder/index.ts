@@ -23,6 +23,7 @@ import { danmuService } from "../db/index.js";
 // import DanmuService from "../db/service/danmuService.js";
 import { getBinPath, readVideoMeta, transcode } from "../task/video.js";
 import logger from "../utils/log.js";
+import { writeRecorderDebugLog } from "../utils/recorderLog.js";
 import { resolveWebhookUsername } from "../utils/webhook.js";
 import {
   replaceExtName,
@@ -379,7 +380,11 @@ export async function createRecorderManager(appConfig: AppConfig) {
 
   manager.on("RecorderDebugLog", ({ recorder, ...log }) => {
     if (log.type !== "ffmpeg") {
-      logger.info(`recorder: ${log.text}`);
+      // fork 扩展：录制器可在负载上附一个可选 `level`（见 `liveManager/src/recorder_log.ts`）。
+      // 上游 `DebugLog` 只有 { type, text }，落盘一律 info —— 那会把「补全成功」这类
+      // 每段录制都会发生的常态信息与真正的异常压在同一级，收紧 logLevel 时一起消失。
+      // 认不出 level（含上游调用点）时退回 info，行为与改造前完全一致。
+      writeRecorderDebugLog(log);
     }
     const debugMode = recorder.debugLevel !== "none";
     if (!debugMode) return;

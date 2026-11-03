@@ -211,53 +211,63 @@ describe("backfillPkNicknames", () => {
  * `no-pending` 必须安静（分段录制下每段都会走一次，打了就是刷屏）。
  */
 describe("补全结果的日志留痕", () => {
+  /**
+   * 同时收 text 与 level：级别是**契约的一部分**——
+   * 成功是每段都发生的常态（debug），有人没补上才需要人看（info / warn）。
+   */
   function collect() {
-    const lines: string[] = [];
-    return { lines, onLog: (text: string) => lines.push(text) };
+    const entries: { text: string; level: string }[] = [];
+    return {
+      entries,
+      onLog: (text: string, level: string) => entries.push({ text, level }),
+    };
   }
 
-  it("全部补到：一条日志，含条数与文件名", async () => {
+  it("全部补到：一条 debug 日志，含条数与文件名", async () => {
     const file = await writeXml("log-ok.xml", buildXml({ pending: ["2", "3"] }));
-    const { lines, onLog } = collect();
+    const { entries, onLog } = collect();
 
     await backfillPkNicknames(file, { query: async () => "乙", onLog });
 
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("[PK] 昵称补全：2/2 已写入");
-    expect(lines[0]).toContain("log-ok.xml");
+    expect(entries).toHaveLength(1);
+    expect(entries[0].level).toBe("debug");
+    expect(entries[0].text).toContain("[PK] 昵称补全：2/2 已写入");
+    expect(entries[0].text).toContain("log-ok.xml");
   });
 
-  it("部分补到：日志带上剩余数量（下次还要补）", async () => {
+  it("部分补到：日志带上剩余数量（下次还要补），级别升到 info", async () => {
     const file = await writeXml("log-part.xml", buildXml({ pending: ["2", "3"] }));
-    const { lines, onLog } = collect();
+    const { entries, onLog } = collect();
 
     await backfillPkNicknames(file, {
       query: async (uid) => (uid === "2" ? "乙" : null),
       onLog,
     });
 
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("1/2 已写入");
-    expect(lines[0]).toContain("1 个留待下次");
+    expect(entries).toHaveLength(1);
+    expect(entries[0].level).toBe("info");
+    expect(entries[0].text).toContain("1/2 已写入");
+    expect(entries[0].text).toContain("1 个留待下次");
   });
 
-  it("一个都没补到：也要留痕（否则等同于静默失败）", async () => {
+  it("一个都没补到：也要留痕（否则等同于静默失败），级别是 warn", async () => {
     const file = await writeXml("log-none.xml", buildXml({ pending: ["2"] }));
-    const { lines, onLog } = collect();
+    const { entries, onLog } = collect();
 
     await backfillPkNicknames(file, { query: async () => null, onLog });
 
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("1 个全部未取到");
+    expect(entries).toHaveLength(1);
+    expect(entries[0].level).toBe("warn");
+    expect(entries[0].text).toContain("1 个全部未取到");
   });
 
   it("没有待补清单时不打日志（绝大多数分段都是这个结果，打了就是每段刷一条）", async () => {
     const file = await writeXml("log-idle.xml", buildXml({ users: [["1", "甲"]] }));
-    const { lines, onLog } = collect();
+    const { entries, onLog } = collect();
 
     await backfillPkNicknames(file, { query: async () => "乙", onLog });
 
-    expect(lines).toHaveLength(0);
+    expect(entries).toHaveLength(0);
   });
 });
 
