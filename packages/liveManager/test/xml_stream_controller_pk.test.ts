@@ -97,7 +97,7 @@ describe("xml_stream_controller:: 末尾 PK 昵称映射表", () => {
     expect(mapSection).not.toContain('uid="u2"');
   });
 
-  it("无 PK 昵称时不产生空的 pk_users 节点（addMessage 不做隐式登记）", async () => {
+  it("无 PK 昵称时不产生空的 pk_users 节点，但会写待补清单", async () => {
     // 回归护栏：早先 addMessage 会读 player.name（值可能是 uid 占位）自动进表，
     // 现改为「昵称只认 registerPkNickname」，消息体里也不再携带 name。
     ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
@@ -107,7 +107,8 @@ describe("xml_stream_controller:: 末尾 PK 昵称映射表", () => {
     expect(content).not.toContain("<pk_users>");
     // player 节点本身仍正常输出
     expect(content).toContain('uid="u1"');
-    expect(content.trimEnd().endsWith("</i>")).toBe(true);
+    // 收尾顺序固定：先闭合根元素，再写待补清单（后处理依赖这个位置）
+    expect(content.indexOf("</i>")).toBeLessThan(content.indexOf("<!--pk_pending"));
   });
 
   it("昵称含 XML 特殊字符时被正确转义", async () => {
@@ -251,16 +252,13 @@ describe("xml_stream_controller:: P2-1 闭合标签必须落盘", () => {
   });
 });
 
-describe("xml_stream_controller:: flush 前补齐 PK 昵称（竞态修复）", () => {
+describe("xml_stream_controller:: flush 写下待补清单（昵称改由后处理补）", () => {
   let dir: string;
   let file: string;
   let ctrl: XmlStreamController;
 
   beforeEach(async () => {
-    dir = path.join(
-      os.tmpdir(),
-      `pk-provider-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    );
+    dir = path.join(os.tmpdir(), `pk-pending-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     await fs.ensureDir(dir);
     file = path.join(dir, "rec.xml");
     ctrl = createRecordExtraDataController(file);
@@ -270,61 +268,40 @@ describe("xml_stream_controller:: flush 前补齐 PK 昵称（竞态修复）", 
     await fs.remove(dir).catch(() => {});
   });
 
-  it("provider 的结果会在映射表落盘前写入（修复「查询在途 → 结果被 hasCompleted 丢弃」）", async () => {
-    ctrl.addMessage(pkMessage(Date.now(), ["u1", "u2"]));
-    // 模拟：u1 的查询在 flush 时才拿到结果。旧实现下该结果会被 hasCompleted 挡掉，
-    // 映射表里 u1 永远只有 uid。
-    const provider = vi.fn(async (uids: string[]) => {
-      const m = new Map<string, string>();
-      if (uids.includes("u1")) m.set("u1", "迟到的主播");
-      return m;
-    });
-    ctrl.setNicknameProvider(provider);
-
-    await ctrl.flush();
-
-    expect(provider).toHaveBeenCalledTimes(1);
-    expect(provider).toHaveBeenCalledWith(["u1", "u2"]);
-    const content = await fs.readFile(file, "utf-8");
-    expect(content).toContain('nick="迟到的主播"');
-    expect(content.trimEnd().endsWith("</i>")).toBe(true);
-  });
-
-  it("已有昵称的 uid 不会传给 provider（不重复查）", async () => {
+  it("仍缺昵称的 uid 写成 <!--pk_pending ...-->，位置在 </i> 之后", async () => {
     ctrl.addMessage(pkMessage(Date.now(), ["u1", "u2"]));
     ctrl.registerPkNickname("u1", "已经有名");
-    const provider = vi.fn(async () => new Map<string, string>());
-    ctrl.setNicknameProvider(provider);
 
     await ctrl.flush();
 
-    expect(provider).toHaveBeenCalledWith(["u2"]);
     const content = await fs.readFile(file, "utf-8");
     expect(content).toContain('nick="已经有名"');
+
+    const closeIdx = content.lastIndexOf("</i>");
+    const pendingIdx = content.indexOf("<!--pk_pending");
+    // 必须在闭合标签之后：写在里面会被 XSLT 内建模板把内容渲染到页面上
+    expect(pendingIdx).toBeGreaterThan(closeIdx);
+    expect(content.slice(pendingIdx)).toContain("u2");
+    // 已登记的 uid 不再进清单，否则后处理会白查一次
+    expect(content.slice(pendingIdx)).not.toContain("u1");
   });
 
-  it("provider 抛错不影响已登记昵称与 </i> 落盘", async () => {
+  it("全部 uid 都有昵称时不写待补清单（绝大多数段都是这个结果）", async () => {
     ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
     ctrl.registerPkNickname("u1", "主播甲");
-    ctrl.addMessage(pkMessage(Date.now(), ["u2"]));
-    ctrl.setNicknameProvider(async () => {
-      throw new Error("模拟补齐失败");
-    });
 
     await ctrl.flush();
 
     const content = await fs.readFile(file, "utf-8");
     expect(content).toContain('nick="主播甲"');
+    expect(content).not.toContain("pk_pending");
     expect(content.trimEnd().endsWith("</i>")).toBe(true);
   });
 
-  it("未注入 provider 时行为不变", async () => {
-    ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
-    ctrl.registerPkNickname("u1", "主播甲");
-    await ctrl.flush();
-    const content = await fs.readFile(file, "utf-8");
-    expect(content).toContain('nick="主播甲"');
-    expect(content.trimEnd().endsWith("</i>")).toBe(true);
+  it("flush 不再提供同步补齐入口（等待已整体移出收尾路径）", async () => {
+    // 护栏：早期实现有 setNicknameProvider，flush 会 await 它最多 1.5s，
+    // 期间 addMessage 首行的 `if (hasCompleted) return` 把消息全丢掉。加回来必须想清楚这点。
+    expect("setNicknameProvider" in ctrl).toBe(false);
   });
 });
 

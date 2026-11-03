@@ -7,6 +7,7 @@ import { XMLBuilder } from "fast-xml-parser";
 import { pick } from "lodash-es";
 
 import { Message } from "./common.js";
+import { buildPkPendingComment, buildPkUserMapXml } from "./pk_nickname_xml.js";
 
 const METADATA_PLACEHOLDER = "<!--METADATA_PLACEHOLDER-->";
 // 礼物表 5 个 <img> 与贡献榜首列头像共用的属性（贡献榜复用它，保持表内图标等高）。
@@ -162,27 +163,13 @@ export interface XmlStreamController {
    * `userInfos`）的昵称时调用（见 `DouYinRecorder` 的 `warmPkNicknamesFromUserInfos`）。
    * `addMessage` 不做任何隐式登记。
    *
-   * ⚠️ 注意：`flush` 的**批量补齐**路径**不走本方法** —— 那时 `hasCompleted` 已置位，
-   * 本方法会直接返回 0；补齐结果由 `flush` 内部直接写入 `pkUserNicknames`
-   * （见 `setNicknameProvider`）。
+   * ⚠️ `hasCompleted` 之后调用一律返回 0（flush 的收尾已完成、文件已闭合，无法再改）。
+   * 这类「迟到昵称」由后处理兜底：`flush` 会把仍缺昵称的 uid 写成待补清单，
+   * 由 `pk_nickname_backfill` 在文件闭合后补齐。
    *
    * @returns 该昵称是否是新信息（已登记过相同昵称返回 0）
    */
   registerPkNickname: (uid: string, nickname: string) => number;
-  /**
-   * 注入「flush 前批量补齐昵称」的提供者（可选）。
-   *
-   * 背景：PK 分数消息**只带 uid 与分数、不带昵称**，而录制期**不发起**昵称查询
-   * （批式改造）—— 只把出现过的 uid 收集到 `pkUidsSeen`。昵称查询集中到 `flush`
-   * 落盘映射表**之前**由本回调一次完成，好处是：有 battle 的场次完全不发请求，
-   * 且查询结果必定早于快照，不会被 `hasCompleted` 丢掉。
-   *
-   * 注入后，`flush` 会在写映射表**之前**调用它并等待，用结果补齐快照。
-   * 未注入时行为完全不变（映射表里没有昵称的选手退化为显示 uid）。
-   *
-   * @param fn 入参为本场出现过、且尚无昵称的 uid；返回 uid → 昵称（仅含已拿到的）
-   */
-  setNicknameProvider: (fn: ((uids: string[]) => Promise<Map<string, string>>) | null) => void;
   setMeta: (meta: Partial<XmlStreamData["meta"]>) => Promise<void>;
   flush: () => Promise<void>;
   getStats: () => XmlStreamStats;
@@ -241,12 +228,11 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
   /**
    * 本场出现过的 PK 选手 uid（含尚未拿到昵称的）。
    *
-   * 用于 `flush` 前向 `nicknameProvider` 补齐昵称 —— 这些 uid 可能因为「查询在途」
-   * 而没能进入 `pkUserNicknames`（见 `flush` 内的补齐逻辑）。
+   * 昵称在录制期不再即时查询：`flush` 收尾时把仍缺昵称的 uid 写成
+   * `<!--pk_pending ...-->` 注释（`</i>` 之后），由 `pk_nickname_backfill` 在文件
+   * 闭合后按 uid 反查接口补齐 —— 查询不占录制收尾的关键路径，也不再有丢条窗口。
    */
   const pkUidsSeen = new Set<string>();
-  /** flush 前补齐昵称的提供者（由录制器注入，见 `setNicknameProvider`） */
-  let nicknameProvider: ((uids: string[]) => Promise<Map<string, string>>) | null = null;
 
   /**
    * 礼物图标首见表：`giftIconKey(giftId, 礼物名)` -> 表项。
@@ -433,10 +419,6 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
     return previous === nickname ? 0 : 1;
   };
 
-  const setNicknameProvider: XmlStreamController["setNicknameProvider"] = (fn) => {
-    nicknameProvider = fn;
-  };
-
   const setMeta: XmlStreamController["setMeta"] = async (meta) => {
     if (hasCompleted) return;
     data.meta = {
@@ -471,26 +453,12 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
       }
     }
 
-    // flush 前补齐昵称：让录制器等待其「在途的昵称查询」并回读缓存结果。
-    //
-    // ⚠️ 必须**直接写 `pkUserNicknames`**，不能走 `registerPkNickname` —— 后者开头是
-    //    `if (hasCompleted) return 0`，而 `hasCompleted` 在本函数第一行已置位，
-    //    走那条路会被整体丢弃（这正是本改动要修的竞态）。此处与 `</i>` 各自独立 try，
-    //    补齐失败绝不能影响映射表与闭合标签落盘。
-    if (nicknameProvider && pkUidsSeen.size > 0) {
-      try {
-        const missing = [...pkUidsSeen].filter((uid) => !pkUserNicknames.has(uid));
-        if (missing.length > 0) {
-          const resolved = await nicknameProvider(missing);
-          for (const [uid, nickname] of resolved) {
-            // 已有值不覆盖：`pkUserNicknames` 里的值同源且更权威（如 battle）
-            if (nickname && !pkUserNicknames.has(uid)) pkUserNicknames.set(uid, nickname);
-          }
-        }
-      } catch (error) {
-        console.error("flush 前补齐 PK 昵称失败:", error);
-      }
-    }
+    // 收尾阶段**不再同步查昵称**。早期实现会在这里等录制器批量反查接口（最多 1.5s），
+    // 代价是 `addMessage` 首行的 `if (hasCompleted) return` 把这一窗口内的消息全部丢弃，
+    // 且每段都要付一次。现在只把仍缺昵称的 uid 记成待补清单，由
+    // `pk_nickname_backfill` 在文件闭合后补 —— 关键路径零等待、零丢条。
+    // ⚠️ 必须在下方 `pkUserNicknames.clear()` 之前算出来。
+    const pendingNicknameUids = [...pkUidsSeen].filter((uid) => !pkUserNicknames.has(uid));
 
     // 映射表必须在闭合标签之前追加，且是纯追加 —— 不修改任何已落盘内容。
     // ⚠️ 与闭合标签**各自独立 try**：映射表写入失败绝不能阻止 `</i>` 落盘，
@@ -507,6 +475,18 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
       console.error("XML 闭合标签写入失败:", error);
     }
 
+    // 待补清单必须写在 `</i>` **之后**：注释节点不会被 XSLT 内建模板输出（换成元素节点
+    // 如 `<pk_pending><uid>1</uid></pk_pending>` 会把文本原样渲染到页面上），且根元素
+    // 之后允许出现注释（XML Misc）⇒ 文件仍是合法 XML。放末尾也让后处理只读尾部字节
+    // 就能判断「这份文件还有没有活干」。
+    if (pendingNicknameUids.length > 0) {
+      try {
+        await appendToXmlFile(savePath, buildPkPendingComment(pendingNicknameUids));
+      } catch (error) {
+        console.error("PK 昵称待补清单写入失败:", error);
+      }
+    }
+
     // 清理内存
     data.pendingMessages = [];
     interactedUsers.clear();
@@ -517,7 +497,6 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
     // 同类首见表，与上面两张一起清。漏掉本身没有后果（`hasCompleted` 已置位、controller
     // 随录制结束被回收），但清理列表长短不一，后人会误以为它必须跨 flush 保留。
     rankUsers.clear();
-    nicknameProvider = null;
     lastOnline = null;
     // 去重基准与 `lastOnline` 同性质：flush 后不再接受新消息，复位只为两者保持一致。
     lastRank = null;
@@ -530,7 +509,6 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
     data,
     addMessage,
     registerPkNickname,
-    setNicknameProvider,
     setMeta,
     flush,
     getStats,
@@ -833,31 +811,6 @@ function generateXmlContent(
     newLastRank,
     newRankUsers,
   };
-}
-
-/**
- * 序列化 PK 选手 uid -> 昵称 的映射表。
- *
- * 只输出真正拿到昵称的条目（`nick` 非空且 `nick !== uid`），没有昵称的选手（接口查不到、
- * battle 未送达）不写入，XSL 渲染时会退回显示 uid 本身。
- *
- * 手工拼接而非走 XMLBuilder：这张表位于文件末尾、需要与既有格式完全一致的
- * 缩进风格，且条目数很少（一场 PK 通常 2-8 人）。
- */
-function buildPkUserMapXml(pkUserNicknames: Map<string, string>): string {
-  const entries = [...pkUserNicknames.entries()].filter(([uid, nick]) => nick && nick !== uid);
-  if (entries.length === 0) return "";
-
-  const builder = new XMLBuilder({
-    ignoreAttributes: false,
-    attributeNamePrefix: "@@",
-    format: true,
-  });
-  return builder.build({
-    pk_users: {
-      user: entries.map(([uid, nick]) => ({ "@@uid": uid, "@@nick": nick })),
-    },
-  });
 }
 
 /**

@@ -7,6 +7,8 @@ import {
   genRecordUUID,
   utils,
   createDownloader,
+  enqueuePkNicknameBackfill,
+  resolveXmlPathFromVideoPath,
 } from "@bililive-tools/manager";
 import type {
   Recorder,
@@ -32,7 +34,8 @@ import {
 import {
   buildPkNicknameStoreKey,
   getPkNicknameStore,
-  resolvePendingPkNicknames,
+  markPkNicknameSkipped,
+  routePkNicknameResult,
   writePkNickname,
 } from "./pkNickname.js";
 import {
@@ -41,7 +44,7 @@ import {
   buildRoomStatsMessage,
   pickGiftAssets,
 } from "./messages.js";
-import { resolveShortURL, parseUser } from "./douyin_api.js";
+import { resolveShortURL, parseUser, getUserNickname } from "./douyin_api.js";
 import {
   buildBattleKey,
   collectPkNicknames,
@@ -340,6 +343,39 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     buildPkNicknameStoreKey(this.channelId, this.liveInfo?.liveId),
   );
 
+  /**
+   * 后处理用的单 uid 查询：**缓存优先**，其次接口。
+   *
+   * 缓存优先不只是省一次请求：`flush` 之后才到的 battle 昵称（文件已闭合、写不进本段）
+   * 也在缓存里，用它补写比接口值更权威，且能让迟到的权威值不至于永远丢掉。
+   *
+   * 返回 `null` 表示「本次没拿到」，后处理会把该 uid 留在待补清单里等下次；
+   * `not_found` 是结论（服务端确认查无此人），记进 `failed` 后不再重试。
+   */
+  const queryPkNicknameForBackfill = async (uid: string): Promise<string | null> => {
+    const cached = pkStore.cache.get(uid);
+    if (cached?.nickname) return cached.nickname;
+    if (pkStore.failed.has(uid)) return null;
+
+    const outcome: { nickname: string | null } = { nickname: null };
+    routePkNicknameResult(await getUserNickname(uid), {
+      onFound: (nickname) => {
+        writePkNickname(pkStore, uid, nickname, "api");
+        outcome.nickname = nickname;
+      },
+      onNotFound: () => {
+        markPkNicknameSkipped(
+          pkStore,
+          uid,
+          "查不到昵称（服务端确认不存在）。该 uid 可能是抖音内部 ID 而非抖音号，无法通过昵称接口查询。",
+        );
+      },
+      // 本次没拿到：不记账、不告警。待补清单在 XML 里，下次再补。
+      onUnavailable: () => {},
+    });
+    return outcome.nickname;
+  };
+
   const handleVideoCreated = async ({ filename, title, cover, rawFilename }) => {
     this.emit("videoFileCreated", { filename, cover, rawFilename });
 
@@ -358,14 +394,20 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       title: title,
       user_name: owner,
     });
-    // flush 前补齐昵称：把「批量查询（含等在途 + 回读缓存）」的能力交给 controller，
-    // 让它在落盘映射表之前调用 —— 既消除录制期的白查，也保证查询早于快照（修竞态）。
-    // 每次 videoFileCreated（含分段录制的每一段）都会走到这里，因此每个 controller 实例都会被注入。
-    extraDataController?.setNicknameProvider((uids) => resolvePendingPkNicknames(pkStore, uids));
   };
   downloader.on("videoFileCreated", handleVideoCreated);
   downloader.on("videoFileCompleted", (data) => {
     this.emit("videoFileCompleted", data);
+    // PK 昵称补全：放在文件闭合**之后**（`flush` 已在 handleSegmentEnd 里 await 完）。
+    // `flush` 只把仍缺昵称的 uid 写成 `<!--pk_pending ...-->`，这里再按 uid 反查接口、
+    // 把结果插回 `</i>` 之前 —— 录制收尾的关键路径零等待，也不再丢等待窗口内的消息。
+    // 分段录制的每一段都会触发一次；没有待补清单的段是空操作（只读尾部 8KB）。
+    if (this.savePk !== false && typeof data?.filename === "string") {
+      void enqueuePkNicknameBackfill(resolveXmlPathFromVideoPath(data.filename), {
+        query: queryPkNicknameForBackfill,
+        onLog: (text) => this.emit("DebugLog", { type: "pkNickname", text }),
+      });
+    }
   });
   downloader.on("DebugLog", (data) => {
     this.emit("DebugLog", data);
@@ -386,9 +428,9 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     }
   >();
 
-  // 录制期间**不再即时查询昵称**（批式改造）：分数消息只把 uid 交给 controller 登记，
-  // 查询统一推迟到 `flush` 前由 `resolvePendingPkNicknames` 批量完成 ——
-  // 这样「battle 覆盖全场」的场次完全不发请求，且查询结果必定早于映射表快照。
+  // 录制期间**不查昵称**：分数消息只把 uid 交给 controller 登记。补齐发生在文件闭合
+  // **之后**（`videoFileCompleted` → `enqueuePkNicknameBackfill`）——
+  // 「battle 覆盖全场」的场次因此完全不发请求，且查询不占录制收尾的关键路径。
 
   // 礼物延迟处理时间(毫秒),可根据实际情况调整
   const GIFT_DELAY = 5000;
@@ -405,7 +447,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
    *   场景 2「中途加入且等到结束」：未收到本场开始事件，收到了结束事件
    *       => 用「PK 结束」写缓存（battle 来源，权威），不必依赖接口。
    *   场景 3「中途加入未等到结束」：两条battle 事件都没收到
-   *       => 由分数消息登记 uid，flush 前批量反查接口兜底（见 `resolvePendingPkNicknames`）。
+   *       => 由分数消息登记 uid，文件闭合后由后处理反查接口补（见 `enqueuePkNicknameBackfill`）。
    *
    * 场次判定：`battleId` 相同即视为同一场（单场 PK 的唯一标识）。
    * 取不到 `battleId` 时**不做去重**（返回 null 直接放行）—— 重复写缓存无害，错误合并会丢昵称。
@@ -668,8 +710,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     if (!extraDataController) return;
     if (this.savePk === false) return;
     // 昵称不进消息体、**也不在录制期查询**：`addMessage` 会把本场选手 uid 交给
-    // controller 登记（`pkUidsSeen`），查询统一推迟到 `flush` 前批量完成
-    // （见 `resolvePendingPkNicknames`）—— 有 battle 的场次因此零请求。
+    // controller 登记（`pkUidsSeen`），缺失的在文件闭合后由后处理补
+    // （见 `enqueuePkNicknameBackfill`）—— 有 battle 的场次因此零请求。
     //
     // 注意：`userScores` 可能缺失（普通连麦消息不含 user_scores），
     // 由 `buildPkScoreMessage` 内部兜底，无选手时返回 null。

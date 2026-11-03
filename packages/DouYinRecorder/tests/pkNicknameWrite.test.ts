@@ -1,10 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import {
-  writePkNickname,
-  createPkNicknameStore,
-  resolvePendingPkNicknames,
-  PK_NICKNAME_CACHE_LIMIT,
-} from "../src/index";
+import { describe, it, expect, beforeEach } from "vitest";
+import { writePkNickname, createPkNicknameStore, PK_NICKNAME_CACHE_LIMIT } from "../src/index";
 import type { PkNicknameStore } from "../src/index";
 
 /**
@@ -58,7 +53,8 @@ describe("writePkNickname: 来源优先级与返回值", () => {
  * 淘汰策略（P2-3 改进）：`store.cache` 按 **LRU** 淘汰，而非"最早插入先淘汰"。
  *
  * 旧实现直接用 `Map` 的插入顺序取 `keys().next()` —— 一旦某 uid 在很早就写入、之后
- * 即使被反复更新/命中，它仍最先被淘汰。改进后写入与只读命中都会把条目挪到末尾。
+ * 即使被反复更新，它仍最先被淘汰。现在**写入**会把条目挪到末尾；只读命中不挪
+ * （读路径不再 touch：昵称不变，让读去改顺序只会把淘汰变成「最久未查」）。
  */
 describe("writePkNickname: LRU 淘汰", () => {
   const fill = (s: PkNicknameStore, n: number) => {
@@ -82,16 +78,16 @@ describe("writePkNickname: LRU 淘汰", () => {
     expect(s.cache.size).toBe(PK_NICKNAME_CACHE_LIMIT);
   });
 
-  it("只读命中（resolvePendingPkNicknames）也算「最近使用」", async () => {
+  it("只读命中**不**改变淘汰顺序（读路径不再 touch）", () => {
     const s = createPkNicknameStore();
     fill(s, PK_NICKNAME_CACHE_LIMIT);
 
-    // 仅"读"一次（不带写入路径），也应刷新使用顺序
-    const r = await resolvePendingPkNicknames(s, ["uid-0"], { query: vi.fn() });
-    expect(r.get("uid-0")).toBe("n-0");
+    // 模拟后处理先查缓存：只读一次，不应刷新使用顺序
+    expect(s.cache.get("uid-0")?.nickname).toBe("n-0");
 
     writePkNickname(s, "uid-new", "n-new", "api");
-    expect(s.cache.has("uid-0")).toBe(true);
-    expect(s.cache.has("uid-1")).toBe(false);
+    // uid-0 是「最久未写」的一条，仍应最先被淘汰
+    expect(s.cache.has("uid-0")).toBe(false);
+    expect(s.cache.has("uid-1")).toBe(true);
   });
 });

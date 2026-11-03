@@ -13,6 +13,17 @@ export * from "./cache.js";
 export * from "./downloader/FFmpegDownloader.js";
 export { createDownloader } from "./downloader/index.js";
 export type { VideoFileCreatedPayload } from "./downloader/IDownloader.js";
+export {
+  backfillPkNicknames,
+  enqueuePkNicknameBackfill,
+  resolveXmlPathFromVideoPath,
+  waitForPkNicknameBackfillIdle,
+} from "./pk_nickname_backfill.js";
+export type {
+  PkNicknameBackfillOptions,
+  PkNicknameBackfillResult,
+  PkNicknameBackfillStatus,
+} from "./pk_nickname_backfill.js";
 export { checkTitleKeywordsWhileRecording, checkTitleKeywordsBeforeRecord } from "./utils.js";
 export { utils };
 

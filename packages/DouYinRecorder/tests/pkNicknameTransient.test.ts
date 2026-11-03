@@ -1,27 +1,24 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   routePkNicknameResult,
-  resolvePendingPkNicknames,
   writePkNickname,
-  createPkNicknameStore,
   getPkNicknameStore,
   buildPkNicknameStoreKey,
-  PK_NICKNAME_FLUSH_WAIT_TIMEOUT,
 } from "../src/index.js";
-import type { PkNicknameStore } from "../src/index.js";
 import { classifyProfileResponse } from "../src/douyin_api.js";
 
 /**
  * PK 昵称查询全链路（D1 根因：失败不得被当成 not_found）。
  *
- * 覆盖同一链路的两个单元：
+ * 覆盖两个单元：
  *   - `getUserNickname`（douyin_api.ts）：网络层产出 `{ found | not_found | unavailable }`
  *   - `routePkNicknameResult`（index.ts）：消费该结果，写入对应状态
  *
- * ⚠️ 失败**分级**（N-7 修复后）：`not_found` 一次即永久跳过；`unavailable` 只累计轮数，
- * 连续 3 轮才永久跳过；一轮内失败占比过半（样本 ≥5）时熔断中止本轮剩余查询。
- * 防护落在「轮」这一层而不是逐个 uid 静默放弃 —— 否则 ttwid 未就绪或一次网络抖动
- * 就会让整场昵称永久退化成 `@uid`（每次 flush 只有 3 秒预算，慢一轮很常见）。
+ * ⚠️ 失败分级仍成立：`not_found` 一次即永久跳过（服务端结论）；`unavailable` 是「本次
+ * 没拿到」，**不做任何 uid 级记账** —— 待补清单在 XML 的 `<!--pk_pending ...-->` 里，
+ * 补不到就留着等下次。早期实现为此维护了「连续 3 轮升级拉黑 + 本轮熔断」，
+ * 那套机制的唯一存在理由是 flush 内 1.5s 预算；预算随同步等待一起移除后，
+ * 计数器与熔断都没有了适用场景（见 `pk_nickname_backfill`）。
  */
 
 // ── getUserNickname 的网络隔离 ─────────────────────────────────────────────
@@ -155,14 +152,12 @@ describe("getUserNickname 结构化结果（D1 根因：失败不得被当成 no
     }
   });
 
-  it("profile 请求超时必须 ≤ 整批等待预算（否则慢请求会拖住同 chunk 的其它 uid）", async () => {
+  it("profile 请求带明确超时，且放宽到 3s（后处理不再有整批预算）", async () => {
     await getUserNickname("123");
     // getMock 即 requester.get，签名 (url, config)；profile 请求是本函数唯一一次 get
     const [, config] = getMock.mock.calls[0] as [string, { timeout?: number }];
-    expect(typeof config.timeout).toBe("number");
-    // 0 / undefined 在 axios 里表示「不超时」，会让慢请求无限期占住并发块
-    expect(config.timeout!).toBeGreaterThan(0);
-    expect(config.timeout!).toBeLessThanOrEqual(PK_NICKNAME_FLUSH_WAIT_TIMEOUT);
+    // 0 / undefined 在 axios 里表示「不超时」，会让后台补全任务无限期占住队列
+    expect(config.timeout).toBe(3000);
   });
 });
 
@@ -245,237 +240,6 @@ describe("classifyProfileResponse（按响应体分流）", () => {
     expect(classifyProfileResponse({ status_code: 0, user: { city: null } })).toEqual({
       status: "unavailable",
     });
-  });
-});
-
-/**
- * flush 前批量补齐昵称（批式改造）。
- *
- * 录制期间**不再即时查询**：分数消息只登记 uid，查询集中到 flush 前调用本函数。
- * 因此它同时承担两件事：
- *  - 已有结果（battle 覆盖 / 在途返回 / 不再查询的 uid）一律不重复请求 —— 这是「消除白查」的落点；
- *  - 查询发生在快照之前，根除「结果落盘后才回来、被 hasCompleted 丢弃」的竞态。
- */
-describe("resolvePendingPkNicknames: flush 前批量补齐昵称", () => {
-  let store: PkNicknameStore;
-  beforeEach(() => {
-    store = createPkNicknameStore();
-  });
-
-  it("空 uids → 空 Map，且不发起查询", async () => {
-    const query = vi.fn();
-    expect((await resolvePendingPkNicknames(store, [], { query })).size).toBe(0);
-    expect(query).not.toHaveBeenCalled();
-  });
-
-  it("缓存命中（如 battle 已覆盖）直接用，**不发起查询** —— 有 battle 的场次零请求", async () => {
-    writePkNickname(store, "u1", "battle 给的昵称", "battle");
-    const query = vi.fn(async () => ({ status: "found", nickname: "不该被查到" }) as const);
-    const r = await resolvePendingPkNicknames(store, ["u1"], { query });
-    expect(query).not.toHaveBeenCalled(); // ← 核心：命中即不查（消除白查）
-    expect(r.get("u1")).toBe("battle 给的昵称");
-  });
-
-  it("不再查询的 uid 跳过，不重复查询", async () => {
-    store.failed.add("u2");
-    const query = vi.fn();
-    expect((await resolvePendingPkNicknames(store, ["u2"], { query })).size).toBe(0);
-    expect(query).not.toHaveBeenCalled();
-  });
-
-  it("未命中才查询：found 写入缓存（source=api）并返回", async () => {
-    const query = vi.fn(async () => ({ status: "found", nickname: "新查到的" }) as const);
-    const r = await resolvePendingPkNicknames(store, ["u3"], { query });
-    expect(query).toHaveBeenCalledWith("u3");
-    expect(r.get("u3")).toBe("新查到的");
-    expect(store.cache.get("u3")?.nickname).toBe("新查到的");
-    expect(store.cache.get("u3")?.source).toBe("api");
-  });
-
-  it("多个 uid 一次批量查完", async () => {
-    const query = vi.fn(
-      async (uid: string) => ({ status: "found", nickname: `nick-${uid}` }) as const,
-    );
-    const r = await resolvePendingPkNicknames(store, ["a", "b", "c"], { query });
-    expect(query).toHaveBeenCalledTimes(3);
-    expect(r.size).toBe(3);
-    expect(r.get("b")).toBe("nick-b");
-  });
-
-  it("unavailable → 单轮不拉黑，连续 3 轮才永久放弃（N-7）", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const query = vi.fn(async () => ({ status: "unavailable" }) as const);
-
-      // 第 1、2 轮：只是「本次未取到」，不得写 failed，且计数递增
-      for (let round = 1; round <= 2; round++) {
-        expect((await resolvePendingPkNicknames(store, ["u4"], { query })).size).toBe(0);
-        expect(store.failed.has("u4")).toBe(false);
-        expect(store.transientFailures.get("u4")).toBe(round);
-      }
-      expect(query).toHaveBeenCalledTimes(2);
-
-      // 第 3 轮达到上限 → 升级为永久跳过
-      await resolvePendingPkNicknames(store, ["u4"], { query });
-      expect(store.failed.has("u4")).toBe(true);
-      expect(query).toHaveBeenCalledTimes(3);
-
-      // 第 4 轮起不再发请求
-      await resolvePendingPkNicknames(store, ["u4"], { query });
-      expect(query).toHaveBeenCalledTimes(3);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("连续"));
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("中途查到就清零：偶发失败不会被累计成永久拉黑（N-7）", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const query = vi
-        .fn()
-        .mockResolvedValueOnce({ status: "unavailable" })
-        .mockResolvedValueOnce({ status: "unavailable" })
-        .mockResolvedValueOnce({ status: "found", nickname: "第三次成功" })
-        .mockResolvedValueOnce({ status: "unavailable" });
-      await resolvePendingPkNicknames(store, ["u4b"], { query });
-      await resolvePendingPkNicknames(store, ["u4b"], { query });
-      const ok = await resolvePendingPkNicknames(store, ["u4b"], { query });
-      expect(ok.get("u4b")).toBe("第三次成功");
-      expect(store.transientFailures.has("u4b")).toBe(false); // 成功即清零
-
-      // 已拿到昵称的 uid 不会再被查询（缓存命中），故后续轮次既不计失败也不拉黑
-      await resolvePendingPkNicknames(store, ["u4b"], { query });
-      expect(store.failed.has("u4b")).toBe(false);
-      expect(query).toHaveBeenCalledTimes(3);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("writePkNickname 成功后清零连续失败计数", () => {
-    store.transientFailures.set("u4c", 2);
-    writePkNickname(store, "u4c", "拿到了", "api");
-    expect(store.transientFailures.has("u4c")).toBe(false);
-  });
-
-  it("熔断：一轮内失败占比过半且样本 ≥5 → 中止本轮剩余 uid，且不写永久失败（N-7）", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const query = vi.fn(async () => ({ status: "unavailable" }) as const);
-      const uids = Array.from({ length: 10 }, (_, i) => `b${i}`);
-      await resolvePendingPkNicknames(store, uids, { query });
-
-      // 并发 4：第 1 块 4 个（样本不足不熔断）→ 第 2 块把样本推到 8/8 ⇒ 熔断，剩 2 个不查
-      expect(query).toHaveBeenCalledTimes(8);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("中止本轮剩余"));
-      expect(store.failed.size).toBe(0); // 熔断只是「本轮不可用」
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("少量 uid 全失败不触发熔断（样本不足时占比无意义）", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const query = vi.fn(async () => ({ status: "unavailable" }) as const);
-      await resolvePendingPkNicknames(store, ["c1", "c2", "c3"], { query });
-      expect(query).toHaveBeenCalledTimes(3); // 三个都查了，没有因 100% 失败而提前中止
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("not_found → 记入不再查询并告警一次，之后不再查询", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const query = vi.fn(async () => ({ status: "not_found" }) as const);
-      await resolvePendingPkNicknames(store, ["u5"], { query });
-      await resolvePendingPkNicknames(store, ["u5"], { query });
-      expect(store.failed.has("u5")).toBe(true);
-      expect(store.warnedFailed.has("u5")).toBe(true);
-      expect(query).toHaveBeenCalledTimes(1); // 第二次被跳过
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("服务端确认不存在"));
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("查询异常（query reject）也不会漏掉后续 uid", async () => {
-    const query = vi.fn(async (uid: string) => {
-      if (uid === "boom") throw new Error("网络炸了");
-      return { status: "found", nickname: `nick-${uid}` } as const;
-    });
-    const r = await resolvePendingPkNicknames(store, ["boom", "ok"], { query });
-    expect(r.get("ok")).toBe("nick-ok");
-  });
-
-  it("总超时：查询卡住时不拖住收尾", async () => {
-    const query = vi.fn(() => new Promise<never>(() => {}));
-    const started = Date.now();
-    const r = await resolvePendingPkNicknames(store, ["u6"], { query, timeoutMs: 80 });
-    expect(Date.now() - started).toBeLessThan(1_000);
-    expect(r.size).toBe(0);
-  });
-
-  it("被总超时截断的 uid 不记失败，后台结果仍落缓存供下次复用", async () => {
-    // 截断只意味着「本次拿不到」，不能在 uid 上留下永久/瞬时失败记录 ——
-    // 否则一次慢网络会把该 uid 推进 transientFailures，连续三轮就永久拉黑。
-    const query = vi.fn(async () => {
-      await new Promise((r) => setTimeout(r, 120));
-      return { status: "found", nickname: "迟到" } as const;
-    });
-
-    const first = await resolvePendingPkNicknames(store, ["u10"], { query, timeoutMs: 30 });
-    expect(first.size).toBe(0); // 本次预算内没拿到
-    expect(store.failed.has("u10")).toBe(false); // 不永久拉黑
-    expect(store.transientFailures.has("u10")).toBe(false); // 也不算一次失败
-
-    await new Promise((r) => setTimeout(r, 200)); // 等后台请求收尾
-    const second = await resolvePendingPkNicknames(store, ["u10"], { timeoutMs: 30 });
-    expect(second.get("u10")).toBe("迟到"); // 下次直接命中
-    expect(query).toHaveBeenCalledTimes(1); // 命中缓存，不重复请求
-  });
-
-  it("会先在途查询收尾、再回读缓存（等待是承重的）", async () => {
-    let settled = false;
-    const inflight = new Promise<void>((resolve) => {
-      setTimeout(() => {
-        writePkNickname(store, "u7", "在途返回的", "api");
-        settled = true;
-        resolve();
-      }, 30);
-    });
-    const query = vi.fn();
-    const r = await resolvePendingPkNicknames(store, ["u7"], {
-      inflight: [inflight],
-      timeoutMs: 3_000,
-      query,
-    });
-    expect(settled).toBe(true);
-    expect(r.get("u7")).toBe("在途返回的");
-    expect(query).not.toHaveBeenCalled(); // 在途已带回，无需再查
-  });
-
-  it("无待查 uid 时立即返回（不应误等超时）", async () => {
-    writePkNickname(store, "u8", "已有", "api");
-    const started = Date.now();
-    await resolvePendingPkNicknames(store, ["u8"], { timeoutMs: 3_000 });
-    expect(Date.now() - started).toBeLessThan(500);
-  });
-
-  it("快速路径结束后会清掉总超时定时器（不留悬挂 timer）", async () => {
-    // 正常（非超时）路径下 work 先完成；若不清掉 deadline 的定时器，
-    // 它会继续存活最长 timeoutMs。用显式大 timeout 放大该差异，断言 clearTimeout 被调用。
-    const clearSpy = vi.spyOn(globalThis, "clearTimeout");
-    try {
-      const query = vi.fn(async () => ({ status: "found", nickname: "瞬时返回" }) as const);
-      const r = await resolvePendingPkNicknames(store, ["u9"], { query, timeoutMs: 60_000 });
-      expect(r.get("u9")).toBe("瞬时返回");
-      expect(clearSpy).toHaveBeenCalled();
-    } finally {
-      clearSpy.mockRestore();
-    }
   });
 });
 

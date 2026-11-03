@@ -1225,10 +1225,10 @@ export async function getUserNickname(uid: string): Promise<GetUserNicknameResul
         Referer: "https://www.douyin.com/",
         Cookie: ttwid,
       },
-      // 必须 ≤ 整批预算（PK_NICKNAME_FLUSH_WAIT_TIMEOUT=1.5s）：超出的请求本次 flush 注定拿不到，
-      // 还会拖住同一并发块里的其它 uid（块内是整体 await）。
-      // 实测单次 250–470ms，1.2s 留 2.5× 余量，且保证单请求不会吃满整批预算。
-      timeout: 1200,
+      // 后处理场景（文件闭合后再补昵称）没有「整批预算」，单请求超时只需覆盖正常耗时：
+      // 实测单次 250–470ms，3s 留 6× 余量。故意放宽 —— 这次没拿到要等下次补，
+      // 多等 1 秒比丢一次机会便宜；且后处理是串行队列，不会堆积。
+      timeout: 3000,
     });
 
     return classifyProfileResponse(res.data);
