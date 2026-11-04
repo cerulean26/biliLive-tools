@@ -25608,6 +25608,8 @@ export const douyin = ($root.douyin = (() => {
      * @interface ILinkMicBattleFinish
      * @property {douyin.ICommon|null} [common] LinkMicBattleFinish common
      * @property {douyin.IBattleSettings|null} [battleSettings] LinkMicBattleFinish battleSettings
+     * @property {number|null} [endReason] LinkMicBattleFinish endReason
+     * @property {boolean|null} [cutShortWin] LinkMicBattleFinish cutShortWin
      * @property {Object.<string,douyin.IBattleUserInfo>|null} [userInfos] LinkMicBattleFinish userInfos
      */
 
@@ -25641,6 +25643,22 @@ export const douyin = ($root.douyin = (() => {
      * @instance
      */
     LinkMicBattleFinish.prototype.battleSettings = null;
+
+    /**
+     * LinkMicBattleFinish endReason.
+     * @member {number} endReason
+     * @memberof douyin.LinkMicBattleFinish
+     * @instance
+     */
+    LinkMicBattleFinish.prototype.endReason = 0;
+
+    /**
+     * LinkMicBattleFinish cutShortWin.
+     * @member {boolean} cutShortWin
+     * @memberof douyin.LinkMicBattleFinish
+     * @instance
+     */
+    LinkMicBattleFinish.prototype.cutShortWin = false;
 
     /**
      * LinkMicBattleFinish userInfos.
@@ -25683,6 +25701,10 @@ export const douyin = ($root.douyin = (() => {
           message.battleSettings,
           writer.uint32(/* id 2, wireType 2 =*/ 18).fork(),
         ).ldelim();
+      if (message.endReason != null && Object.hasOwnProperty.call(message, "endReason"))
+        writer.uint32(/* id 8, wireType 0 =*/ 64).int32(message.endReason);
+      if (message.cutShortWin != null && Object.hasOwnProperty.call(message, "cutShortWin"))
+        writer.uint32(/* id 11, wireType 0 =*/ 88).bool(message.cutShortWin);
       if (message.userInfos != null && Object.hasOwnProperty.call(message, "userInfos"))
         for (let keys = Object.keys(message.userInfos), i = 0; i < keys.length; ++i) {
           writer
@@ -25739,6 +25761,14 @@ export const douyin = ($root.douyin = (() => {
           }
           case 2: {
             message.battleSettings = $root.douyin.BattleSettings.decode(reader, reader.uint32());
+            break;
+          }
+          case 8: {
+            message.endReason = reader.int32();
+            break;
+          }
+          case 11: {
+            message.cutShortWin = reader.bool();
             break;
           }
           case 12: {
@@ -25804,6 +25834,10 @@ export const douyin = ($root.douyin = (() => {
         let error = $root.douyin.BattleSettings.verify(message.battleSettings);
         if (error) return "battleSettings." + error;
       }
+      if (message.endReason != null && message.hasOwnProperty("endReason"))
+        if (!$util.isInteger(message.endReason)) return "endReason: integer expected";
+      if (message.cutShortWin != null && message.hasOwnProperty("cutShortWin"))
+        if (typeof message.cutShortWin !== "boolean") return "cutShortWin: boolean expected";
       if (message.userInfos != null && message.hasOwnProperty("userInfos")) {
         if (!$util.isObject(message.userInfos)) return "userInfos: object expected";
         let key = Object.keys(message.userInfos);
@@ -25839,6 +25873,8 @@ export const douyin = ($root.douyin = (() => {
           throw TypeError(".douyin.LinkMicBattleFinish.battleSettings: object expected");
         message.battleSettings = $root.douyin.BattleSettings.fromObject(object.battleSettings);
       }
+      if (object.endReason != null) message.endReason = object.endReason | 0;
+      if (object.cutShortWin != null) message.cutShortWin = Boolean(object.cutShortWin);
       if (object.userInfos) {
         if (typeof object.userInfos !== "object")
           throw TypeError(".douyin.LinkMicBattleFinish.userInfos: object expected");
@@ -25870,6 +25906,8 @@ export const douyin = ($root.douyin = (() => {
       if (options.defaults) {
         object.common = null;
         object.battleSettings = null;
+        object.endReason = 0;
+        object.cutShortWin = false;
       }
       if (message.common != null && message.hasOwnProperty("common"))
         object.common = $root.douyin.Common.toObject(message.common, options);
@@ -25878,6 +25916,10 @@ export const douyin = ($root.douyin = (() => {
           message.battleSettings,
           options,
         );
+      if (message.endReason != null && message.hasOwnProperty("endReason"))
+        object.endReason = message.endReason;
+      if (message.cutShortWin != null && message.hasOwnProperty("cutShortWin"))
+        object.cutShortWin = message.cutShortWin;
       let keys2;
       if (message.userInfos && (keys2 = Object.keys(message.userInfos)).length) {
         object.userInfos = {};
@@ -25925,7 +25967,11 @@ export const douyin = ($root.douyin = (() => {
      * @memberof douyin
      * @interface IBattleSettings
      * @property {number|Long|null} [battleId] BattleSettings battleId
+     * @property {number|Long|null} [startTimeMs] BattleSettings startTimeMs
+     * @property {number|Long|null} [duration] BattleSettings duration
      * @property {number|Long|null} [channelId] BattleSettings channelId
+     * @property {number|Long|null} [initiatorId] BattleSettings initiatorId
+     * @property {number|null} [battleType] BattleSettings battleType
      */
 
     /**
@@ -25951,12 +25997,44 @@ export const douyin = ($root.douyin = (() => {
     BattleSettings.prototype.battleId = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
 
     /**
+     * BattleSettings startTimeMs.
+     * @member {number|Long} startTimeMs
+     * @memberof douyin.BattleSettings
+     * @instance
+     */
+    BattleSettings.prototype.startTimeMs = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * BattleSettings duration.
+     * @member {number|Long} duration
+     * @memberof douyin.BattleSettings
+     * @instance
+     */
+    BattleSettings.prototype.duration = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
      * BattleSettings channelId.
      * @member {number|Long} channelId
      * @memberof douyin.BattleSettings
      * @instance
      */
     BattleSettings.prototype.channelId = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * BattleSettings initiatorId.
+     * @member {number|Long} initiatorId
+     * @memberof douyin.BattleSettings
+     * @instance
+     */
+    BattleSettings.prototype.initiatorId = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * BattleSettings battleType.
+     * @member {number} battleType
+     * @memberof douyin.BattleSettings
+     * @instance
+     */
+    BattleSettings.prototype.battleType = 0;
 
     /**
      * Creates a new BattleSettings instance using the specified properties.
@@ -25983,8 +26061,16 @@ export const douyin = ($root.douyin = (() => {
       if (!writer) writer = $Writer.create();
       if (message.battleId != null && Object.hasOwnProperty.call(message, "battleId"))
         writer.uint32(/* id 2, wireType 0 =*/ 16).uint64(message.battleId);
+      if (message.startTimeMs != null && Object.hasOwnProperty.call(message, "startTimeMs"))
+        writer.uint32(/* id 3, wireType 0 =*/ 24).uint64(message.startTimeMs);
+      if (message.duration != null && Object.hasOwnProperty.call(message, "duration"))
+        writer.uint32(/* id 4, wireType 0 =*/ 32).uint64(message.duration);
       if (message.channelId != null && Object.hasOwnProperty.call(message, "channelId"))
         writer.uint32(/* id 6, wireType 0 =*/ 48).uint64(message.channelId);
+      if (message.initiatorId != null && Object.hasOwnProperty.call(message, "initiatorId"))
+        writer.uint32(/* id 34, wireType 0 =*/ 272).uint64(message.initiatorId);
+      if (message.battleType != null && Object.hasOwnProperty.call(message, "battleType"))
+        writer.uint32(/* id 35, wireType 0 =*/ 280).int32(message.battleType);
       return writer;
     };
 
@@ -26023,8 +26109,24 @@ export const douyin = ($root.douyin = (() => {
             message.battleId = reader.uint64();
             break;
           }
+          case 3: {
+            message.startTimeMs = reader.uint64();
+            break;
+          }
+          case 4: {
+            message.duration = reader.uint64();
+            break;
+          }
           case 6: {
             message.channelId = reader.uint64();
+            break;
+          }
+          case 34: {
+            message.initiatorId = reader.uint64();
+            break;
+          }
+          case 35: {
+            message.battleType = reader.int32();
             break;
           }
           default:
@@ -26070,6 +26172,26 @@ export const douyin = ($root.douyin = (() => {
           )
         )
           return "battleId: integer|Long expected";
+      if (message.startTimeMs != null && message.hasOwnProperty("startTimeMs"))
+        if (
+          !$util.isInteger(message.startTimeMs) &&
+          !(
+            message.startTimeMs &&
+            $util.isInteger(message.startTimeMs.low) &&
+            $util.isInteger(message.startTimeMs.high)
+          )
+        )
+          return "startTimeMs: integer|Long expected";
+      if (message.duration != null && message.hasOwnProperty("duration"))
+        if (
+          !$util.isInteger(message.duration) &&
+          !(
+            message.duration &&
+            $util.isInteger(message.duration.low) &&
+            $util.isInteger(message.duration.high)
+          )
+        )
+          return "duration: integer|Long expected";
       if (message.channelId != null && message.hasOwnProperty("channelId"))
         if (
           !$util.isInteger(message.channelId) &&
@@ -26080,6 +26202,18 @@ export const douyin = ($root.douyin = (() => {
           )
         )
           return "channelId: integer|Long expected";
+      if (message.initiatorId != null && message.hasOwnProperty("initiatorId"))
+        if (
+          !$util.isInteger(message.initiatorId) &&
+          !(
+            message.initiatorId &&
+            $util.isInteger(message.initiatorId.low) &&
+            $util.isInteger(message.initiatorId.high)
+          )
+        )
+          return "initiatorId: integer|Long expected";
+      if (message.battleType != null && message.hasOwnProperty("battleType"))
+        if (!$util.isInteger(message.battleType)) return "battleType: integer expected";
       return null;
     };
 
@@ -26104,6 +26238,27 @@ export const douyin = ($root.douyin = (() => {
             object.battleId.low >>> 0,
             object.battleId.high >>> 0,
           ).toNumber(true);
+      if (object.startTimeMs != null)
+        if ($util.Long)
+          (message.startTimeMs = $util.Long.fromValue(object.startTimeMs)).unsigned = true;
+        else if (typeof object.startTimeMs === "string")
+          message.startTimeMs = parseInt(object.startTimeMs, 10);
+        else if (typeof object.startTimeMs === "number") message.startTimeMs = object.startTimeMs;
+        else if (typeof object.startTimeMs === "object")
+          message.startTimeMs = new $util.LongBits(
+            object.startTimeMs.low >>> 0,
+            object.startTimeMs.high >>> 0,
+          ).toNumber(true);
+      if (object.duration != null)
+        if ($util.Long) (message.duration = $util.Long.fromValue(object.duration)).unsigned = true;
+        else if (typeof object.duration === "string")
+          message.duration = parseInt(object.duration, 10);
+        else if (typeof object.duration === "number") message.duration = object.duration;
+        else if (typeof object.duration === "object")
+          message.duration = new $util.LongBits(
+            object.duration.low >>> 0,
+            object.duration.high >>> 0,
+          ).toNumber(true);
       if (object.channelId != null)
         if ($util.Long)
           (message.channelId = $util.Long.fromValue(object.channelId)).unsigned = true;
@@ -26115,6 +26270,18 @@ export const douyin = ($root.douyin = (() => {
             object.channelId.low >>> 0,
             object.channelId.high >>> 0,
           ).toNumber(true);
+      if (object.initiatorId != null)
+        if ($util.Long)
+          (message.initiatorId = $util.Long.fromValue(object.initiatorId)).unsigned = true;
+        else if (typeof object.initiatorId === "string")
+          message.initiatorId = parseInt(object.initiatorId, 10);
+        else if (typeof object.initiatorId === "number") message.initiatorId = object.initiatorId;
+        else if (typeof object.initiatorId === "object")
+          message.initiatorId = new $util.LongBits(
+            object.initiatorId.low >>> 0,
+            object.initiatorId.high >>> 0,
+          ).toNumber(true);
+      if (object.battleType != null) message.battleType = object.battleType | 0;
       return message;
     };
 
@@ -26142,6 +26309,24 @@ export const douyin = ($root.douyin = (() => {
         } else object.battleId = options.longs === String ? "0" : 0;
         if ($util.Long) {
           let long = new $util.Long(0, 0, true);
+          object.startTimeMs =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.startTimeMs = options.longs === String ? "0" : 0;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.duration =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.duration = options.longs === String ? "0" : 0;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
           object.channelId =
             options.longs === String
               ? long.toString()
@@ -26149,6 +26334,16 @@ export const douyin = ($root.douyin = (() => {
                 ? long.toNumber()
                 : long;
         } else object.channelId = options.longs === String ? "0" : 0;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.initiatorId =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.initiatorId = options.longs === String ? "0" : 0;
+        object.battleType = 0;
       }
       if (message.battleId != null && message.hasOwnProperty("battleId"))
         if (typeof message.battleId === "number")
@@ -26163,6 +26358,33 @@ export const douyin = ($root.douyin = (() => {
                     message.battleId.high >>> 0,
                   ).toNumber(true)
                 : message.battleId;
+      if (message.startTimeMs != null && message.hasOwnProperty("startTimeMs"))
+        if (typeof message.startTimeMs === "number")
+          object.startTimeMs =
+            options.longs === String ? String(message.startTimeMs) : message.startTimeMs;
+        else
+          object.startTimeMs =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.startTimeMs)
+              : options.longs === Number
+                ? new $util.LongBits(
+                    message.startTimeMs.low >>> 0,
+                    message.startTimeMs.high >>> 0,
+                  ).toNumber(true)
+                : message.startTimeMs;
+      if (message.duration != null && message.hasOwnProperty("duration"))
+        if (typeof message.duration === "number")
+          object.duration = options.longs === String ? String(message.duration) : message.duration;
+        else
+          object.duration =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.duration)
+              : options.longs === Number
+                ? new $util.LongBits(
+                    message.duration.low >>> 0,
+                    message.duration.high >>> 0,
+                  ).toNumber(true)
+                : message.duration;
       if (message.channelId != null && message.hasOwnProperty("channelId"))
         if (typeof message.channelId === "number")
           object.channelId =
@@ -26177,6 +26399,22 @@ export const douyin = ($root.douyin = (() => {
                     message.channelId.high >>> 0,
                   ).toNumber(true)
                 : message.channelId;
+      if (message.initiatorId != null && message.hasOwnProperty("initiatorId"))
+        if (typeof message.initiatorId === "number")
+          object.initiatorId =
+            options.longs === String ? String(message.initiatorId) : message.initiatorId;
+        else
+          object.initiatorId =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.initiatorId)
+              : options.longs === Number
+                ? new $util.LongBits(
+                    message.initiatorId.low >>> 0,
+                    message.initiatorId.high >>> 0,
+                  ).toNumber(true)
+                : message.initiatorId;
+      if (message.battleType != null && message.hasOwnProperty("battleType"))
+        object.battleType = message.battleType;
       return object;
     };
 
@@ -26215,6 +26453,8 @@ export const douyin = ($root.douyin = (() => {
      * @memberof douyin
      * @interface IBattleUserInfo
      * @property {douyin.BattleUserInfo.IBaseUserInfo|null} [user] BattleUserInfo user
+     * @property {number|null} [pkResult] BattleUserInfo pkResult
+     * @property {number|Long|null} [multiPkTeamId] BattleUserInfo multiPkTeamId
      */
 
     /**
@@ -26238,6 +26478,22 @@ export const douyin = ($root.douyin = (() => {
      * @instance
      */
     BattleUserInfo.prototype.user = null;
+
+    /**
+     * BattleUserInfo pkResult.
+     * @member {number} pkResult
+     * @memberof douyin.BattleUserInfo
+     * @instance
+     */
+    BattleUserInfo.prototype.pkResult = 0;
+
+    /**
+     * BattleUserInfo multiPkTeamId.
+     * @member {number|Long} multiPkTeamId
+     * @memberof douyin.BattleUserInfo
+     * @instance
+     */
+    BattleUserInfo.prototype.multiPkTeamId = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
 
     /**
      * Creates a new BattleUserInfo instance using the specified properties.
@@ -26267,6 +26523,10 @@ export const douyin = ($root.douyin = (() => {
           message.user,
           writer.uint32(/* id 1, wireType 2 =*/ 10).fork(),
         ).ldelim();
+      if (message.pkResult != null && Object.hasOwnProperty.call(message, "pkResult"))
+        writer.uint32(/* id 8, wireType 0 =*/ 64).int32(message.pkResult);
+      if (message.multiPkTeamId != null && Object.hasOwnProperty.call(message, "multiPkTeamId"))
+        writer.uint32(/* id 10, wireType 0 =*/ 80).uint64(message.multiPkTeamId);
       return writer;
     };
 
@@ -26303,6 +26563,14 @@ export const douyin = ($root.douyin = (() => {
         switch (tag >>> 3) {
           case 1: {
             message.user = $root.douyin.BattleUserInfo.BaseUserInfo.decode(reader, reader.uint32());
+            break;
+          }
+          case 8: {
+            message.pkResult = reader.int32();
+            break;
+          }
+          case 10: {
+            message.multiPkTeamId = reader.uint64();
             break;
           }
           default:
@@ -26342,6 +26610,18 @@ export const douyin = ($root.douyin = (() => {
         let error = $root.douyin.BattleUserInfo.BaseUserInfo.verify(message.user);
         if (error) return "user." + error;
       }
+      if (message.pkResult != null && message.hasOwnProperty("pkResult"))
+        if (!$util.isInteger(message.pkResult)) return "pkResult: integer expected";
+      if (message.multiPkTeamId != null && message.hasOwnProperty("multiPkTeamId"))
+        if (
+          !$util.isInteger(message.multiPkTeamId) &&
+          !(
+            message.multiPkTeamId &&
+            $util.isInteger(message.multiPkTeamId.low) &&
+            $util.isInteger(message.multiPkTeamId.high)
+          )
+        )
+          return "multiPkTeamId: integer|Long expected";
       return null;
     };
 
@@ -26361,6 +26641,19 @@ export const douyin = ($root.douyin = (() => {
           throw TypeError(".douyin.BattleUserInfo.user: object expected");
         message.user = $root.douyin.BattleUserInfo.BaseUserInfo.fromObject(object.user);
       }
+      if (object.pkResult != null) message.pkResult = object.pkResult | 0;
+      if (object.multiPkTeamId != null)
+        if ($util.Long)
+          (message.multiPkTeamId = $util.Long.fromValue(object.multiPkTeamId)).unsigned = true;
+        else if (typeof object.multiPkTeamId === "string")
+          message.multiPkTeamId = parseInt(object.multiPkTeamId, 10);
+        else if (typeof object.multiPkTeamId === "number")
+          message.multiPkTeamId = object.multiPkTeamId;
+        else if (typeof object.multiPkTeamId === "object")
+          message.multiPkTeamId = new $util.LongBits(
+            object.multiPkTeamId.low >>> 0,
+            object.multiPkTeamId.high >>> 0,
+          ).toNumber(true);
       return message;
     };
 
@@ -26376,9 +26669,37 @@ export const douyin = ($root.douyin = (() => {
     BattleUserInfo.toObject = function toObject(message, options) {
       if (!options) options = {};
       let object = {};
-      if (options.defaults) object.user = null;
+      if (options.defaults) {
+        object.user = null;
+        object.pkResult = 0;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.multiPkTeamId =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.multiPkTeamId = options.longs === String ? "0" : 0;
+      }
       if (message.user != null && message.hasOwnProperty("user"))
         object.user = $root.douyin.BattleUserInfo.BaseUserInfo.toObject(message.user, options);
+      if (message.pkResult != null && message.hasOwnProperty("pkResult"))
+        object.pkResult = message.pkResult;
+      if (message.multiPkTeamId != null && message.hasOwnProperty("multiPkTeamId"))
+        if (typeof message.multiPkTeamId === "number")
+          object.multiPkTeamId =
+            options.longs === String ? String(message.multiPkTeamId) : message.multiPkTeamId;
+        else
+          object.multiPkTeamId =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.multiPkTeamId)
+              : options.longs === Number
+                ? new $util.LongBits(
+                    message.multiPkTeamId.low >>> 0,
+                    message.multiPkTeamId.high >>> 0,
+                  ).toNumber(true)
+                : message.multiPkTeamId;
       return object;
     };
 
@@ -26415,6 +26736,7 @@ export const douyin = ($root.douyin = (() => {
        * @interface IBaseUserInfo
        * @property {number|Long|null} [userId] BaseUserInfo userId
        * @property {string|null} [nickName] BaseUserInfo nickName
+       * @property {douyin.IImage|null} [avatarThumb] BaseUserInfo avatarThumb
        * @property {string|null} [userIdStr] BaseUserInfo userIdStr
        */
 
@@ -26447,6 +26769,14 @@ export const douyin = ($root.douyin = (() => {
        * @instance
        */
       BaseUserInfo.prototype.nickName = "";
+
+      /**
+       * BaseUserInfo avatarThumb.
+       * @member {douyin.IImage|null|undefined} avatarThumb
+       * @memberof douyin.BattleUserInfo.BaseUserInfo
+       * @instance
+       */
+      BaseUserInfo.prototype.avatarThumb = null;
 
       /**
        * BaseUserInfo userIdStr.
@@ -26483,6 +26813,11 @@ export const douyin = ($root.douyin = (() => {
           writer.uint32(/* id 1, wireType 0 =*/ 8).uint64(message.userId);
         if (message.nickName != null && Object.hasOwnProperty.call(message, "nickName"))
           writer.uint32(/* id 2, wireType 2 =*/ 18).string(message.nickName);
+        if (message.avatarThumb != null && Object.hasOwnProperty.call(message, "avatarThumb"))
+          $root.douyin.Image.encode(
+            message.avatarThumb,
+            writer.uint32(/* id 3, wireType 2 =*/ 26).fork(),
+          ).ldelim();
         if (message.userIdStr != null && Object.hasOwnProperty.call(message, "userIdStr"))
           writer.uint32(/* id 5, wireType 2 =*/ 42).string(message.userIdStr);
         return writer;
@@ -26525,6 +26860,10 @@ export const douyin = ($root.douyin = (() => {
             }
             case 2: {
               message.nickName = reader.string();
+              break;
+            }
+            case 3: {
+              message.avatarThumb = $root.douyin.Image.decode(reader, reader.uint32());
               break;
             }
             case 5: {
@@ -26576,6 +26915,10 @@ export const douyin = ($root.douyin = (() => {
             return "userId: integer|Long expected";
         if (message.nickName != null && message.hasOwnProperty("nickName"))
           if (!$util.isString(message.nickName)) return "nickName: string expected";
+        if (message.avatarThumb != null && message.hasOwnProperty("avatarThumb")) {
+          let error = $root.douyin.Image.verify(message.avatarThumb);
+          if (error) return "avatarThumb." + error;
+        }
         if (message.userIdStr != null && message.hasOwnProperty("userIdStr"))
           if (!$util.isString(message.userIdStr)) return "userIdStr: string expected";
         return null;
@@ -26602,6 +26945,11 @@ export const douyin = ($root.douyin = (() => {
               object.userId.high >>> 0,
             ).toNumber(true);
         if (object.nickName != null) message.nickName = String(object.nickName);
+        if (object.avatarThumb != null) {
+          if (typeof object.avatarThumb !== "object")
+            throw TypeError(".douyin.BattleUserInfo.BaseUserInfo.avatarThumb: object expected");
+          message.avatarThumb = $root.douyin.Image.fromObject(object.avatarThumb);
+        }
         if (object.userIdStr != null) message.userIdStr = String(object.userIdStr);
         return message;
       };
@@ -26629,6 +26977,7 @@ export const douyin = ($root.douyin = (() => {
                   : long;
           } else object.userId = options.longs === String ? "0" : 0;
           object.nickName = "";
+          object.avatarThumb = null;
           object.userIdStr = "";
         }
         if (message.userId != null && message.hasOwnProperty("userId"))
@@ -26646,6 +26995,8 @@ export const douyin = ($root.douyin = (() => {
                   : message.userId;
         if (message.nickName != null && message.hasOwnProperty("nickName"))
           object.nickName = message.nickName;
+        if (message.avatarThumb != null && message.hasOwnProperty("avatarThumb"))
+          object.avatarThumb = $root.douyin.Image.toObject(message.avatarThumb, options);
         if (message.userIdStr != null && message.hasOwnProperty("userIdStr"))
           object.userIdStr = message.userIdStr;
         return object;

@@ -228,6 +228,21 @@ export interface ScreenChatMessage {
 export interface BattleSettings {
   battleId?: string;
   channelId?: string;
+  /**
+   * PK 开始时刻（`uint64`，toJSON 后为十进制字符串）。
+   * ⚠️ 基准未实测：可能是 Unix epoch，也可能与 `common.createTime` 同基准。
+   * 未确认前**不得**与本地时间直接相减，否则会得到相差数小时甚至数天的错误时长。
+   */
+  startTimeMs?: string;
+  /**
+   * PK 时长。⚠️ 单位未实测：权威 proto 无后缀，抖音既可能是秒（300/600）
+   * 也可能是毫秒。落盘前必须用真实样本确认，不得按字段名推断。
+   */
+  duration?: string;
+  /** 发起方 uid（`uint64`）。缺失或 `"0"` 表示非本方发起 */
+  initiatorId?: string;
+  /** PK 类型（`int32` 枚举）。值域未实测，仅作透传，不做语义判断 */
+  battleType?: number;
 }
 
 export interface BattleUserEntry {
@@ -235,12 +250,24 @@ export interface BattleUserEntry {
     userId: string;
     nickName: string;
     /**
+     * 头像。`uri` 前缀的分布未实测（`webcast-` / `aweme-avatar-` / 其它），
+     * 拼 URL 时需沿用礼物头像的三分支兜底。
+     */
+    avatarThumb?: Image;
+    /**
      * user_id 的字符串形式（未舍入的真实标识）。
      * user_id 会被 float64 舍入，19 位时低位被抹零导致查不到昵称；
      * 用此字段查询即可命中。normalizeUserInfosKeys 也优先用它作键。
      */
     userIdStr?: string;
   };
+  /**
+   * 该选手本场结果（`int32`）。值域未实测（通常 0=未知/1=胜/2=负，但未取证实）。
+   * ⛔ 未取证前不要据此判断胜负，否则会把「未知」写成「负」。
+   */
+  pkResult?: number;
+  /** 多人 PK 队伍编号（`uint64`）。非多人局缺失，不能当作必有值的外键 */
+  multiPkTeamId?: string;
 }
 
 export interface LinkMicBattleMessage {
@@ -259,6 +286,13 @@ export interface LinkMicBattleMessage {
 export interface LinkMicBattleFinishMessage {
   common: Common & { method: "WebcastLinkMicBattleFinishMethod" };
   battleSettings?: BattleSettings;
+  /**
+   * 结束原因（`int32`）。值域未实测（抖音通常 1=正常结束，但未取证）。
+   * ⛔ 未取证前只能原样透传，不得把「非 1」一律判成中途结束。
+   */
+  endReason?: number;
+  /** 提前结束时的胜负标记（`bool`）。与 `endReason` 配合才有意义 */
+  cutShortWin?: boolean;
   userInfos: Record<string, BattleUserEntry>;
 }
 

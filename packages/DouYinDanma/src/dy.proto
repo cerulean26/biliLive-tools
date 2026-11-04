@@ -704,9 +704,24 @@ message FansclubMessage {
 //
 // 字段按「实际消费方」裁剪，字段号对照权威 proto
 // D:/code/douyinlive-proto/protobuf/new_douyin.proto（Webcast.Im.* / Webcast.Data.*）。
-// 观测到的其它会下发字段（scoreUpdateLogId / scoreVersion / pkResult / multiPkTeamId /
-// avatarThumb / gender 等）当前无消费方故未声明，需要时按上述路径补回并录一场验证。
-// BattleScore（battle_scores）已删除：零消费方，且字段与实时 userScores 完全一致。
+// ⚠️ 该文件里有**两份** BattleSettings：Webcast.Im 的 battle_id=2 / channel_id=6（本文件用的
+// 这份，LinkMicBattle 与 LinkMicBattleFinish 都在 Im 下），以及 Webcast.Data 的
+// battle_id=1 / channel_id=5。照后者补声明会整体错一位，解析出乱值而不报错。
+//
+// 2026-11-04 补入（PK 元数据：起止时刻 / 结果 / 发起方）：
+//   BattleSettings.start_time_ms(3) duration(4) initiator_id(34) battle_type(35)
+//   LinkMicBattleFinish.end_reason(8) cut_short_win(11)
+//   BattleUserInfo.pk_result(8) multi_pk_team_id(10)
+//   BattleUserInfo.BaseUserInfo.avatar_thumb(3)
+// 这批字段的**编号与类型已由权威 proto 确定**（不存在猜 wiretype 的风险），但
+// 「是否下发 / 单位 / 值域」全部未实测。因此本轮的边界是：只补声明与转储，
+// 消费方（XML 节点、XSL）等拿到 _pk_raw.jsonl 的真实样本后再写。
+// 未取证前若把 duration 当秒、把 pk_result 当胜负，会写出「看起来有值但错」的产物。
+//
+// 仍未声明的（无消费方或结构膨胀）：punish_config(18) / play_tags(37) /
+// survival_info(17) / breakthrough_info(14) / operational_play(7) / scoreUpdateLogId /
+// scoreVersion / gender —— 需要时按上面的路径补回并录一场验证。
+// BattleScore（battle_scores, finish 的 4 号）已删除：零消费方，且字段与实时 userScores 一致。
 
 message LinkMicMethod {
   Common common = 1;
@@ -732,11 +747,17 @@ message LinkMicBattle {
   map<int64, BattleUserInfo> user_infos = 6;
 }
 
-// PK结束消息。用途同样只是取选手昵称与 battle_id（用于判断是否同一场 PK）。
+// PK结束消息。除昵称与 battle_id 外，另取「结束方式」用于区分正常打完与中途结束。
 // user_infos 的字段号是 12（LinkMicBattle 是 6），两者仅复用 BattleUserInfo 结构。
 message LinkMicBattleFinish {
   Common common = 1;
   BattleSettings battle_settings = 2;
+  // 结束原因。值域未实测（权威 proto 为 int32，抖音通常 1=正常结束），
+  // 落盘前必须先用 _pk_raw.jsonl 确认，不得按「1 就是正常」直接判定。
+  int32 end_reason = 8;
+  // 提前结束时的胜负标记。与 end_reason 配合才能表达「谁赢了」，
+  // 单独使用没有意义（字段名只说明「提前结束这一方是否判胜」）。
+  bool cut_short_win = 11;
   map<int64, BattleUserInfo> user_infos = 12;
 }
 
@@ -744,15 +765,33 @@ message LinkMicBattleFinish {
 // channel_id 是开播场次级（同一次开播内多场 PK 共用），故前者优先、后者兜底。
 message BattleSettings {
   uint64 battle_id = 2;
+  // PK 开始时刻（毫秒）。基准待实测：可能是 Unix epoch，也可能是与
+  // common.createTime 同基准的服务端时间；未确认前不得与本地时间直接相减。
+  uint64 start_time_ms = 3;
+  // PK 时长。⚠️ 单位待实测：权威 proto 无后缀，抖音既可能是秒（300/600）
+  // 也可能是毫秒，落盘前必须用真实样本确认，不得按字段名推断。
+  uint64 duration = 4;
   uint64 channel_id = 6;
+  // 发起方 uid（19 位，必须走字符串承载）。0 或缺失表示非本方发起。
+  uint64 initiator_id = 34;
+  // PK 类型（普通 / 多人 / 团队等）。值域未实测，仅作枚举透传，不做语义判断。
+  int32 battle_type = 35;
 }
 
 message BattleUserInfo {
   BaseUserInfo user = 1;
+  // 该选手本场结果。值域未实测（权威 proto 为 int32，通常 0=未知/1=胜/2=负），
+  // 落盘前必须用真实样本确认；未确认时只能原样透传，不得据此判断胜负。
+  int32 pk_result = 8;
+  // 多人 PK 的队伍编号。非多人局为 0 或缺失，故不能当作「必有值」的外键。
+  uint64 multi_pk_team_id = 10;
 
   message BaseUserInfo {
     uint64 user_id = 1;
     string nick_name = 2;
+    // 头像。与礼物/贡献榜的 Image 同结构，但 uri 前缀（webcast- / aweme-avatar- /
+    // 其它）的分布尚未实测，XSL 侧需沿用礼物头像的三分支兜底。
+    Image avatar_thumb = 3;
     // 未舍入的真实标识：user_id 是 uint64，19 位时经 float64 会丢精度，
     // 查询与作键都应优先用这个（normalizeUserInfosKeys 即如此）。
     string user_id_str = 5;
