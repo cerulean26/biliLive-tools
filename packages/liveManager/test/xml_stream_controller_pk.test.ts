@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createRecordExtraDataController, XmlStreamController } from "../src/xml_stream_controller";
+import { parsePkPendingComment } from "../src/pk_nickname_xml";
 import type { PkBattle, PkFinish, PkScore } from "../src/common";
 import * as fs from "fs-extra";
 import * as os from "os";
@@ -140,16 +141,18 @@ describe("xml_stream_controller:: PK 开局 <pkb> 与收尾 <pkf>", () => {
     expect(content).toContain("&apos;");
   });
 
-  it("不再写 pk_users 映射表，也不再写待补清单", async () => {
+  it("flush 不写映射表；本场没有 battle 昵称的 uid 写成待补清单", async () => {
     ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
     ctrl.addMessage(pkBattleMessage());
     await ctrl.flush();
 
     const content = await fs.readFile(savePath, "utf-8");
+    // `<pk_users>` 由文件闭合后的后处理写，flush 阶段永远不写
     expect(content).not.toContain("<pk_users>");
-    expect(content).not.toContain("pk_pending");
-    // 收尾只有闭合标签
-    expect(content.trimEnd().endsWith("</i>")).toBe(true);
+    // 清单在 `</i>` 之后（根元素外），只有 u1 需要补 —— pkb 里两位选手已有昵称
+    const tail = content.slice(content.lastIndexOf("</i>"));
+    expect(content.indexOf("<!--pk_pending")).toBeGreaterThan(content.indexOf("</i>"));
+    expect(parsePkPendingComment(tail)).toEqual(["u1"]);
   });
 
   it("分数快照的 <player> 仍然不带昵称（昵称只在 pkb/pkf 里各存一份）", async () => {
@@ -296,7 +299,9 @@ describe("xml_stream_controller:: 收尾只写闭合标签", () => {
     await ctrl.flush();
 
     const content = await fs.readFile(file, "utf-8");
-    expect(content.trimEnd().endsWith("</i>")).toBe(true);
+    // A1：flush 会在 `</i>` 之后追加 `<!--pk_pending-->` 清单，末尾不再是 `</i>`；
+    // 关键是闭合标签存在、根元素完整闭合
+    expect(content).toContain("</i>");
     // 只有一对根标签
     expect(content.match(/<\/i>/g) ?? []).toHaveLength(1);
   });
@@ -440,33 +445,58 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
   });
 
   /**
-   * 摘要**不得**展示结束原因。
+   * 摘要**不得**展示结束原因，也**不得**用 `@reason` 的具体取值做判断。
    *
    * `end_reason` 在 proto 里只是 `int32`、没有枚举，权威 proto 也没有注释说明取值 ——
-   * 我们只实测到 0/1/4/13 四种，无法排除还有别的值。把已知的几个翻成中文、
-   * 未知的兜底成「结束原因 N」，等于对外宣称「这就是全部取值」，比不展示更糟。
+   * 实测只见过 1/4/13，无法排除还有别的值。把已知的几个翻成中文、未知的兜底成
+   * 「结束原因 N」，等于对外宣称「这就是全部取值」，比不展示更糟。
    *
-   * 所以 XSL 一律不读 `@reason`，胜负只由 `pkResult` 决定（它有实测依据：1 胜 / 2 负 / 3 平或作废）。
-   * 代价：作废场（`reason=4`、双方 `pkResult=3`）会显示成「A 平，B 平」—— 这是刻意的取舍，
-   * 别再为「作废不是平局」把它加回来。
+   * 但「属性是否存在」是可靠二值：`pkf` 只在非缺省结束时写 `@reason`（proto3 省略 0）。
+   * 产品口径：非正常结束（提前裁决 / 作废 / 补发）时胜负由服务端裁决，可能与分数高低相反，
+   * 胜负关系不重要 ⇒ 只在**正常结算**的场次显示胜负摘要。
    *
-   * 属性本身仍写进 XML（`@reason`），原始数据保真，只是不参与渲染。
+   * `<pkf @reason>`、`player/@result` 与表尾「结束」分数行仍照旧写入/渲染，只隐去胜负摘要。
    */
-  it("场次摘要不读 @reason、不出现任何结束原因文案，但 XML 属性保留", async () => {
+  it("场次摘要只在正常结算时显示胜负，不比较 @reason 的值、不出现结束原因文案", async () => {
     ctrl.addMessage(pkFinishMessage({ battleId: "b-noreason", endReason: 4 }));
     await ctrl.flush();
     const content = await fs.readFile(file, "utf-8");
     const style = content.slice(content.indexOf("<RecorderXmlStyle>"));
 
-    // 反向断言：任何一处读 @reason 都会让这条变红
-    expect(style).not.toContain("$pkFin/@reason");
+    // 门控必须是「属性不存在」+ 仍有结果，且胜负输出被它包住
+    const gate = "not($pkFin/@reason) and $pkFin/player[@result]";
+    expect(style).toContain(gate);
+    expect(style.indexOf(gate)).toBeLessThan(style.indexOf("<z:text> 胜</z:text>"));
+    // 反向断言：任何一处把 reason 当数值比较、或翻译取值，都会让这条变红
+    expect(style).not.toMatch(/@reason\s*=\s*\d/);
     expect(style).not.toContain("提前结束");
     expect(style).not.toContain("结算后补发");
     expect(style).not.toContain("结束原因");
     expect(style).not.toContain("作废");
 
-    // 数据保真：属性照写，只是不渲染
+    // 数据保真：属性照写，只是不参与渲染
     expect(content).toContain('reason="4"');
+  });
+
+  it("正常结算（无 @reason）仍显示胜负：输出被门控包住且 result 映射保留", async () => {
+    ctrl.addMessage(pkFinishMessage({ endReason: undefined }));
+    await ctrl.flush();
+    const content = await fs.readFile(file, "utf-8");
+    const style = content.slice(content.indexOf("<RecorderXmlStyle>"));
+
+    expect(content).not.toContain("reason=");
+    const gate = "not($pkFin/@reason) and $pkFin/player[@result]";
+    const gateAt = style.indexOf(gate);
+    const winAt = style.indexOf("<z:text> 胜</z:text>");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(winAt).toBeGreaterThan(gateAt);
+    expect(style).toContain('<z:when test="@result = 1">');
+    expect(style).toContain('<z:when test="@result = 2">');
+    // 门控起点到胜负 for-each 闭合之间必须真的包含胜/负/平三分支
+    const seg = style.slice(gateAt, style.indexOf("</z:for-each>", winAt));
+    expect(seg).toContain("<z:text> 胜</z:text>");
+    expect(seg).toContain("<z:text> 负</z:text>");
+    expect(seg).toContain("<z:text> 平</z:text>");
   });
 
   /**

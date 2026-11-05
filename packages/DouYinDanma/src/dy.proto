@@ -812,11 +812,11 @@ message BattleScore {
 message LinkMicBattleFinish {
   Common common = 1;
   BattleSettings battle_settings = 2;
-  // 结束原因。值域未实测（权威 proto 为 int32，抖音通常 1=正常结束），
-  // 落盘前必须先用 _pk_raw.jsonl 确认，不得按「1 就是正常」直接判定。
+  // 结束原因。权威 proto 为裸 int32、无枚举，实测只见过 1/4/13（缺省=0），值域不全；
+  // 不得翻译成文案，下游只用「是否缺省」区分正常/非正常结束。
   int32 end_reason = 8;
-  // 提前结束时的胜负标记。与 end_reason 配合才能表达「谁赢了」，
-  // 单独使用没有意义（字段名只说明「提前结束这一方是否判胜」）。
+  // 提前结束时的胜负标记。实测 44 条 finish 从未下发；胜负改由 user_infos 里
+  // 逐人的 pk_result 承载，且非正常结束时下游不展示胜负。
   bool cut_short_win = 11;
   map<int64, BattleUserInfo> user_infos = 12;
   // 终局分数，每人一条。这是「结算那一刻」的值，正常应当等于该场最后一条
@@ -844,8 +844,9 @@ message BattleSettings {
 
 message BattleUserInfo {
   BaseUserInfo user = 1;
-  // 该选手本场结果。值域未实测（权威 proto 为 int32，通常 0=未知/1=胜/2=负），
-  // 落盘前必须用真实样本确认；未确认时只能原样透传，不得据此判断胜负。
+  // 该选手本场结果。实测 1=胜 / 2=负 / 3=平局或作废（end_reason=4 时双方都是 3）；
+  // 权威 proto 为裸 int32、无枚举 ⇒ 这 3 个值只是实测观测，不是完整值域。
+  // 正常结算场次据此渲染胜负；非正常结束场次由下游门控隐去。
   int32 pk_result = 8;
   // 多人 PK 的队伍编号。非多人局为 0 或缺失，故不能当作「必有值」的外键。
   uint64 multi_pk_team_id = 10;

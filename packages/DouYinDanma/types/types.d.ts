@@ -343,14 +343,15 @@ export interface LinkMicBattleFinishMessage {
   common: Common & { method: "WebcastLinkMicBattleFinishMethod" };
   battleSettings?: BattleSettings;
   /**
-   * 结束原因（`int32`）。
+   * 结束原因。权威 proto 为裸 `int32`、无配套枚举，**值域不全**。
    *
-   * ✅ 已实测（2026-11-04，4 场）：缺省 = 正常打满 / `1` = 提前结束 / `4` = 作废 /
-   * `13` = 结算后补发（这条的 `userInfos` 为空，且比正常结算晚约 67 s）。
-   * 其它值原样透传，不要套用「非 1 即中途结束」这类猜测。
+   * 实测（2026-11-05，22 个转储 / 44 条 finish / 21 场）只见过 `1` / `4` / `13`；
+   * 缺省是 proto3 把 0 省略，不等于「正常打满」（有一场计划 600 s 实际 508 s 仍缺省）。
+   * `13` 是同场正常结算后 46~67 s 的补发，`userInfos` 为空。
+   * 其它值原样透传，不得据此翻译文案；下游只用「是否缺省」区分正常/非正常结束。
    */
   endReason?: number;
-  /** 提前结束时的胜负标记（`bool`）。与 `endReason` 配合才有意义 */
+  /** 提前结束时的胜负标记（`bool`）。实测 44 条 finish 从未下发，胜负判定不依赖它 */
   cutShortWin?: boolean;
   /**
    * 终局分数（`battle_scores`，proto 字段 4），每人一条。

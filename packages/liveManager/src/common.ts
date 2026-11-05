@@ -180,12 +180,16 @@ export interface PkFinish {
   type: "pk_finish";
   timestamp: number;
   battleId?: string;
-  /** 结束原因。实测：缺省=正常结束 / 1=提前结束 / 4=作废 / 13=结算后补发（`userInfos` 空） */
+  /**
+   * 结束原因。权威 proto 为裸 `int32`、无枚举，实测只见过 1 / 4 / 13；缺省是 proto3 省略 0，
+   * **不等于「正常打满」**（计划 600 s 实际 508 s 的一场仍缺省）。值域不全 ⇒ 不得据此翻译文案；
+   * 下游只用「是否缺省」区分正常/非正常结束，非正常结束不展示胜负摘要。
+   */
   endReason?: number;
-  /** 提前结束时的胜负标记；与 `endReason` 配合才有意义 */
+  /** 提前结束时的胜负标记；实测 44 条 finish 从未下发，仅保留字段定义 */
   cutShortWin?: boolean;
   players: (PkPlayerProfile & {
-    /** 该选手本场结果。实测：1=胜 / 2=负 / 3=平局或作废（`endReason=4` 时双方都是 3） */
+    /** 该选手本场结果。实测：1=胜 / 2=负 / 3=平局或作废（`endReason=4` 时双方都是 3）；非正常结束时不展示 */
     result?: number;
     /** 多人 PK 的队伍编号；1v1 不下发 */
     teamId?: string;

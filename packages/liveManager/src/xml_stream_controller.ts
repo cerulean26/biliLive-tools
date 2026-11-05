@@ -7,6 +7,7 @@ import { XMLBuilder } from "fast-xml-parser";
 import { pick } from "lodash-es";
 
 import { Message } from "./common.js";
+import { buildPkPendingComment } from "./pk_nickname_xml.js";
 
 const METADATA_PLACEHOLDER = "<!--METADATA_PLACEHOLDER-->";
 // 礼物表 5 个 <img> 与贡献榜首列头像共用的属性（贡献榜复用它，保持表内图标等高）。
@@ -63,8 +64,8 @@ const GIFT_IMG_ATTRS = `height="24" loading="lazy" decoding="async" onerror="thi
 // ⚠️ `pkByBattle` 的 use 必须走 `string()`：求值成空节点集时该 pk 根本不进索引，
 // 缺 battle_id 的场次会在预览里整场消失；转成 "" 后它们落进同一个「未识别」组。
 // ⚠️ 团队列的有无由**整组**决定：th 与 td 必须同源，否则首帧有、后续帧没有时会多出 2 个 td、整行右移。
-// ⚠️ 胜负只由 `pkResult` 决定，不读 `@reason`：end_reason 的取值域没有权威定义（proto 里只是 int32、
-// 无枚举），翻成中文文案随时可能是错的。
+// ⚠️ 胜负摘要只在正常结算的场次显示：`pkf` 带 `@reason` 即非正常结束，胜负按产品口径不展示。
+// 只判断「属性是否存在」，绝不比较其值 —— end_reason 是 int32、无枚举，翻成中文等于宣称穷举值域。
 // ⚠️ 结算行取 `pkf` 的 battle_scores（可能晚于最后一条快照，实测差 0.6~1.4 s）；无分数时整段不输出。
 // ⚠️ `pkPlayer` 的选手档案有两个来源：`<pkb>`（开赛）与 `<pkf>`（收尾），两者都写昵称/头像，
 // 因为中途接入时只有其中之一到达（实测 3 段录制里所有场次至少有一个）；
@@ -116,7 +117,7 @@ const XML_SEC_ROOM = `<z:if test="/i/room"><h2 id="room">在线人数</h2><div><
 /** 段落：贡献榜 */
 const XML_SEC_RANK = `<z:if test="/i/rank"><h2 id="rank">贡献榜前 3</h2><div><details><z:if test="count(/i/rank) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/rank)"/> 次，成员、名次或贡献值有变化才写入，末行即当前榜）</summary><table><tr><th>变化时间</th><th>第 1 名</th><th>第 2 名</th><th>第 3 名</th></tr><z:for-each select="/i/rank"><tr><z:if test="position() = last()"><z:attribute name="class">cur</z:attribute></z:if><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><z:variable name="u1" select="u[1]"/><z:variable name="u2" select="u[2]"/><z:variable name="u3" select="u[3]"/><td><z:if test="\$u1"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template><z:if test="string(\$u1/@score)"><br/><small style="color:#666;font-size:11px"><z:value-of select="\$u1/@score"/></small></z:if></z:if></td><td><z:if test="\$u2"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template><z:if test="string(\$u2/@score)"><br/><small style="color:#666;font-size:11px"><z:value-of select="\$u2/@score"/></small></z:if></z:if></td><td><z:if test="\$u3"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template><z:if test="string(\$u3/@score)"><br/><small style="color:#666;font-size:11px"><z:value-of select="\$u3/@score"/></small></z:if></z:if></td></tr></z:for-each></table></details></div></z:if>`;
 /** 段落：PK */
-const XML_SEC_PK = `<z:if test="/i/pk"><h2 id="pk">PK分数</h2><z:for-each select="/i/pk[generate-id()=generate-id(key('pkByBattle',string(@battle_id))[1])]"><z:variable name="pkRows" select="key('pkByBattle',string(@battle_id))"/><z:variable name="pkBid" select="string(@battle_id)"/><z:variable name="pkMeta" select="key('pkbByBattle',$pkBid)"/><z:variable name="pkFin" select="key('pkfByBattle',$pkBid)"/><z:variable name="hasTeam" select="$pkRows/player/@team_rank"/><details><summary><z:if test="@battle_id"><z:attribute name="title">battle_id <z:value-of select="@battle_id"/></z:attribute></z:if>PK 场次 <z:value-of select="position()"/><z:if test="not(@battle_id)"><z:text>（未识别场次：缺 battle_id，按时间顺序合并显示）</z:text></z:if><z:if test="$pkMeta/@ts"><z:text> · 开始 </z:text><z:call-template name="fmtTs"><z:with-param name="ts" select="$pkMeta/@ts"/></z:call-template></z:if><z:if test="$pkMeta/@dur"><z:text> · 时长 </z:text><z:value-of select="$pkMeta/@dur"/><z:text> 秒</z:text></z:if><z:if test="$pkFin/player[@result]"><z:text> · </z:text><z:for-each select="$pkFin/player[@result]"><z:if test="position() &gt; 1"><z:text>，</z:text></z:if><z:choose><z:when test="string(@nick)"><z:value-of select="@nick"/></z:when><z:otherwise><z:value-of select="@uid"/></z:otherwise></z:choose><z:choose><z:when test="@result = 1"><z:text> 胜</z:text></z:when><z:when test="@result = 2"><z:text> 负</z:text></z:when><z:otherwise><z:text> 平</z:text></z:otherwise></z:choose></z:for-each></z:if></summary><div><table><tr><th>PK时间</th><th>主播</th><th>主播ID</th><th>分数</th><th>排名</th><z:if test="$hasTeam"><th>团队分数</th><th>团队排名</th></z:if></tr><z:for-each select="$pkRows"><z:for-each select="player"><tr><td><z:if test="position()=1"><z:call-template name="fmtTs"><z:with-param name="ts" select="../@ts"/></z:call-template></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@score"/></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:value-of select="@team_score"/></td><td><z:value-of select="@team_rank"/></td></z:if></tr></z:for-each></z:for-each><z:if test="$pkFin/player[@score]"><z:for-each select="$pkFin/player"><tr><td><z:if test="position()=1"><z:text>结束</z:text></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@score"/></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:value-of select="@team_score"/></td><td><z:value-of select="@team_rank"/></td></z:if></tr></z:for-each></z:if></table></div></details></z:for-each></z:if>`;
+const XML_SEC_PK = `<z:if test="/i/pk"><h2 id="pk">PK分数</h2><z:for-each select="/i/pk[generate-id()=generate-id(key('pkByBattle',string(@battle_id))[1])]"><z:variable name="pkRows" select="key('pkByBattle',string(@battle_id))"/><z:variable name="pkBid" select="string(@battle_id)"/><z:variable name="pkMeta" select="key('pkbByBattle',$pkBid)"/><z:variable name="pkFin" select="key('pkfByBattle',$pkBid)"/><z:variable name="hasTeam" select="$pkRows/player/@team_rank"/><details><summary><z:if test="@battle_id"><z:attribute name="title">battle_id <z:value-of select="@battle_id"/></z:attribute></z:if>PK 场次 <z:value-of select="position()"/><z:if test="not(@battle_id)"><z:text>（未识别场次：缺 battle_id，按时间顺序合并显示）</z:text></z:if><z:if test="$pkMeta/@ts"><z:text> · 开始 </z:text><z:call-template name="fmtTs"><z:with-param name="ts" select="$pkMeta/@ts"/></z:call-template></z:if><z:if test="$pkMeta/@dur"><z:text> · 时长 </z:text><z:value-of select="$pkMeta/@dur"/><z:text> 秒</z:text></z:if><z:if test="not($pkFin/@reason) and $pkFin/player[@result]"><z:text> · </z:text><z:for-each select="$pkFin/player[@result]"><z:if test="position() &gt; 1"><z:text>，</z:text></z:if><z:choose><z:when test="string(@nick)"><z:value-of select="@nick"/></z:when><z:otherwise><z:value-of select="@uid"/></z:otherwise></z:choose><z:choose><z:when test="@result = 1"><z:text> 胜</z:text></z:when><z:when test="@result = 2"><z:text> 负</z:text></z:when><z:otherwise><z:text> 平</z:text></z:otherwise></z:choose></z:for-each></z:if></summary><div><table><tr><th>PK时间</th><th>主播</th><th>主播ID</th><th>分数</th><th>排名</th><z:if test="$hasTeam"><th>团队分数</th><th>团队排名</th></z:if></tr><z:for-each select="$pkRows"><z:for-each select="player"><tr><td><z:if test="position()=1"><z:call-template name="fmtTs"><z:with-param name="ts" select="../@ts"/></z:call-template></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@score"/></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:value-of select="@team_score"/></td><td><z:value-of select="@team_rank"/></td></z:if></tr></z:for-each></z:for-each><z:if test="$pkFin/player[@score]"><z:for-each select="$pkFin/player"><tr><td><z:if test="position()=1"><z:text>结束</z:text></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@score"/></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:value-of select="@team_score"/></td><td><z:value-of select="@team_rank"/></td></z:if></tr></z:for-each></z:if></table></div></details></z:for-each></z:if>`;
 /** 主模板收尾 */
 const XML_MAIN_CLOSE = `</html></z:template>`;
 /** 具名模板 fmtTs：唯一的秒数→`HH:MM:SS.mmm` 实现（弹幕段也用，故恒在） */
@@ -356,6 +357,29 @@ export function createRecordExtraDataController(
   let maxDanmaBucketStart = -1;
   const interactedUsers = new Set<string>();
   const danmaBucketCountMap = new Map<number, number>();
+  /**
+   * 按场次登记 PK 选手，供 flush 逐场算「缺就地昵称」的 uid。
+   *
+   * ⚠️ 不能像早期那样用**全局**差集 `所有 uid − 已有昵称的 uid`：XSL 的就地昵称走
+   * `key('pkbByBattle', $bid)` / `key('pkfByBattle', $bid)`，**按 battle_id 索引**。
+   * 同一 uid 在 A 场的 `<pkb>` 里有昵称、B 场整场只有快照时，全局差集会认为「它已有
+   * 昵称」而不写清单，但 B 场查不到 A 场的节点 ⇒ 预览仍退 uid。flush 逐场算
+   * `all − named`，再按全局 uid 去重写成 `<!--pk_pending-->`（`<pk_users>` 本身是全局表）。
+   *
+   * 缺省 battleId 归入 `""` 组：XSL 对缺 `battle_id` 的快照取的 `$pkBid` 也是空串，
+   * `key('pkbByBattle','')` 同样命中全部缺属性的 pkb ⇒ 两边口径一致。
+   */
+  type PkBattleNickState = { all: Set<string>; named: Set<string> };
+  const pkNicknamesByBattle = new Map<string, PkBattleNickState>();
+  const pkBattleNickState = (battleId?: string): PkBattleNickState => {
+    const key = battleId ?? "";
+    let state = pkNicknamesByBattle.get(key);
+    if (!state) {
+      state = { all: new Set(), named: new Set() };
+      pkNicknamesByBattle.set(key, state);
+    }
+    return state;
+  };
 
   const getDanmaStats = (): DanmaStatsPayload => {
     if (maxDanmaBucketStart < 0) {
@@ -539,8 +563,22 @@ export function createRecordExtraDataController(
     } else if (message.type === "guard") {
       guardNum += 1;
     }
-    // PK 昵称不在这里登记：它随 `<pkb>` / `<pkf>` 就地写入（消息自带昵称），
-    // XSL 按 battle_id 反查；`<pk>` 快照只带 uid，不参与昵称。
+    // PK 昵称随 `<pkb>` / `<pkf>` 就地写入（消息自带昵称），这里只按场次登记
+    // 「谁出现过、谁在本场已有昵称」。`<pk>` 快照只带 uid，不带昵称。
+    if (message.type === "pk_score") {
+      const state = pkBattleNickState(message.battleId);
+      for (const player of message.players ?? []) {
+        if (player?.uid) state.all.add(player.uid);
+      }
+    } else if (message.type === "pk_battle" || message.type === "pk_finish") {
+      const state = pkBattleNickState(message.battleId);
+      for (const player of message.players ?? []) {
+        if (!player?.uid) continue;
+        state.all.add(player.uid);
+        // `nick` 可能是空串（battle 未下发 nickName），此时该场仍需后补
+        if (player.nick) state.named.add(player.uid);
+      }
+    }
     trackInteractedUser(message);
     data.pendingMessages.push(message);
   };
@@ -567,7 +605,8 @@ export function createRecordExtraDataController(
     // performWrite 失败时会把消息退回 pendingMessages（内部 catch，不抛出）。若就此走到函数
     // 末尾的 `pendingMessages = []`，这批消息既不落盘、也不再重试，而 XML 闭合完整、没有任何
     // 迹象 —— 事后只能发现「少了几条弹幕」。这里重试一次，仍失败则明确记录条数。
-    // 必须在写 pk_users 与 `</i>` 之前：这些消息属于根节点内部。
+    // 必须在写 `</i>` 之前：这些消息属于根节点内部。
+    // `<pk_users>` 不在这里写：它由文件闭合后的后处理插入 `</i>` 前，缺口清单写在 `</i>` 后。
     if (data.pendingMessages.length > 0) {
       try {
         await writeToFile(true);
@@ -579,17 +618,44 @@ export function createRecordExtraDataController(
       }
     }
 
-    // 收尾只写闭合标签。PK 昵称不再需要"事后补写"：它随 `<pkb>` / `<pkf>` 在录制过程中
-    // 就落盘了（就地写，崩溃中断时已写的部分也在），因此这里既不查接口也不追加映射表。
+    // A1：逐场算「出现过但本场没有就地昵称」的 uid，全局去重后写成待补清单，
+    // 由文件闭合后的后处理反查接口补齐（统一走 API，不复用别的场次已落盘的昵称）。
+    // ⚠️ 不在这里同步查网络：`flush` 期间 `addMessage` 首行 `if (hasCompleted) return`
+    //    会丢消息，且分段录制每段都要付一次（历史教训 c1e37f9d）。
+    // ⚠️ 必须在下面清空集合之前算出来；pk 段被裁（savePk=false）时不写，后处理也不会跑。
+    const pendingNicknameUids: string[] = [];
+    if (sections.includes("pk")) {
+      const seen = new Set<string>();
+      for (const state of pkNicknamesByBattle.values()) {
+        for (const uid of state.all) {
+          if (state.named.has(uid) || seen.has(uid)) continue;
+          seen.add(uid);
+          pendingNicknameUids.push(uid);
+        }
+      }
+    }
+
     try {
       await appendToXmlFile(savePath, "</i>");
     } catch (error) {
       console.error("XML 闭合标签写入失败:", error);
     }
 
+    // 清单必须写在 `</i>` **之后**：注释节点不会被 XSLT 内建模板输出（换成元素节点会把
+    // uid 原样渲染到页面上），且根元素后允许注释（XML Misc）⇒ 文件仍是合法 XML。
+    // 放末尾也让后处理只读尾部 8KB 就能判断「这份文件还有没有活要干」。
+    if (pendingNicknameUids.length > 0) {
+      try {
+        await appendToXmlFile(savePath, buildPkPendingComment(pendingNicknameUids));
+      } catch (error) {
+        console.error("PK 昵称待补清单写入失败:", error);
+      }
+    }
+
     // 清理内存
     data.pendingMessages = [];
     interactedUsers.clear();
+    pkNicknamesByBattle.clear();
     giftIcons.clear();
     userAvatars.clear();
     // 同类首见表，与上面两张一起清。漏掉本身没有后果（`hasCompleted` 已置位、controller
@@ -880,7 +946,9 @@ function generateXmlContent(
         // 缺省时不写该属性（与 player 的 team_* 处理一致）。
         ...(ele.battleId ? { "@@battle_id": ele.battleId } : {}),
         // 刻意不输出昵称：PK 分数消息本身不带昵称，`@nick` 只会是 uid 占位。
-        // 昵称统一由末尾的 <pk_users> 映射表承载，XSL 渲染时按 @uid 查表翻译。
+        // 昵称由开赛/收尾消息的 <pkb> / <pkf> 就地承载：XSL 用 battle_id 定位对应节点、
+        // 再按 uid 取 @nick（pkb 优先，见 pkPlayer 模板）。按场次判定缺就地昵称的 uid，
+        // 由文件闭合后的后处理统一查接口写进 <pk_users>，作为 $n3 第三级兜底。
         player: ele.players.map((p) => ({
           "@@uid": String(p.uid),
           "@@score": String(p.score ?? "0"),

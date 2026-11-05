@@ -14,6 +14,17 @@ export * from "./downloader/FFmpegDownloader.js";
 export { createDownloader } from "./downloader/index.js";
 export { pickXmlSections } from "./xml_stream_controller.js";
 export type { XmlSection } from "./xml_stream_controller.js";
+export {
+  backfillPkNicknames,
+  enqueuePkNicknameBackfill,
+  resolveXmlPathFromVideoPath,
+  waitForPkNicknameBackfillIdle,
+} from "./pk_nickname_backfill.js";
+export {
+  buildPkPendingComment,
+  parsePkPendingComment,
+  PK_PENDING_MARK,
+} from "./pk_nickname_xml.js";
 export type { VideoFileCreatedPayload } from "./downloader/IDownloader.js";
 export { checkTitleKeywordsWhileRecording, checkTitleKeywordsBeforeRecord } from "./utils.js";
 export { utils };

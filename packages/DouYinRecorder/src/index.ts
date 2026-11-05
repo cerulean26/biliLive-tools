@@ -8,6 +8,8 @@ import {
   utils,
   createDownloader,
   pickXmlSections,
+  enqueuePkNicknameBackfill,
+  resolveXmlPathFromVideoPath,
 } from "@bililive-tools/manager";
 import type {
   Recorder,
@@ -38,7 +40,7 @@ import {
   buildRoomStatsMessage,
   pickGiftAssets,
 } from "./messages.js";
-import { resolveShortURL, parseUser } from "./douyin_api.js";
+import { resolveShortURL, parseUser, getUserNickname } from "./douyin_api.js";
 import {
   buildBattleKey,
   createPkChannelTracker,
@@ -336,6 +338,15 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     },
   );
 
+  /**
+   * A1 后处理的查询适配：只取昵称，不解析头像（产品口径「只展示昵称」）。
+   * 返回 `null` 表示本次没拿到，后处理把该 uid 留在待补清单里等下次。
+   */
+  const queryPkNicknameForBackfill = async (uid: string): Promise<string | null> => {
+    const result = await getUserNickname(uid);
+    return result.status === "found" ? result.nickname : null;
+  };
+
   const handleVideoCreated = async ({ filename, title, cover, rawFilename }) => {
     this.emit("videoFileCreated", { filename, cover, rawFilename });
 
@@ -358,6 +369,16 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   downloader.on("videoFileCreated", handleVideoCreated);
   downloader.on("videoFileCompleted", (data) => {
     this.emit("videoFileCompleted", data);
+    // A1：按场次判定缺就地昵称的 uid，由文件闭合后的接口反查补齐（统一走 API、
+    // 不复用别的场次已落盘的昵称）。flush 已 await 完，查询不占录制收尾关键路径，
+    // 也不会丢等待窗口内的消息。分段录制每段触发一次；没有清单的段是空操作。
+    if (this.savePk !== false && typeof data?.filename === "string") {
+      void enqueuePkNicknameBackfill(resolveXmlPathFromVideoPath(data.filename), {
+        query: queryPkNicknameForBackfill,
+        // 日志进 DebugLog 通道（与上游一致：该通道无级别，落盘一律 info）
+        onLog: (text) => this.emit("DebugLog", { type: "common", text }),
+      });
+    }
   });
   downloader.on("DebugLog", (data) => {
     this.emit("DebugLog", data);

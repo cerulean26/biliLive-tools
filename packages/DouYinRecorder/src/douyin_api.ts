@@ -1207,9 +1207,11 @@ export function classifyProfileResponse(data: unknown): GetUserNicknameResult {
  * 上层刻意不复用「反复打接口」的策略：持续故障下高频重试会触发风控，
  * 而封 IP 是不可逆的。
  *
- * ⚠️ 2026-11-04 起 PK 昵称不再走本接口：昵称/头像随 `<pkb>` / `<pkf>` 就地写入 XML
- * （来源是 battle 消息的 `user_infos`），所以录制流程里已没有等待接口的路径。
- * 保留本函数是因为它是通用的「uid → 昵称」能力，不是 PK 专用。
+ * 常规 PK 场次的昵称由 `<pkb>` / `<pkf>` 就地写入（来源是 battle 消息的 `user_infos`），
+ * 不发请求。2026-11-05 起恢复用于 A1 后补：控制器**按场次**算「缺就地昵称」的 uid 写进
+ * `<!--pk_pending-->` 清单（同一 uid 在别场有昵称、本场只有快照时仍要查，不复用别场昵称），
+ * 由 `pk_nickname_backfill` 在**文件闭合之后**按 uid 调用本函数，结果写进 `<pk_users>`。
+ * 录制流程里仍然没有等待接口的路径。只取 `nickname`，头像字段不解析（产品只展示昵称）。
  *
  * @param uid 用户数字 ID
  */
