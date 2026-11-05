@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import nodeFs from "node:fs";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createRecordExtraDataController, XmlStreamController } from "../src/xml_stream_controller";
-import type { PkScore } from "../src/common";
+import type { PkBattle, PkFinish, PkScore } from "../src/common";
 import * as fs from "fs-extra";
 import * as os from "os";
 import * as path from "path";
@@ -11,8 +10,9 @@ let tempDir: string;
 let savePath: string;
 
 /**
- * PK 分数消息只带 uid 与分数 —— **昵称不进消息体**。
- * 昵称统一由录制器在拿到后调用 `registerPkNickname` 登记到末尾映射表。
+ * PK 分数消息只带 uid 与分数 —— **昵称不进消息体，也不进 `<pk>` 节点**。
+ * 昵称/头像由 `<pkb>`（开赛）与 `<pkf>`（收尾）承载，XSL 按 battle_id 反查。
+ * 所以这里的快照消息永远不带昵称，下面的断言也据此检查「`<player>` 里没有 nick」。
  */
 const pkMessage = (timestamp: number, uids: string[]): PkScore => ({
   type: "pk_score",
@@ -26,7 +26,38 @@ const pkMessage = (timestamp: number, uids: string[]): PkScore => ({
   })),
 });
 
-describe("xml_stream_controller:: 末尾 PK 昵称映射表", () => {
+/** 一场真实 PK 的开局（值取自 2026-11-04 22:51 的录制） */
+const pkBattleMessage = (over: Partial<PkBattle> = {}): PkBattle => ({
+  type: "pk_battle",
+  timestamp: 1793803966883,
+  battleId: "7704329355459105846",
+  startTimeMs: "1793803965352",
+  duration: "300",
+  initiatorId: "65305021017",
+  players: [
+    {
+      uid: "65305021017",
+      nick: "迪士尼在逃公主👸",
+      avatarUri: "100x100/aweme-avatar/tos-cn-avt-0015_333e8ec5fc3e29764e118bf1dc38f287",
+    },
+    { uid: "3694827470324157", nick: "李青青🌻" },
+  ],
+  ...over,
+});
+
+const pkFinishMessage = (over: Partial<PkFinish> = {}): PkFinish => ({
+  type: "pk_finish",
+  timestamp: 1793804111003,
+  battleId: "7704329355459105846",
+  endReason: 1,
+  players: [
+    { uid: "65305021017", nick: "迪士尼在逃公主👸", result: 1 },
+    { uid: "3694827470324157", nick: "李青青🌻", result: 2 },
+  ],
+  ...over,
+});
+
+describe("xml_stream_controller:: PK 开局 <pkb> 与收尾 <pkf>", () => {
   let ctrl: XmlStreamController;
 
   beforeEach(async () => {
@@ -40,80 +71,66 @@ describe("xml_stream_controller:: 末尾 PK 昵称映射表", () => {
     await fs.remove(tempDir).catch(() => {});
   });
 
-  it("flush 时在 </i> 之前追加 pk_users 映射表", async () => {
-    ctrl.addMessage(pkMessage(Date.now(), ["65305021017"]));
-    ctrl.registerPkNickname("65305021017", "迪士尼在逃公主👸");
+  it("开局消息写出 <pkb>，带 battle_id/ts/start/dur/init 与选手昵称", async () => {
+    ctrl.addMessage(pkBattleMessage());
     await ctrl.flush();
 
     const content = await fs.readFile(savePath, "utf-8");
-    expect(content).toContain("<pk_users>");
-    expect(content).toContain('uid="65305021017"');
+    expect(content).toContain("<pkb");
+    expect(content).toContain('battle_id="7704329355459105846"');
+    expect(content).toContain('start="1793803965352"');
+    expect(content).toContain('dur="300"');
+    expect(content).toContain('init="65305021017"');
+    // 昵称与头像都落在 pkb 的 player 上
     expect(content).toContain('nick="迪士尼在逃公主👸"');
-    // 关键: 映射表必须在闭合标签之前
-    expect(content.indexOf("<pk_users>")).toBeLessThan(content.lastIndexOf("</i>"));
-    expect(content.trimEnd().endsWith("</i>")).toBe(true);
-  });
-
-  it("PK 时间列走 fmtTs 模板（HH:MM:SS.mmm），不再是裸秒数", async () => {
-    ctrl.addMessage(pkMessage(Date.now() + 1500, ["65305021017"]));
-    await ctrl.flush();
-
-    const content = await nodeFs.promises.readFile(savePath, "utf-8");
-    // 时间只在每组第一行渲染，读的是父节点 <pk> 的 @ts
     expect(content).toContain(
-      '<z:if test="position()=1"><z:call-template name="fmtTs">' +
-        '<z:with-param name="ts" select="../@ts"/></z:call-template></z:if>',
+      'a="100x100/aweme-avatar/tos-cn-avt-0015_333e8ec5fc3e29764e118bf1dc38f287"',
     );
-    expect(content).not.toContain('<z:value-of select="../@ts"/>');
+    // 必须在闭合标签之前（属于根节点内部）
+    expect(content.indexOf("<pkb")).toBeLessThan(content.lastIndexOf("</i>"));
   });
 
-  it("player 节点只输出 uid，昵称完全交给映射表（由 XSL 层翻译）", async () => {
-    const t = Date.now();
-    // 模拟中途接入：入队时昵称未知
-    ctrl.addMessage(pkMessage(t, ["631566008585120"]));
-    ctrl.registerPkNickname("631566008585120", "金砖⁵⁰²");
+  it("收尾消息写出 <pkf>，带结束时刻/原因与每位选手的胜负", async () => {
+    ctrl.addMessage(pkFinishMessage());
     await ctrl.flush();
 
     const content = await fs.readFile(savePath, "utf-8");
-    // 映射表里有真名，供 XSL 翻译
-    expect(content).toContain('nick="金砖⁵⁰²"');
-    // player 节点不带 nick —— 昵称信息只存在于映射表
-    const player = content.match(/<player\b[^>]*>/)?.[0] ?? "";
-    expect(player).not.toContain("nick=");
-    expect(player).toContain('uid="631566008585120"');
+    expect(content).toContain("<pkf");
+    expect(content).toContain('end="1793804111003"');
+    expect(content).toContain('reason="1"');
+    expect(content).toContain('result="1"');
+    expect(content).toContain('result="2"');
+    // 结束时不写 timestamp：`ts` 已给相对秒，绝对时刻只由 `end` 承载一次
+    expect(content).not.toContain("<pkf timestamp=");
   });
 
-  it("只有经 registerPkNickname 登记的选手才进表", async () => {
-    ctrl.addMessage(pkMessage(Date.now(), ["u1", "u2"]));
-    ctrl.registerPkNickname("u1", "主播甲");
-    // u2 从未登记（没拿到昵称），不应进表
+  it('缺省字段整个属性省掉（不写 start="" / reason=""），与 team_* 的处理一致', async () => {
+    ctrl.addMessage(
+      pkBattleMessage({ startTimeMs: undefined, duration: undefined, initiatorId: undefined }),
+    );
+    ctrl.addMessage(pkFinishMessage({ endReason: undefined }));
     await ctrl.flush();
 
     const content = await fs.readFile(savePath, "utf-8");
-    expect(content).toContain('uid="u1"');
-    expect(content).toContain('nick="主播甲"');
-    // u2 仍会出现在 player 节点里（预期），但不该进映射表
-    const mapSection = content.slice(content.indexOf("<pk_users>"), content.indexOf("</pk_users>"));
-    expect(mapSection).not.toContain('uid="u2"');
+    expect(content).not.toContain("start=");
+    expect(content).not.toContain("dur=");
+    expect(content).not.toContain("init=");
+    expect(content).not.toContain("reason=");
+    // 其余照常
+    expect(content).toContain('battle_id="7704329355459105846"');
   });
 
-  it("无 PK 昵称时不产生空的 pk_users 节点，但会写待补清单", async () => {
-    // 回归护栏：早先 addMessage 会读 player.name（值可能是 uid 占位）自动进表，
-    // 现改为「昵称只认 registerPkNickname」，消息体里也不再携带 name。
-    ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
+  it("选手没有昵称时只写 uid —— XSL 会退回显示 uid，而不是显示空串", async () => {
+    ctrl.addMessage(pkBattleMessage({ players: [{ uid: "123", nick: "" }], battleId: "b-1" }));
     await ctrl.flush();
 
     const content = await fs.readFile(savePath, "utf-8");
-    expect(content).not.toContain("<pk_users>");
-    // player 节点本身仍正常输出
-    expect(content).toContain('uid="u1"');
-    // 收尾顺序固定：先闭合根元素，再写待补清单（后处理依赖这个位置）
-    expect(content.indexOf("</i>")).toBeLessThan(content.indexOf("<!--pk_pending"));
+    expect(content).toContain('uid="123"');
+    expect(content).not.toContain("nick=");
   });
 
   it("昵称含 XML 特殊字符时被正确转义", async () => {
-    ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
-    ctrl.registerPkNickname("u1", 'A&B<C>"D"\'');
+    ctrl.addMessage(pkBattleMessage({ players: [{ uid: "u1", nick: 'A&B<C>"D"\'' }] }));
     await ctrl.flush();
 
     const content = await fs.readFile(savePath, "utf-8");
@@ -123,32 +140,82 @@ describe("xml_stream_controller:: 末尾 PK 昵称映射表", () => {
     expect(content).toContain("&apos;");
   });
 
-  it("registerPkNickname 幂等: 重复登记同一昵称返回 0", () => {
-    expect(ctrl.registerPkNickname("u1", "主播甲")).toBe(1);
-    expect(ctrl.registerPkNickname("u1", "主播甲")).toBe(0);
-  });
-
-  it("空昵称或空 uid 不登记", async () => {
-    expect(ctrl.registerPkNickname("u1", "")).toBe(0);
-    expect(ctrl.registerPkNickname("", "昵称")).toBe(0);
-
+  it("不再写 pk_users 映射表，也不再写待补清单", async () => {
+    ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
+    ctrl.addMessage(pkBattleMessage());
     await ctrl.flush();
+
     const content = await fs.readFile(savePath, "utf-8");
     expect(content).not.toContain("<pk_users>");
+    expect(content).not.toContain("pk_pending");
+    // 收尾只有闭合标签
+    expect(content.trimEnd().endsWith("</i>")).toBe(true);
   });
 
-  it("即使该 uid 从未出现在 PK 分数消息里也能登记（场景 2：中途接入）", async () => {
-    // 中途接入时，结束事件里的选手可能一条 pk_score 都没产生过
-    expect(ctrl.registerPkNickname("never-seen-uid", "主播甲")).toBe(1);
-
+  it("分数快照的 <player> 仍然不带昵称（昵称只在 pkb/pkf 里各存一份）", async () => {
+    ctrl.addMessage(pkMessage(Date.now(), ["65305021017"]));
+    ctrl.addMessage(pkBattleMessage());
     await ctrl.flush();
+
     const content = await fs.readFile(savePath, "utf-8");
-    expect(content).toContain('<user uid="never-seen-uid" nick="主播甲">');
+    // 取第一个 <player （来自 <pk> 分数快照，pkb 的选手在其之前或之后都不影响判断：
+    // 这里直接断言「pk 节点内的 player 没有 nick」）
+    const pkStart = content.indexOf("<pk ");
+    const pkEnd = content.indexOf("</pk>", pkStart);
+    const snapshot = content.slice(pkStart, pkEnd);
+    expect(snapshot).toContain('uid="65305021017"');
+    expect(snapshot).not.toContain("nick=");
   });
 
-  it("flush 之后 registerPkNickname 不再生效（hasCompleted）", async () => {
+  it("pkf 写出终局分数（与 <pk> 快照同属性名），缺值时不写空属性", async () => {
+    ctrl.addMessage(
+      pkFinishMessage({
+        players: [
+          {
+            uid: "65305021017",
+            nick: "迪士尼在逃公主👸",
+            result: 1,
+            score: "45654",
+            rank: "1",
+            teamScore: "45654",
+            teamRank: "1",
+          },
+          { uid: "3694827470324157", nick: "李青青🌻", result: 2, score: "3445", rank: "2" },
+        ],
+      }),
+    );
     await ctrl.flush();
-    expect(ctrl.registerPkNickname("u1", "主播甲")).toBe(0);
+
+    const content = await fs.readFile(savePath, "utf-8");
+    const start = content.indexOf("<pkf");
+    const pkf = content.slice(start, content.indexOf("</pkf>", start));
+    // ⚠️ 断言必须带前导空格：`toContain('score=')` 会被 `team_score=` 满足（假护栏）。
+    const first = pkf.split("\n").find((line) => line.includes('uid="65305021017"')) ?? "";
+    expect(first).toContain(' score="45654"');
+    expect(first).toContain(' rank="1"');
+    expect(first).toContain(' team_score="45654"');
+    expect(first).toContain(' team_rank="1"');
+    // 第二位没有 team_*：不能写成 team_score=""（与快照同一约定）
+    const second = pkf.slice(pkf.indexOf('uid="3694827470324157"'));
+    expect(second.slice(0, second.indexOf("/>"))).not.toContain("team_");
+  });
+
+  it("没有终局分数时 pkf 里不出现 score/rank（老数据与 endReason=13 的场景）", async () => {
+    ctrl.addMessage(pkFinishMessage());
+    await ctrl.flush();
+
+    const content = await fs.readFile(savePath, "utf-8");
+    const start = content.indexOf("<pkf");
+    const pkf = content.slice(start, content.indexOf("</pkf>", start));
+    expect(pkf).not.toContain("score=");
+    expect(pkf).not.toContain("rank=");
+  });
+
+  it("flush 不再提供同步补齐入口（等待已整体移出收尾路径）", () => {
+    // 护栏：早期实现有 setNicknameProvider，flush 会 await 它最多 1.5s，
+    // 期间 addMessage 首行的 `if (hasCompleted) return` 把消息全丢掉。加回来必须想清楚这点。
+    expect("setNicknameProvider" in ctrl).toBe(false);
+    expect("registerPkNickname" in ctrl).toBe(false);
   });
 });
 
@@ -208,7 +275,7 @@ describe("xml_stream_controller:: PK 团队字段空属性处理", () => {
   });
 });
 
-describe("xml_stream_controller:: P2-1 闭合标签必须落盘", () => {
+describe("xml_stream_controller:: 收尾只写闭合标签", () => {
   let ctrl: XmlStreamController;
   let dir: string;
   let file: string;
@@ -224,84 +291,23 @@ describe("xml_stream_controller:: P2-1 闭合标签必须落盘", () => {
     await fs.remove(dir).catch(() => {});
   });
 
-  it("映射表写入失败时，</i> 仍会被写入（不因中间步骤失败而损坏整份 XML）", async () => {
+  it("flush 之后必须存在 </i>（缺了整份 XML 无法解析、预览全废）", async () => {
     ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
-    ctrl.registerPkNickname("u1", "主播甲");
-
-    // 让第 1 次 append（PK 昵称映射表）抛错，第 2 次（</i>）正常
-    const real = nodeFs.promises.appendFile.bind(nodeFs.promises);
-    let calls = 0;
-    const spy = vi.spyOn(nodeFs.promises, "appendFile").mockImplementation(((
-      ...args: Parameters<typeof nodeFs.promises.appendFile>
-    ) => {
-      calls += 1;
-      if (calls === 1) return Promise.reject(new Error("模拟「映射表」写入失败"));
-      return real(...args);
-    }) as typeof nodeFs.promises.appendFile);
-
-    try {
-      await ctrl.flush();
-    } finally {
-      spy.mockRestore();
-    }
-
-    const content = await fs.readFile(file, "utf-8");
-    // 关键：闭合标签仍在（旧实现会因映射表抛错而整段跳过，导致 XML 缺 </i>）
-    expect(content.trimEnd().endsWith("</i>")).toBe(true);
-    expect(calls).toBeGreaterThanOrEqual(2); // 说明第 2 次（</i>）确实被尝试
-  });
-});
-
-describe("xml_stream_controller:: flush 写下待补清单（昵称改由后处理补）", () => {
-  let dir: string;
-  let file: string;
-  let ctrl: XmlStreamController;
-
-  beforeEach(async () => {
-    dir = path.join(os.tmpdir(), `pk-pending-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    await fs.ensureDir(dir);
-    file = path.join(dir, "rec.xml");
-    ctrl = createRecordExtraDataController(file);
-  });
-
-  afterEach(async () => {
-    await fs.remove(dir).catch(() => {});
-  });
-
-  it("仍缺昵称的 uid 写成 <!--pk_pending ...-->，位置在 </i> 之后", async () => {
-    ctrl.addMessage(pkMessage(Date.now(), ["u1", "u2"]));
-    ctrl.registerPkNickname("u1", "已经有名");
-
     await ctrl.flush();
 
     const content = await fs.readFile(file, "utf-8");
-    expect(content).toContain('nick="已经有名"');
-
-    const closeIdx = content.lastIndexOf("</i>");
-    const pendingIdx = content.indexOf("<!--pk_pending");
-    // 必须在闭合标签之后：写在里面会被 XSLT 内建模板把内容渲染到页面上
-    expect(pendingIdx).toBeGreaterThan(closeIdx);
-    expect(content.slice(pendingIdx)).toContain("u2");
-    // 已登记的 uid 不再进清单，否则后处理会白查一次
-    expect(content.slice(pendingIdx)).not.toContain("u1");
+    expect(content.trimEnd().endsWith("</i>")).toBe(true);
+    // 只有一对根标签
+    expect(content.match(/<\/i>/g) ?? []).toHaveLength(1);
   });
 
-  it("全部 uid 都有昵称时不写待补清单（绝大多数段都是这个结果）", async () => {
+  it("flush 是幂等的：再次调用不会写出第二个 </i>", async () => {
     ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
-    ctrl.registerPkNickname("u1", "主播甲");
-
+    await ctrl.flush();
     await ctrl.flush();
 
     const content = await fs.readFile(file, "utf-8");
-    expect(content).toContain('nick="主播甲"');
-    expect(content).not.toContain("pk_pending");
-    expect(content.trimEnd().endsWith("</i>")).toBe(true);
-  });
-
-  it("flush 不再提供同步补齐入口（等待已整体移出收尾路径）", async () => {
-    // 护栏：早期实现有 setNicknameProvider，flush 会 await 它最多 1.5s，
-    // 期间 addMessage 首行的 `if (hasCompleted) return` 把消息全丢掉。加回来必须想清楚这点。
-    expect("setNicknameProvider" in ctrl).toBe(false);
+    expect(content.match(/<\/i>/g) ?? []).toHaveLength(1);
   });
 });
 
@@ -355,7 +361,7 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
   /**
    * 样式表护栏：分组渲染发生在 XSL 层（本仓库无 XSLT 处理器可用，无法执行验证），
    * 所以这里断言**产出的样式表里确实带着分组定义**。
-   * 局限：只能证明分组未被删掉，不能证明渲染结果正确 —— 后者靠 Chrome 无头手动核对。
+   * 局限：只能证明分组未被删掉，不能证明渲染结果正确 —— 后者靠浏览器手动核对。
    */
   it("产出的样式表含按 battle_id 分组的定义（防误删）", async () => {
     ctrl.addMessage({ ...pkMessage(Date.now(), ["111"]), battleId: "b-1" });
@@ -377,6 +383,138 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
     expect(style).not.toContain('test="player/@team_rank"');
     expect(style).not.toContain('test="../player/@team_rank"');
     expect(style).toContain('select="$pkRows/player/@team_rank"');
-    expect(style.match(/test="\$hasTeam"/g) ?? []).toHaveLength(2);
+    // 三处都读同一个组级变量：表头 th、快照行 td、结算行 td（2026-11-05 新增）。
+    // 结算行必须共用 `$hasTeam` 而不是自己判断 `$pkFin/player/@team_rank`：
+    // 两者不同源时，快照行 5 列而结算行 7 个 td，整表右移。
+    expect(style.match(/test="\$hasTeam"/g) ?? []).toHaveLength(3);
+    expect(style).not.toContain('test="$pkFin/player/@team_rank"');
+  });
+
+  /**
+   * 2026-11-05：19 位 battle_id 不再写进摘要正文（回放时对观众无信息价值），
+   * 改为 `<summary title="battle_id …">` 悬浮提示。
+   *
+   * 两条都不能丢：
+   * - `title` 必须真挂在 `<summary>` 上，且必须在第一个子节点之前输出。XSLT 1.0 规定
+   *   元素已有子节点后再 xsl:attribute 属错误，**实测（2026-11-05）Chrome/libxslt 的后果
+   *   不是丢属性，而是整页渲染为空**（`--dump-dom` 输出 0 字节，且 stderr 无提示）；
+   * - 「未识别场次」文案要保留 —— 缺 battle_id 时没有可悬浮的 ID，只能写在正文里。
+   */
+  it("battle_id 只进 summary 的 title，正文不再显示；缺 ID 时的提示仍保留", async () => {
+    ctrl.addMessage({ ...pkMessage(Date.now(), ["111"]), battleId: "b-1" });
+    await ctrl.flush();
+    const content = await fs.readFile(file, "utf-8");
+
+    const start = content.indexOf("<RecorderXmlStyle>");
+    const end = content.indexOf("</RecorderXmlStyle>") + "</RecorderXmlStyle>".length;
+    const style = content.slice(start, end);
+
+    expect(style).toContain(
+      '<summary><z:if test="@battle_id"><z:attribute name="title">battle_id ',
+    );
+    expect(style).not.toContain("（battle_id ");
+    expect(style).toContain('<z:if test="not(@battle_id)"><z:text>（未识别场次');
+  });
+
+  /**
+   * 昵称链路护栏：`<pk>` 只带 uid，昵称靠 pkb/pkf 反查。
+   * 三个 key/模板缺一个，PK 表就会整列退回 uid（不报错，静默变丑）。
+   */
+  it("样式表按 battle_id 反查 pkb/pkf 的昵称，并保留旧文件的 pk_users 兜底", async () => {
+    ctrl.addMessage(pkBattleMessage({ battleId: "b-1" }));
+    ctrl.addMessage(pkFinishMessage({ battleId: "b-1" }));
+    await ctrl.flush();
+    const content = await fs.readFile(file, "utf-8");
+
+    const start = content.indexOf("<RecorderXmlStyle>");
+    const end = content.indexOf("</RecorderXmlStyle>") + "</RecorderXmlStyle>".length;
+    const style = content.slice(start, end);
+
+    expect(style).toContain('key name="pkbByBattle" match="pkb" use="string(@battle_id)"');
+    expect(style).toContain('key name="pkfByBattle" match="pkf" use="string(@battle_id)"');
+    expect(style).toContain('<z:template name="pkPlayer">');
+    // 三级兜底顺序：pkb -> pkf -> 旧文件的 pk_users -> uid
+    expect(style).toContain("key('pkbByBattle',$bid)/player[@uid=$uid]");
+    expect(style).toContain("key('pkfByBattle',$bid)/player[@uid=$uid]");
+    expect(style).toContain("/i/pk_users/user[@uid=$uid]/@nick");
+  });
+
+  /**
+   * 摘要**不得**展示结束原因。
+   *
+   * `end_reason` 在 proto 里只是 `int32`、没有枚举，权威 proto 也没有注释说明取值 ——
+   * 我们只实测到 0/1/4/13 四种，无法排除还有别的值。把已知的几个翻成中文、
+   * 未知的兜底成「结束原因 N」，等于对外宣称「这就是全部取值」，比不展示更糟。
+   *
+   * 所以 XSL 一律不读 `@reason`，胜负只由 `pkResult` 决定（它有实测依据：1 胜 / 2 负 / 3 平或作废）。
+   * 代价：作废场（`reason=4`、双方 `pkResult=3`）会显示成「A 平，B 平」—— 这是刻意的取舍，
+   * 别再为「作废不是平局」把它加回来。
+   *
+   * 属性本身仍写进 XML（`@reason`），原始数据保真，只是不参与渲染。
+   */
+  it("场次摘要不读 @reason、不出现任何结束原因文案，但 XML 属性保留", async () => {
+    ctrl.addMessage(pkFinishMessage({ battleId: "b-noreason", endReason: 4 }));
+    await ctrl.flush();
+    const content = await fs.readFile(file, "utf-8");
+    const style = content.slice(content.indexOf("<RecorderXmlStyle>"));
+
+    // 反向断言：任何一处读 @reason 都会让这条变红
+    expect(style).not.toContain("$pkFin/@reason");
+    expect(style).not.toContain("提前结束");
+    expect(style).not.toContain("结算后补发");
+    expect(style).not.toContain("结束原因");
+    expect(style).not.toContain("作废");
+
+    // 数据保真：属性照写，只是不渲染
+    expect(content).toContain('reason="4"');
+  });
+
+  /**
+   * 文档顺序护栏：PK 三类节点必须按 `pkb → pk… → pkf` 穿插。
+   *
+   * 曾经的实现把三类交给 XMLBuilder 一次性构建，而它按键名分组输出 ⇒ 无论怎么排，
+   * 产物都是「所有 `<pk>` 在前、所有 `<pkb>`/`<pkf>` 在后」（实测 597 条快照后又跟 4 组开局收尾）。
+   * 这个顺序对 XSL 无影响（全程用 key 反查），但按顺序流式读的第三方会先看到分数、后看到开赛。
+   */
+  it("同一场按 pkb → pk… → pkf 排列，且 pkf 不会插到快照中间", async () => {
+    const t0 = Date.now();
+    ctrl.addMessage({ ...pkBattleMessage({ battleId: "b-order" }), timestamp: t0 + 1000 });
+    ctrl.addMessage({ ...pkMessage(t0 + 2000, ["111"]), battleId: "b-order" });
+    ctrl.addMessage({ ...pkMessage(t0 + 3000, ["111"]), battleId: "b-order" });
+    // 收尾的 ts 故意早于最后一条快照（实测差 0.4 s）：按 ts 统一排序会把它插到快照中间
+    ctrl.addMessage({ ...pkFinishMessage({ battleId: "b-order" }), timestamp: t0 + 2500 });
+    await ctrl.flush();
+
+    const content = await fs.readFile(file, "utf-8");
+    const pkbAt = content.indexOf('<pkb battle_id="b-order"');
+    const firstPkAt = content.indexOf("<pk timestamp=");
+    const lastPkAt = content.lastIndexOf("<pk timestamp=");
+    const pkfAt = content.indexOf('<pkf battle_id="b-order"');
+
+    expect(pkbAt).toBeGreaterThan(-1);
+    expect(pkfAt).toBeGreaterThan(-1);
+    expect(pkbAt).toBeLessThan(firstPkAt);
+    expect(firstPkAt).toBeLessThan(lastPkAt);
+    expect(lastPkAt).toBeLessThan(pkfAt);
+  });
+
+  it("多场 PK 各自成段：场 1 的收尾排在场 2 的开局之前", async () => {
+    const t0 = Date.now();
+    // 故意乱序 addMessage：排序发生在 flush 里，与消息到达顺序无关
+    ctrl.addMessage({ ...pkFinishMessage({ battleId: "b-2" }), timestamp: t0 + 8000 });
+    ctrl.addMessage({ ...pkMessage(t0 + 7000, ["111"]), battleId: "b-2" });
+    ctrl.addMessage({ ...pkBattleMessage({ battleId: "b-2" }), timestamp: t0 + 6000 });
+    ctrl.addMessage({ ...pkFinishMessage({ battleId: "b-1" }), timestamp: t0 + 4000 });
+    ctrl.addMessage({ ...pkMessage(t0 + 3000, ["111"]), battleId: "b-1" });
+    ctrl.addMessage({ ...pkBattleMessage({ battleId: "b-1" }), timestamp: t0 + 2000 });
+    await ctrl.flush();
+
+    const content = await fs.readFile(file, "utf-8");
+    const at = (tag: string, battleId: string) =>
+      content.indexOf(`<${tag} battle_id="${battleId}"`);
+
+    expect(at("pkb", "b-1")).toBeLessThan(at("pkf", "b-1"));
+    expect(at("pkf", "b-1")).toBeLessThan(at("pkb", "b-2"));
+    expect(at("pkb", "b-2")).toBeLessThan(at("pkf", "b-2"));
   });
 });

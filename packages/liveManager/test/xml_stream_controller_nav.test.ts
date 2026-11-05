@@ -56,7 +56,7 @@ describe("表头导航", () => {
     expect(navOrders).toEqual(["d", "guard", "sc", "gift", "room", "rank", "pk"]);
   });
 
-  it("含「贡献榜」入口，指向 #rank", async () => {
+  it("含「贡献榜前 3」入口，指向 #rank", async () => {
     const xml = await writeXml([
       {
         type: "room_rank",
@@ -65,7 +65,7 @@ describe("表头导航", () => {
       },
     ]);
 
-    expect(xml).toContain('<a href="#rank">贡献榜</a>');
+    expect(xml).toContain('<a href="#rank">贡献榜前 3</a>');
   });
 });
 

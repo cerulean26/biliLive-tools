@@ -806,7 +806,7 @@
               v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
             >
               <template #label>
-                <span class="inline-flex"> 贡献榜 </span>
+                <span class="inline-flex"> 贡献榜前 3 </span>
               </template>
               <n-switch
                 v-model:value="config.saveRoomRank"

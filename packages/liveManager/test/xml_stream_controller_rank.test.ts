@@ -14,8 +14,9 @@ import { createRecordExtraDataController } from "../src/xml_stream_controller";
  * 核心契约（都由实测数据驱动，而不是想象）：
  * 1. 服务端把这条消息当**状态广播**：30 秒收到 21 条，其中只有 3 个 msgId 且内容逐字相同
  *    ⇒ 必须去重，否则一次半小时录制能塞进上千个一模一样的节点。
- * 2. 键是**保序**的 `(uid, 昵称)` 序列：排序后「名次互换」会与「没变」算成同一个键而被吃掉；
+ * 2. 键是**保序**的 `(uid, 昵称, 贡献值)` 序列：排序后「名次互换」会与「没变」算成同一个键而被吃掉；
  *    只用 uid 时「两个匿名成员互换」也会被吃掉（匿名占位 uid `111111` 被多个身份共用）。
+ *    贡献值进键是因为每行都显示该快照时刻的金额 —— 只在名单变化时才写，末行会停在几分钟前的旧值。
  * 3. 去重状态必须**跨批持久**（`lastRank`），否则每次 flush 都会重写当前榜。
  *
  * ⚠️ `flush()` 是**收尾**（置 `hasCompleted`、清定时器），调用后 `addMessage` 全部被丢弃。
@@ -88,7 +89,9 @@ const N1 = { uid: ANON_UID, nick: "dou7702128", avatarUri: "100x100/aweme-avatar
 const N2 = { uid: ANON_UID, nick: "神秘人397543", avatarUri: "100x100/aweme-avatar/n2" };
 const N3 = { uid: ANON_UID, nick: "dou1669765" };
 
-function rank(users: (typeof A)[], timestamp: number) {
+/** `<u>` 上可选的 score：字段 3 的贡献值，缺值时不写属性 */
+type RankUser = typeof A & { score?: string };
+function rank(users: RankUser[], timestamp: number) {
   return { type: "room_rank" as const, timestamp, users };
 }
 
@@ -107,6 +110,12 @@ const rankSeqs = (xml: string) =>
 const rankNicks = (xml: string) =>
   [...xml.matchAll(/<rank\s[^>]*>([\s\S]*?)<\/rank>/g)].map((m) =>
     [...m[1].matchAll(/<u\s+[^>]*?nick="([^"]*)"/g)].map((x) => x[1]),
+  );
+
+/** 解析每个 `<rank>` 节点下的 score 序列（保序）；`<u>` 没有 score 属性时给空串 */
+const rankScores = (xml: string) =>
+  [...xml.matchAll(/<rank\s[^>]*>([\s\S]*?)<\/rank>/g)].map((m) =>
+    [...m[1].matchAll(/<u\s[^>]*>/g)].map((x) => /score="([^"]*)"/.exec(x[0])?.[1] ?? ""),
   );
 
 describe("贡献榜：只记变化（键是保序的 (uid, 昵称) 序列）", () => {
@@ -330,6 +339,50 @@ describe("贡献榜：产物结构", () => {
   });
 });
 
+describe("贡献榜：贡献值（字段 3 的 score）", () => {
+  it('`<u>` 上写出 score；缺值时整个属性省掉（不写 score=""）', async () => {
+    const { controller, savePath, start } = await makeController();
+
+    controller.addMessage(
+      rank([{ ...A, score: "57916" }, B, { ...C, score: "43151" }], start + 1000),
+    );
+    await controller.flush();
+
+    const xml = await fs.readFile(savePath, "utf8");
+    expect(xml).toContain(`<u uid="${A.uid}" nick="${A.nick}" score="57916">`);
+    // B 没有 score（未序列化的 0 在对象上就是 undefined）⇒ 属性缺席
+    expect(xml).toContain(`<u uid="${B.uid}" nick="${B.nick}">`);
+    expect(xml).not.toContain('score=""');
+  });
+
+  it("名次不变、只有分数涨了也要写新节点（否则末行金额停在几分钟前）", async () => {
+    const { controller, savePath, start } = await makeController();
+
+    controller.addMessage(rank([{ ...A, score: "100" }, { ...B, score: "90" }, C], start + 1000));
+    controller.addMessage(rank([{ ...A, score: "200" }, { ...B, score: "90" }, C], start + 3000));
+    await controller.flush();
+
+    const xml = await fs.readFile(savePath, "utf8");
+    // 名单完全相同 ⇒ 若键里没有 score，这里会是 1
+    expect(countRank(xml)).toBe(2);
+    expect(rankScores(xml)).toEqual([
+      ["100", "90", ""],
+      ["200", "90", ""],
+    ]);
+  });
+
+  it("分数也相同的重推不写新节点（同内容重推仍被吃光）", async () => {
+    const { controller, savePath, start } = await makeController();
+
+    controller.addMessage(rank([{ ...A, score: "100" }, B, C], start + 1000));
+    controller.addMessage(rank([{ ...A, score: "100" }, B, C], start + 2400));
+    await controller.flush();
+
+    const xml = await fs.readFile(savePath, "utf8");
+    expect(countRank(xml)).toBe(1);
+  });
+});
+
 describe("贡献榜：XSL 模板接线", () => {
   it("模板里有 key / 变量 / 分区锚点，缺一个就渲染不出榜单", async () => {
     const { controller, savePath, start } = await makeController();
@@ -350,9 +403,9 @@ describe("贡献榜：XSL 模板接线", () => {
     for (const t of ["rankAvatar", "rankNick", "fmtTs"]) {
       expect(xml).toContain(`<z:template name="${t}">`);
     }
-    // 分区与汇总表入口
-    expect(xml).toContain(`<h2 id="rank">贡献榜</h2>`);
-    expect(xml).toContain(`<a href="#rank">贡献榜</a>`);
+    // 分区与汇总表入口（2026-11-05 起有真实贡献值，文案回到「贡献榜」）
+    expect(xml).toContain(`<h2 id="rank">贡献榜前 3</h2>`);
+    expect(xml).toContain(`<a href="#rank">贡献榜前 3</a>`);
     // 与在线人数区块共用同一套壳：变化明细 + 按规模自适应展开（阈值只有 expandLimit 一处）
     expect(xml).toContain("<summary>变化明细（");
     expect(xml).toContain('test="count(/i/rank) &lt;= $expandLimit"');
@@ -362,7 +415,7 @@ describe("贡献榜：XSL 模板接线", () => {
     expect(xml).toContain("末行即当前榜");
     // 措辞用「与上次记录不一致」这种规则式表述，而不是枚举（「换人/名次互换」）：
     // 枚举总会漏（轮转、换回、改名都算不一致），规则式天然穷尽且与实现一一对应
-    expect(xml).toContain("次，只要与上次记录不一致就写入，末行即当前榜");
+    expect(xml).toContain("次，成员、名次或贡献值有变化才写入，末行即当前榜");
     expect(xml).not.toContain("名次互换");
     // 单一矩阵：行=变化点、列=名次；不再有单独的「当前榜」表（当前榜就是最后一行）
     for (const h of ["第 1 名", "第 2 名", "第 3 名"]) {
@@ -374,11 +427,16 @@ describe("贡献榜：XSL 模板接线", () => {
     // 时间列的表头负责声明「变化」语义（与在线人数表统一），行内不再重复「起 / 至今」
     // ⚠️ 必须与相邻表头一起断言：单独查 `<th>变化时间</th>` 会被在线人数表的那一处蒙过，
     // 导致贡献榜表头被改回「时间」时测试仍然绿（实测踩到）。
-    expect(xml).toMatch(/<th>变化时间<\/th>\s+<th>第 1 名<\/th>/);
+    // 模板正文紧贴成一行（无空白），故这里不能用 `\s+`。
+    expect(xml).toMatch(/<th>变化时间<\/th><th>第 1 名<\/th>/);
     expect(xml).not.toContain("（至今）");
     // 最后一行即当前榜，靠 class 高亮
     expect(xml).toContain(`<z:attribute name="class">cur</z:attribute>`);
     expect(xml).toContain("tr.cur td{background:#fff8e1}");
+    // 贡献值：三个名次格都按 `string(@score)` 判空后输出（老产物没有该属性 ⇒ 不输出空行）
+    for (const n of [1, 2, 3]) {
+      expect(xml).toContain(`test="string($u${n}/@score)"`);
+    }
   });
 
   it("每行固定 4 个单元格：表头 4 列、行内 3 个名次格无条件输出（不足 3 人也不错位）", async () => {

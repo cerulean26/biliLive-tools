@@ -10,7 +10,7 @@
  *
  * index.ts 仍 re-export 本文件的全部导出，包的公共 API 不变。
  */
-import type { Message } from "@bililive-tools/manager";
+import type { Message, PkPlayerProfile } from "@bililive-tools/manager";
 
 import { sortPkPlayers } from "./pkNickname.js";
 
@@ -55,33 +55,39 @@ export function buildRoomStatsMessage(
   };
 }
 
+/** 落库的榜上人数上限：字段 3 实测 9 名，只留前 3（XSL 表也只有 3 列）。 */
+export const RANK_TOP_N = 3;
+
+/** 两种来源（字段 2 / 字段 3）里的 `user` 结构完全一致。 */
+interface RankUserLike {
+  id?: string;
+  nickName?: string;
+  /** ⚠️ 首字母大写：proto 里字段名就是 `AvatarThumb`，与 `PkScore` 的小写下划线风格不同 */
+  AvatarThumb?: { uri?: string } | null;
+}
+
 /**
  * 从 `WebcastRoomRankMessage` 构造 `room_rank` 消息（纯函数，便于单测）。
  *
- * **数组顺序即名次**：`ranks[0]` 就是第 1 名，消息上不再另带 rank。依据是**消息级**未声明字段 3 里的
- * 显式 `rank` 实测为 1..9 递增、且前 3 名的 uid 与 `ranks` 逐一相等 —— 服务端已按名次排好。
+ * **优先取字段 3（`audience_ranks`），截前 {@link RANK_TOP_N} 名**：它是唯一带贡献值（`score`）的
+ * 通道，实测 9 条、`score` 108/108 全部下发，且同一 uid 单调不减（2026-11-05 孙恩盛字节级探针）。
+ * 字段 2 的 `ranks` 只有 3 条 user、没有任何金额（条目级 `score_str`/`profile_hidden` 实测
+ * 204/204 未下发），只在字段 3 缺席时兜底 —— 那时产物里没有 score，显示层退回只显示昵称。
  *
- * 只取 `user.id` / `user.nickName` / `user.AvatarThumb.uri` 三项。**不要 `scoreStr`**：条目级
- * `RoomRank` 虽然声明了 `score_str`(2) 与 `profile_hidden`(3)，但实测 204/204 条目都没下发过，
- * wire 上也找不到 `/2/bytes/2`、`/2/bytes/3` 这两条路径 ⇒ 贡献值这条路目前是死的，别在类型上假装有。
- *
- * ⚠️ 不要拿 `profileHidden` 当名次用：它是条目级已声明的 `bool`，与消息级承载 `rank` 的未声明
- * 字段不是同一个，按它读只会得到一个布尔值。
+ * **数组顺序即名次**：字段 3 自带显式 `rank`(3)，实测与下标恒等，故不再另存一份。
+ * ⚠️ 权威 proto 把该字段写成单数 `Data.Rank`，实测是 9 条 ⇒ proto 里必须 `repeated`。
+ * ⚠️ 不要拿 `profileHidden` 当名次用：它是条目级已声明的 `bool`，与承载 `rank` 的字段不是同一个。
  *
  * @param options.useServerTimestamp 是否用服务端 createTime 作时间戳（与 `room_stats` 同一口径）
  * @param options.save 用户是否开启「贡献榜」开关；`false` 时返回 `null`
- * @returns room_rank 消息；开关关闭时返回 `null`；`ranks` 缺失/为空/全部缺 uid 时也返回 `null`
+ * @returns room_rank 消息；开关关闭时返回 `null`；两种来源都缺失/为空/全部缺 uid 时也返回 `null`
  */
 export function buildRoomRankMessage(
   msg: {
-    ranks?: {
-      user?: {
-        id?: string;
-        nickName?: string;
-        /** ⚠️ 首字母大写：proto 里字段名就是 `AvatarThumb`，与 `PkScore` 的小写下划线风格不同 */
-        AvatarThumb?: { uri?: string } | null;
-      } | null;
-    }[];
+    /** 字段 2：恒 3 条、无贡献值，仅作兜底 */
+    ranks?: { user?: RankUserLike | null }[];
+    /** 字段 3：前 9 名 + 贡献值；运行时 `score` 是 Long，取用一律 `String()` */
+    audienceRanks?: { user?: RankUserLike | null; score?: unknown }[];
     common?: { createTime?: string | number };
   },
   options: { useServerTimestamp: boolean; save?: boolean; now?: number },
@@ -89,18 +95,28 @@ export function buildRoomRankMessage(
   const { useServerTimestamp, save = true } = options;
   if (!save) return null;
 
-  const users: { uid: string; nick: string; avatarUri?: string }[] = [];
-  for (const item of msg.ranks ?? []) {
+  // 显式标注：`ranks` 的元素没有 score，靠三元收窄会把类型退回只有 user 的那一支
+  const source: { user?: RankUserLike | null; score?: unknown }[] =
+    msg.audienceRanks && msg.audienceRanks.length > 0 ? msg.audienceRanks : (msg.ranks ?? []);
+
+  const users: { uid: string; nick: string; avatarUri?: string; score?: string }[] = [];
+  for (const item of source) {
+    // 判在取 uid 之前：缺 uid 被跳过的条目不该占名额，否则会少写一个真实名次
+    if (users.length >= RANK_TOP_N) break;
     const user = item?.user;
     const uid = String(user?.id ?? "");
     // 缺 uid 的条目整条丢弃：uid 是 `<u>` 的唯一标识，缺了就无从关联
     // （`<rank_users>` 的键是 `(uid, 昵称)`，见 liveManager 的 `avatarKey`）。
     if (!uid) continue;
     const avatarUri = user?.AvatarThumb?.uri;
+    // score 是 uint64 ⇒ 运行时是 Long：`String()` 既保精度，又免掉「Long 当 number 比大小」的坑。
+    // 未序列化的 0 在对象上就是 undefined ⇒ 属性整个缺席，不写 0 假装查到过。
+    const score = item?.score == null ? "" : String(item.score);
     users.push({
       uid,
       nick: String(user?.nickName ?? ""),
       ...(avatarUri ? { avatarUri } : {}),
+      ...(score ? { score } : {}),
     });
   }
   // 空榜不生成消息：写了会让 XSL 多出一个空表，且与「本场没有榜」无法区分。
@@ -191,6 +207,223 @@ export function buildPkScoreMessage(
     timestamp,
     // 缺省时整个键不出现（与 XML 里 team_* 的处理一致，避免写出 battle_id=""）
     ...(msg.battleId ? { battleId: msg.battleId } : {}),
+    players,
+  };
+}
+
+/**
+ * `linkMicBattle` / `linkMicBattleFinish` 里 `user_infos` 单条的结构（两处完全一致）。
+ *
+ * ⚠️ 头像字段名是 `avatarThumb`（proto 里 `avatar_thumb`），与 `PkScore` 那套
+ * `multi_pk_team_score` 风格不同，别写成 `AvatarThumb`（那是 roomRank 的 `user` 字段）。
+ */
+type BattleUserInfoLike = {
+  user?: {
+    userId?: string;
+    userIdStr?: string;
+    nickName?: string;
+    avatarThumb?: { uri?: string } | null;
+  } | null;
+  /** 1=胜 / 2=负 / 3=平局或作废（实测；只有结束消息带） */
+  pkResult?: number;
+  /** 多人 PK 的队伍编号（uint64 字符串），1v1 不下发 */
+  multiPkTeamId?: string;
+};
+
+/**
+ * `linkMicBattleFinish` 的 `battle_scores` 单项（`.toJSON()` 之后的口径）。
+ *
+ * `score` 是 int32 所以是 number，其余 uint64 已被 toJSON 转成十进制字符串。
+ * 字段号见 `dy.proto` 的 `BattleScore`（取自 Data.BattleScore，**不是** UserScores）。
+ */
+type BattleScoreLike = {
+  score?: number;
+  userId?: string;
+  userIdStr?: string;
+  battleRank?: string;
+  multiPkTeamScore?: string;
+  multiPkTeamRank?: string;
+};
+
+/** 一条 battle 选手：uid/昵称/头像，可选带胜负、队伍与终局分数 */
+interface BattlePlayer extends PkPlayerProfile {
+  result?: number;
+  teamId?: string;
+  /** 终局分数（`battle_scores.score`，int32 转字符串）。缺失时属性整个省掉 */
+  score?: string;
+  /** 终局名次 */
+  rank?: string;
+  /** 团队赛阵营分数；1v1 不下发 */
+  teamScore?: string;
+  teamRank?: string;
+}
+
+/**
+ * 把 `user_infos` 摊平成基础选手档案（uid/昵称/头像）。
+ *
+ * ⚠️ **必须排序**：`user_infos` 是 map，解码后的键顺序取决于 protobufjs 的 map 实现，
+ * 同一场消息重复到达时可能不同 ⇒ 不排序会让同一条消息两次写入产出不同字节序。
+ * 也不按 rank/score 排 —— 这两项在 battle 消息里根本不存在（分数在 `LinkMicMethod`）。
+ *
+ * uid 优先取 `userIdStr`：`user_id` 是 int64，19 位时被 float64 舍入丢低位。
+ *
+ * 这里**不**带胜负：`<pkb>` 只写档案，胜负属于收尾（见 {@link collectFinishPlayers}）。
+ */
+function collectBattlePlayers(
+  userInfos: Record<string, BattleUserInfoLike> | undefined,
+): PkPlayerProfile[] {
+  const players: PkPlayerProfile[] = [];
+  for (const info of Object.values(userInfos ?? {})) {
+    const user = info?.user;
+    const uid = user?.userIdStr || user?.userId;
+    if (!uid) continue;
+    players.push({
+      uid,
+      nick: String(user?.nickName ?? ""),
+      ...(user?.avatarThumb?.uri ? { avatarUri: user.avatarThumb.uri } : {}),
+    });
+  }
+  // 纯字符串比较而非 localeCompare：后者依赖运行环境的 locale，会让同一份数据
+  // 在不同机器上排出不同顺序（本项目其它排序一律用显式比较，见 sortPkPlayers）。
+  players.sort((a, b) => (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0));
+  return players;
+}
+
+/**
+ * 收尾选手：基础档案 + 该场胜负（`pkResult`）、队伍（`multiPkTeamId`）与
+ * 终局分数（`battle_scores`）。
+ *
+ * 复用 {@link collectBattlePlayers} 保证两个节点的选手顺序一致 ——
+ * XSL 的「结果」摘要与明细表因此永远对得上同一行。
+ *
+ * **分数只附加给已有档案的选手**：`battle_scores` 里出现但 `user_infos` 里没有的 uid
+ * 不新建行 —— `<pkf>` 是档案表，凭空多出一行只有 uid 的选手，会让预览里出现
+ * 无昵称的孤立行，也不符合「没收到档案就不写人」的既有口径。
+ *
+ * @param battleScores `LinkMicBattleFinish.battle_scores`；缺失或为空时结果与之前完全一致
+ */
+function collectFinishPlayers(
+  userInfos: Record<string, BattleUserInfoLike> | undefined,
+  battleScores: BattleScoreLike[] | undefined,
+): BattlePlayer[] {
+  const byUid = new Map<string, BattleUserInfoLike>();
+  for (const info of Object.values(userInfos ?? {})) {
+    const uid = info?.user?.userIdStr || info?.user?.userId;
+    if (uid) byUid.set(uid, info);
+  }
+  const scoreByUid = new Map<string, BattleScoreLike>();
+  for (const item of battleScores ?? []) {
+    // 与 user_infos 同一口径：优先未舍入的 userIdStr（19 位 ID 经 float64 会丢低位）
+    const uid = item?.userIdStr || item?.userId;
+    if (uid) scoreByUid.set(uid, item);
+  }
+  return collectBattlePlayers(userInfos).map((player) => {
+    const info = byUid.get(player.uid);
+    const score = scoreByUid.get(player.uid);
+    return {
+      ...player,
+      ...(typeof info?.pkResult === "number" ? { result: info.pkResult } : {}),
+      ...(info?.multiPkTeamId ? { teamId: info.multiPkTeamId } : {}),
+      // 缺失时整个属性省掉（不写 score=""），与 XML 侧「没值不产生空属性」一致。
+      // score 用 typeof 判断而非真值判断：0 分是有效值，不能当缺失。
+      ...(typeof score?.score === "number" ? { score: String(score.score) } : {}),
+      ...(score?.battleRank ? { rank: score.battleRank } : {}),
+      ...(score?.multiPkTeamScore ? { teamScore: score.multiPkTeamScore } : {}),
+      ...(score?.multiPkTeamRank ? { teamRank: score.multiPkTeamRank } : {}),
+    };
+  });
+}
+
+/**
+ * 从 `WebcastLinkMicBattleMethod` 构造 `pk_battle` 消息（纯函数，便于单测）。
+ *
+ * 这条消息唯一的落点是 XML 的 `<pkb>`：一场 PK 一条，携带开赛时刻/时长/发起方，
+ * 以及**选手昵称与头像**（`<pk>` 分数快照只带 uid，昵称靠这里按 battle_id 翻译）。
+ *
+ * @returns 既无 battleId 也无选手时返回 `null`（写出去会是一个空节点）
+ */
+export function buildPkBattleMessage(
+  msg: {
+    battleSettings?: {
+      battleId?: string;
+      startTimeMs?: string;
+      duration?: string;
+      initiatorId?: string;
+      battleType?: number;
+    };
+    userInfos?: Record<string, BattleUserInfoLike>;
+    common?: { createTime?: string | number };
+  },
+  useServerTimestamp: boolean,
+  now: number = Date.now(),
+): Message | null {
+  const settings = msg.battleSettings ?? {};
+  const players = collectBattlePlayers(msg.userInfos);
+  if (!settings.battleId && players.length === 0) return null;
+
+  const createTime = Number(msg.common?.createTime);
+  const timestamp = useServerTimestamp
+    ? createTime > 9_999_999_999
+      ? createTime
+      : createTime * 1000
+    : now;
+
+  return {
+    type: "pk_battle",
+    timestamp,
+    ...(settings.battleId ? { battleId: settings.battleId } : {}),
+    // 起止时刻/时长一律原样透传字符串（uint64 与整数都不做数值换算）：
+    // 换算发生在写 XML 时的展示层，这里改了会让「原值」不可恢复。
+    ...(settings.startTimeMs ? { startTimeMs: settings.startTimeMs } : {}),
+    ...(settings.duration ? { duration: settings.duration } : {}),
+    ...(settings.initiatorId ? { initiatorId: settings.initiatorId } : {}),
+    ...(typeof settings.battleType === "number" ? { battleType: settings.battleType } : {}),
+    players,
+  };
+}
+
+/**
+ * 从 `WebcastLinkMicBattleFinishMethod` 构造 `pk_finish` 消息（纯函数，便于单测）。
+ *
+ * 落点是 XML 的 `<pkf>`：结束时刻、结束原因、每位选手的胜负、队伍编号与
+ * **终局分数**（`battle_scores`，2026-11-05 起）。
+ *
+ * ⚠️ 结束消息**成对到达**（同 battle_id、同 createTime、内容逐字相同，只有 msgId 不同；
+ * 实测 4 场收到 8 条）⇒ 去重必须由调用方按 `battleId` 做，不能靠 msgId。
+ *
+ * @returns 无 battleId 且无选手时返回 `null`（只有 `battle_scores` 不算有选手：
+ * 没有档案的分数无法在 `<pkf>` 里成行，见 {@link collectFinishPlayers}）
+ */
+export function buildPkFinishMessage(
+  msg: {
+    battleSettings?: { battleId?: string };
+    endReason?: number;
+    cutShortWin?: boolean;
+    userInfos?: Record<string, BattleUserInfoLike>;
+    battleScores?: BattleScoreLike[];
+    common?: { createTime?: string | number };
+  },
+  useServerTimestamp: boolean,
+  now: number = Date.now(),
+): Message | null {
+  const battleId = msg.battleSettings?.battleId;
+  const players = collectFinishPlayers(msg.userInfos, msg.battleScores);
+  if (!battleId && players.length === 0) return null;
+
+  const createTime = Number(msg.common?.createTime);
+  const timestamp = useServerTimestamp
+    ? createTime > 9_999_999_999
+      ? createTime
+      : createTime * 1000
+    : now;
+
+  return {
+    type: "pk_finish",
+    timestamp,
+    ...(battleId ? { battleId } : {}),
+    ...(typeof msg.endReason === "number" ? { endReason: msg.endReason } : {}),
+    // 只认 `true`：false 与缺失同义，留着会让下游写出 `cut="0"` 或三态判断
+    ...(msg.cutShortWin === true ? { cutShortWin: true } : {}),
     players,
   };
 }

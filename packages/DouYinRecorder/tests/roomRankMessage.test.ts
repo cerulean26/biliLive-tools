@@ -14,15 +14,38 @@ import { buildRoomRankMessage } from "../src/index";
  * （见文件末尾）：`save` 开关与 `useServerTimestamp` 的接线一旦被删，这里会红。
  */
 
-/** 真实 wire 形状：`ranks[].user` 的头像字段是 `AvatarThumb`（首字母大写，proto 原样） */
-function rankMsg(users: { id?: string; nickName?: string; uri?: string }[]) {
+type RankUserInput = { id?: string; nickName?: string; uri?: string };
+
+/** 两种来源（`ranks` / `audienceRanks`）里的 user 结构完全相同 */
+function userOf(u: RankUserInput) {
   return {
-    ranks: users.map((u) => ({
-      user: {
-        ...(u.id === undefined ? {} : { id: u.id }),
-        ...(u.nickName === undefined ? {} : { nickName: u.nickName }),
-        ...(u.uri === undefined ? {} : { AvatarThumb: { uri: u.uri } }),
-      },
+    ...(u.id === undefined ? {} : { id: u.id }),
+    ...(u.nickName === undefined ? {} : { nickName: u.nickName }),
+    ...(u.uri === undefined ? {} : { AvatarThumb: { uri: u.uri } }),
+  };
+}
+
+/** 真实 wire 形状：`ranks[].user` 的头像字段是 `AvatarThumb`（首字母大写，proto 原样） */
+function rankMsg(users: RankUserInput[]) {
+  return {
+    ranks: users.map((u) => ({ user: userOf(u) })),
+    common: { createTime: "1792908437124" },
+  };
+}
+
+/**
+ * 字段 3（proto `audience_ranks`）的真实形状：9 条、带 `score`。
+ *
+ * `score` 运行时是 protobufjs 的 Long 对象，这里用带 `toString` 的对象模拟 ——
+ * 直接塞 number 会掩盖「实现里有没有 String() 转换」这个要点。
+ */
+function audienceRankMsg(users: (RankUserInput & { score?: string })[]) {
+  return {
+    // 字段 2 同时存在且只有 3 条：读错字段就会漏掉 score，或把 9 人截成 3 人
+    ranks: users.slice(0, 3).map((u) => ({ user: userOf(u) })),
+    audienceRanks: users.map((u) => ({
+      user: userOf(u),
+      ...(u.score === undefined ? {} : { score: { toString: () => String(u.score) } }),
     })),
     common: { createTime: "1792908437124" },
   };
@@ -171,6 +194,78 @@ describe("buildRoomRankMessage:: 时间戳口径", () => {
     );
 
     expect(out?.timestamp).toBe(0);
+  });
+});
+
+describe("buildRoomRankMessage:: 字段 3（audience_ranks）与贡献值", () => {
+  /** 实测形状：9 名、score 严格降序（2026-11-05 孙恩盛） */
+  const nine = [
+    { id: "1", nickName: "第一名", score: "57916" },
+    { id: "2", nickName: "第二名", score: "57776" },
+    { id: "3", nickName: "第三名", score: "43151" },
+    { id: "4", nickName: "第四名", score: "32508" },
+    { id: "5", nickName: "第五名", score: "30001" },
+    { id: "6", nickName: "第六名", score: "29000" },
+    { id: "7", nickName: "第七名", score: "28000" },
+    { id: "8", nickName: "第八名", score: "27000" },
+    { id: "9", nickName: "第九名", score: "26000" },
+  ];
+
+  it("优先取字段 3，并把 Long 型 score 归一成十进制串", () => {
+    const out = buildRoomRankMessage(audienceRankMsg(nine), { useServerTimestamp: false });
+
+    expect(out?.users.map((u) => [u.nick, u.score])).toEqual([
+      ["第一名", "57916"],
+      ["第二名", "57776"],
+      ["第三名", "43151"],
+    ]);
+  });
+
+  it("字段 3 有 9 条时只截前 3（XSL 表只有 3 列，多存只会白占体积）", () => {
+    const out = buildRoomRankMessage(audienceRankMsg(nine), { useServerTimestamp: false });
+
+    expect(out?.users).toHaveLength(3);
+    expect(out?.users.map((u) => u.uid)).toEqual(["1", "2", "3"]);
+  });
+
+  it("前 3 名里有缺 uid 的，用后面的人补位（名额不该被丢弃的条目占掉）", () => {
+    const out = buildRoomRankMessage(
+      audienceRankMsg([{ id: "1" }, { nickName: "无 id" }, { id: "3" }, { id: "4" }]),
+      { useServerTimestamp: false },
+    );
+
+    expect(out?.users.map((u) => u.uid)).toEqual(["1", "3", "4"]);
+  });
+
+  it("字段 3 缺失时回退字段 2：仍能出榜，但产物里没有 score 键", () => {
+    const out = buildRoomRankMessage(
+      rankMsg([
+        { id: "1", nickName: "a" },
+        { id: "2", nickName: "b" },
+        { id: "3", nickName: "c" },
+      ]),
+      { useServerTimestamp: false },
+    );
+
+    expect(out?.users).toHaveLength(3);
+    expect(out?.users[0]).not.toHaveProperty("score");
+  });
+
+  it("score 未下发（字段缺席）时不产出 score 键，也不写 0", () => {
+    const out = buildRoomRankMessage(audienceRankMsg([{ id: "1", nickName: "a" }]), {
+      useServerTimestamp: false,
+    });
+
+    expect(out?.users[0]).not.toHaveProperty("score");
+  });
+
+  it("score 超出 Number 安全整数时原样保留（uint64 转 number 会静默改值）", () => {
+    const out = buildRoomRankMessage(
+      audienceRankMsg([{ id: "1", score: "18446744073709551615" }]),
+      { useServerTimestamp: false },
+    );
+
+    expect(out?.users[0].score).toBe("18446744073709551615");
   });
 });
 

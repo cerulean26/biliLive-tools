@@ -7,13 +7,12 @@ import { XMLBuilder } from "fast-xml-parser";
 import { pick } from "lodash-es";
 
 import { Message } from "./common.js";
-import { buildPkPendingComment, buildPkUserMapXml } from "./pk_nickname_xml.js";
 
 const METADATA_PLACEHOLDER = "<!--METADATA_PLACEHOLDER-->";
 // 礼物表 5 个 <img> 与贡献榜首列头像共用的属性（贡献榜复用它，保持表内图标等高）。
-// onerror 只移除自身：单元格仍在（列不会错位），但不留破图，
-// 也不会重复发请求。内联 onerror 与下方弹幕表那段 <script> 同属 inline script，
-// 因此没有引入新的依赖类别 —— 若哪天被 CSP 拦掉，先崩的是弹幕「出现时间/用户ID」两列。
+// onerror 只移除自身：单元格仍在（列不会错位），但不留破图，也不会重复发请求。
+// 这是整份模板里**唯一**的内联脚本（弹幕表的 `<script>` 后处理已于 2026-11-05 移除，
+// 见下方「时间与用户ID」一段）；若哪天被 CSP 拦掉，表现为图片破图残留，不影响表格结构。
 // 必须用反引号：prettier 的 singleQuote:false 会把单引号改写成双引号，属性里的引号就要转义。
 const GIFT_IMG_ATTRS = `height="24" loading="lazy" decoding="async" onerror="this.remove()"`;
 // 礼物表的「头像」「图标」两列按文档内容条件渲染：判据 `/i/gift[@a]`（该场是否写过任何头像）与
@@ -43,8 +42,189 @@ const GIFT_IMG_ATTRS = `height="24" loading="lazy" decoding="async" onerror="thi
 // 贡献榜表格固定 4 列（变化时间 + 第 1/2/3 名）：每一行必须**无条件**输出 3 个 `<td>`，
 // 缺名次时用空单元格占位。早期按 `<z:for-each select="u">` 渲染单元格数，一旦某次快照
 // 不足 3 人（缺 uid 的成员会被整条丢弃），该行的列数就少于表头、整表错位。
-// 服务端 `ranks` 实测恒为 3 条，故第 4 名及以后不显示（表头也没有对应列）。
-const XML_FILE_HEADER = `<?xml version="1.0" encoding="utf-8"?>\n<?xml-stylesheet type="text/xsl" href="#s"?>\n<i>\n${METADATA_PLACEHOLDER}\n<RecorderXmlStyle><z:stylesheet version="1.0" id="s" xml:id="s" xmlns:z="http://www.w3.org/1999/XSL/Transform"><z:output method="html"/><z:variable name="expandLimit" select="50"/><z:key name="pkByBattle" match="pk" use="string(@battle_id)"/><!-- use 必须走 string()：求值成空节点集时该 pk 根本不进索引，缺 battle_id 的场次会在预览里整场消失；转成 "" 后它们落进同一个「未识别」组 --><z:key name="giById" match="gi" use="concat(@i,'|',@n)"/><z:key name="giftAvatarByUser" match="gift[@a]" use="concat(@uid,'|',@user)"/><z:key name="rankUser" match="rank_users/user" use="concat(@uid,'|',@nick)"/><z:template match="/"><z:variable name="hasAv" select="count(/i/gift[@a]) &gt; 0"/><z:variable name="hasGi" select="count(/i/gi) &gt; 0"/><html><meta name="viewport" content="width=device-width"/><title>弹幕文件 <z:value-of select="/i/metadata/user_name/text()"/></title><style>body{margin:0}h1,h2,p,table{margin-left:5px}table{border-spacing:0}td,th{border:1px solid grey;padding:1px 5px}th{position:sticky;top:0;background:#4098de}summary{cursor:pointer;font-weight:bold}tr:hover{background:#d9f4ff}div{overflow:auto;max-height:80vh;max-width:100vw;width:fit-content}tr.cur td{background:#fff8e1}</style><h1>弹幕XML文件</h1><p>本文件不支持在 IE 浏览器里预览，请使用 Chrome Firefox Edge 等浏览器。</p><p>文件用法参考文档 <a href="https://rec.danmuji.org/user/danmaku/">https://rec.danmuji.org/user/danmaku/</a></p><table><tr><td>房间号</td><td><z:value-of select="/i/metadata/room_id/text()"/></td></tr><tr><td>主播名</td><td><z:value-of select="/i/metadata/user_name/text()"/></td></tr><tr><td><a href="#d">弹幕</a></td><td>共<z:value-of select="count(/i/d)"/>条记录</td></tr><z:if test="/i/guard"><tr><td><a href="#guard">上船</a></td><td>共<z:value-of select="count(/i/guard)"/>条记录</td></tr></z:if><z:if test="/i/sc"><tr><td><a href="#sc">SC</a></td><td>共<z:value-of select="count(/i/sc)"/>条记录</td></tr></z:if><z:if test="/i/gift"><tr><td><a href="#gift">礼物</a></td><td>共<z:value-of select="count(/i/gift)"/>条记录</td></tr></z:if><z:if test="/i/room"><tr><td><a href="#room">在线人数</a></td><td>共<z:value-of select="count(/i/room)"/>次变化</td></tr></z:if><z:if test="/i/rank"><tr><td><a href="#rank">贡献榜</a></td><td>共<z:value-of select="count(/i/rank)"/>次变化</td></tr></z:if><z:if test="/i/pk"><tr><td><a href="#pk">PK</a></td><td>共<z:value-of select="count(/i/pk)"/>条记录</td></tr></z:if></table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th><th>出现时间</th><th>用户ID</th><th>弹幕</th><th>等级</th><th>粉丝团</th><th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td><td></td><td></td><td><z:value-of select="."/></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td><td><z:value-of select="@p"/></td></tr></z:for-each></table></div><script>Array.from(document.querySelectorAll('#dm tr')).slice(1).map(t=>t.querySelectorAll('td')).forEach(t=>{let p=t[6].textContent.split(','),a=p[0];t[1].textContent=\`\u0024{(Math.floor(a/60/60)+'').padStart(2,0)}:\u0024{(Math.floor(a/60%60)+'').padStart(2,0)}:\u0024{(a%60).toFixed(3).padStart(6,0)}\`;t[2].innerHTML=\`&lt;a target=_blank rel="nofollow noreferrer" "&gt;\u0024{p[6]}&lt;/a&gt;\`})</script><z:if test="/i/guard"><h2 id="guard">舰长购买</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>舰长等级</th><th>购买数量</th><th>出现时间</th></tr><z:for-each select="/i/guard"><tr><td><z:value-of select="@user"/></td><td><a rel="nofollow noreferrer"><z:attribute name="href"><z:text></z:text><z:value-of select="@uid" /></z:attribute><z:value-of select="@uid"/></a></td><td><z:value-of select="@level"/></td><td><z:value-of select="@count"/></td><td><z:value-of select="@ts"/></td></tr></z:for-each></table></div></z:if><z:if test="/i/sc"><h2 id="sc">SuperChat 醒目留言</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>内容</th><th>显示时长</th><th>价格</th><th>出现时间</th></tr><z:for-each select="/i/sc"><tr><td><z:value-of select="@user"/></td><td><a rel="nofollow noreferrer"><z:attribute name="href"><z:text></z:text><z:value-of select="@uid" /></z:attribute><z:value-of select="@uid"/></a></td><td><z:value-of select="."/></td><td><z:value-of select="@time"/></td><td><z:value-of select="@price"/></td><td><z:value-of select="@ts"/></td></tr></z:for-each></table></div></z:if><z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><z:if test="$hasAv"><th>头像</th></z:if><th>用户名</th><th>用户ID</th><z:if test="$hasGi"><th>图标</th></z:if><th>礼物名</th><th>礼物数量</th><th>出现时间</th><th>等级</th><th>粉丝团</th></tr><z:for-each select="/i/gift"><tr><z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@user"/></td><td><span rel="nofollow noreferrer"><z:attribute name="href"></z:attribute><z:value-of select="@uid"/></span></td><z:if test="$hasGi"><td><z:variable name="gu" select="key('giById',concat(@giftid,'|',@giftname))/@u"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:value-of select="@ts"/></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td></tr></z:for-each></table></div></z:if><z:if test="/i/room"><h2 id="room">在线人数</h2><div><details><z:if test="count(/i/room) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/room)"/> 次，只记人数变化）</summary><table><tr><th>变化时间</th><th>在线人数</th></tr><z:for-each select="/i/room"><tr><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@online"/></td></tr></z:for-each></table></details></div></z:if><z:if test="/i/rank">\n<h2 id="rank">贡献榜</h2>\n<div>\n<details>\n<z:if test="count(/i/rank) &lt;= $expandLimit">\n<z:attribute name="open">open</z:attribute>\n</z:if>\n<summary>变化明细（<z:value-of select="count(/i/rank)"/> 次，只要与上次记录不一致就写入，末行即当前榜）</summary>\n<table>\n<tr>\n<th>变化时间</th>\n<th>第 1 名</th>\n<th>第 2 名</th>\n<th>第 3 名</th>\n</tr>\n<z:for-each select="/i/rank">\n<tr>\n<z:if test="position() = last()">\n<z:attribute name="class">cur</z:attribute>\n</z:if>\n<td>\n<z:call-template name="fmtTs">\n<z:with-param name="ts" select="@ts"/>\n</z:call-template>\n</td>\n<z:variable name="u1" select="u[1]"/>\n<z:variable name="u2" select="u[2]"/>\n<z:variable name="u3" select="u[3]"/>\n<td>\n<z:if test="\$u1">\n<z:call-template name="rankAvatar">\n<z:with-param name="uid" select="\$u1/@uid"/>\n<z:with-param name="nick" select="\$u1/@nick"/>\n</z:call-template>\n<z:call-template name="rankNick">\n<z:with-param name="uid" select="\$u1/@uid"/>\n<z:with-param name="nick" select="\$u1/@nick"/>\n</z:call-template>\n</z:if>\n</td>\n<td>\n<z:if test="\$u2">\n<z:call-template name="rankAvatar">\n<z:with-param name="uid" select="\$u2/@uid"/>\n<z:with-param name="nick" select="\$u2/@nick"/>\n</z:call-template>\n<z:call-template name="rankNick">\n<z:with-param name="uid" select="\$u2/@uid"/>\n<z:with-param name="nick" select="\$u2/@nick"/>\n</z:call-template>\n</z:if>\n</td>\n<td>\n<z:if test="\$u3">\n<z:call-template name="rankAvatar">\n<z:with-param name="uid" select="\$u3/@uid"/>\n<z:with-param name="nick" select="\$u3/@nick"/>\n</z:call-template>\n<z:call-template name="rankNick">\n<z:with-param name="uid" select="\$u3/@uid"/>\n<z:with-param name="nick" select="\$u3/@nick"/>\n</z:call-template>\n</z:if>\n</td>\n</tr>\n</z:for-each>\n</table>\n</details>\n</div>\n</z:if><z:if test="/i/pk"><h2 id="pk">PK分数</h2><z:for-each select="/i/pk[generate-id()=generate-id(key('pkByBattle',string(@battle_id))[1])]"><z:variable name="pkRows" select="key('pkByBattle',string(@battle_id))"/><!-- 团队列的有无由**整组**决定：th 与 td 必须同源，否则首帧有、后续帧没有时会多出 2 个 td、整行右移 --><z:variable name="hasTeam" select="$pkRows/player/@team_rank"/><details><summary>PK 场次 <z:value-of select="position()"/><z:choose><z:when test="@battle_id"><z:text>（battle_id </z:text><z:value-of select="@battle_id"/><z:text>）</z:text></z:when><z:otherwise><z:text>（未识别场次：缺 battle_id，按时间顺序合并显示）</z:text></z:otherwise></z:choose></summary><div><table><tr><th>PK时间</th><th>主播</th><th>主播ID</th><th>分数</th><th>排名</th><z:if test="$hasTeam"><th>团队分数</th><th>团队排名</th></z:if></tr><z:for-each select="$pkRows"><z:for-each select="player"><z:variable name="pkUid" select="@uid"/><tr><td><z:if test="position()=1"><z:call-template name="fmtTs"><z:with-param name="ts" select="../@ts"/></z:call-template></z:if></td><td><z:choose><z:when test="/i/pk_users/user[@uid=$pkUid]"><z:value-of select="/i/pk_users/user[@uid=$pkUid]/@nick"/></z:when><z:otherwise><z:value-of select="@uid"/></z:otherwise></z:choose></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@score"/></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:value-of select="@team_score"/></td><td><z:value-of select="@team_rank"/></td></z:if></tr></z:for-each></z:for-each></table></div></details></z:for-each></z:if></html></z:template><z:template name="fmtTs">\n<z:param name="ts"/>\n<z:value-of select="format-number(floor($ts div 3600),'00')"/>\n<z:text>:</z:text>\n<z:value-of select="format-number(floor(($ts mod 3600) div 60),'00')"/>\n<z:text>:</z:text>\n<z:value-of select="format-number($ts mod 60,'00.000')"/>\n</z:template>\n<z:template name="rankAvatar">\n<z:param name="uid"/>\n<z:param name="nick"/>\n<z:variable name="ra" select="key('rankUser',concat($uid,'|',$nick))/@a"/>\n<z:if test="string($ra)">\n<z:choose>\n<z:when test="starts-with($ra,'webcast/')">\n<img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}"/>\n</z:when>\n<z:when test="starts-with($ra,'aweme-avatar/')">\n<img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}.jpeg"/>\n</z:when>\n<z:otherwise>\n<img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$ra}.jpeg"/>\n</z:otherwise>\n</z:choose>\n</z:if>\n</z:template>\n<z:template name="rankNick">\n<z:param name="uid"/>\n<z:param name="nick"/>\n<z:variable name="n" select="key('rankUser',concat($uid,'|',$nick))/@nick"/>\n<z:choose>\n<z:when test="string($n)">\n<z:value-of select="$n"/>\n</z:when>\n<z:otherwise>\n<z:value-of select="$uid"/>\n</z:otherwise>\n</z:choose>\n</z:template>\n</z:stylesheet></RecorderXmlStyle>\n`;
+// 条数上限在 `buildRoomRankMessage` 里已截到前 3（字段 3 实测 9 名），这里只渲染前 3，表头也只 3 列。
+//
+// —— 时间与用户ID（2026-11-05 统一）——
+// 含时间的 7 张表（弹幕/上船/SC/礼物/在线人数/贡献榜/PK）**只走 `fmtTs` 一个具名模板**，
+// 输出统一为 `HH:MM:SS.mmm`。此前礼物/上船/SC 直接输出 `@ts` 裸值（实测出现 `0`、`6822.715`），
+// 阅读时得自己换算；弹幕则由一段内联 `<script>` 做同样换算 —— 两套实现各自演进。
+// 弹幕的入参是 `@p` 的首段 `substring-before(@p,',')`：与 `@ts` 同基准（相对录制开始，秒），
+// 输出逐字等于旧 JS 的结果；`@p` 在拼属性时恒写，不依赖数据里有没有其余字段。
+// ⚠️ 旧文件的 `p` 首段可能是 0（弹幕时间早于录制起点时被 clamp 到 0），此时显示 `00:00:00.000`
+// 是数据的性质而不是模板缺陷 —— 别为了「看起来有值」去改回 `@timestamp` 做减法。
+// 用户ID 列此前三种写法并存：`<a rel href="">`（上船/SC）、`<span rel href="">`（礼物，span 带 href 本身
+// 非法）、JS 拼出的畸形 `<a target=_blank rel="…" ">`（弹幕）。三者都产不出可用链接（抖音没有稳定主页、
+// B站空间页要靠 `<platform>` 另开分支），故统一为**纯文本** `@uid`：无死链、无非法属性、体积最小。
+// 要恢复可点击链接就只改这一处，不要再分散到各表。
+//
+// 样式表正文紧贴成一行，且**不放 `<!-- -->`**：整份模板会被内嵌进每一份产物 XML，
+// 换行与注释都是逐份复制的纯体积（XSLT 本来就会剥掉样式表里纯空白的文本节点，删之不影响结果树）；
+// 一行 XSL 也没人真去读结构。原本写在样式表里的 5 条注释在 2026-11-05 移到这里：
+// ⚠️ `pkByBattle` 的 use 必须走 `string()`：求值成空节点集时该 pk 根本不进索引，
+// 缺 battle_id 的场次会在预览里整场消失；转成 "" 后它们落进同一个「未识别」组。
+// ⚠️ 团队列的有无由**整组**决定：th 与 td 必须同源，否则首帧有、后续帧没有时会多出 2 个 td、整行右移。
+// ⚠️ 胜负只由 `pkResult` 决定，不读 `@reason`：end_reason 的取值域没有权威定义（proto 里只是 int32、
+// 无枚举），翻成中文文案随时可能是错的。
+// ⚠️ 结算行取 `pkf` 的 battle_scores（可能晚于最后一条快照，实测差 0.6~1.4 s）；无分数时整段不输出。
+// ⚠️ `pkPlayer` 的选手档案有两个来源：`<pkb>`（开赛）与 `<pkf>`（收尾），两者都写昵称/头像，
+// 因为中途接入时只有其中之一到达（实测 3 段录制里所有场次至少有一个）；
+// 旧文件（pk_users 时代）没有这两个节点 ⇒ 第三级退回 pk_users，最后才是 uid。
+// —— 模板片段 ——
+// 顺序即输出顺序，`buildXmlHeader` 只做顺序拼接、不做任何重排：重排会改变产物字节，
+// 让「全量输出与原常量逐字节相同」这条护栏失效（测试里钉了 sha256）。
+// 每个片段都是**紧贴的单行**，理由见上方「样式表正文紧贴成一行」一段。
+/** XML 声明 + `<i>` + metadata 占位 + `<z:stylesheet>` 开标签（含 id="s"，被 xml-stylesheet 的 href="#s" 引用） */
+const XML_HEAD = `<?xml version="1.0" encoding="utf-8"?>\n<?xml-stylesheet type="text/xsl" href="#s"?>\n<i>\n${METADATA_PLACEHOLDER}\n<RecorderXmlStyle><z:stylesheet version="1.0" id="s" xml:id="s" xmlns:z="http://www.w3.org/1999/XSL/Transform"><z:output method="html"/>`;
+/** `<details>` 默认展开的阈值，只被在线人数/贡献榜用 */
+const XML_VAR_EXPAND = `<z:variable name="expandLimit" select="50"/>`;
+/** PK 三个 key，供按 battle_id 分组与反查开赛/收尾 */
+const XML_KEY_PK = `<z:key name="pkByBattle" match="pk" use="string(@battle_id)"/><z:key name="pkbByBattle" match="pkb" use="string(@battle_id)"/><z:key name="pkfByBattle" match="pkf" use="string(@battle_id)"/>`;
+/** 礼物图标 + 头像反查 key */
+const XML_KEY_GIFT = `<z:key name="giById" match="gi" use="concat(@i,'|',@n)"/><z:key name="giftAvatarByUser" match="gift[@a]" use="concat(@uid,'|',@user)"/>`;
+/** 贡献榜头像反查 key */
+const XML_KEY_RANK = `<z:key name="rankUser" match="rank_users/user" use="concat(@uid,'|',@nick)"/>`;
+/** 主模板开头 */
+const XML_TPL_OPEN = `<z:template match="/">`;
+/** 礼物表是否写过头像（文档级判据，提成变量避免 O(n²)） */
+const XML_VAR_AV = `<z:variable name="hasAv" select="count(/i/gift[@a]) &gt; 0"/>`;
+/** 礼物表是否写过图标声明 */
+const XML_VAR_GI = `<z:variable name="hasGi" select="count(/i/gi) &gt; 0"/>`;
+/** html 骨架：title / style / 说明文案 + 信息表（房间号、主播名、弹幕） */
+const XML_SKELETON = `<html><meta name="viewport" content="width=device-width"/><title>弹幕文件 <z:value-of select="/i/metadata/user_name/text()"/></title><style>body{margin:0}h1,h2,p,table{margin-left:5px}table{border-spacing:0}td,th{border:1px solid grey;padding:1px 5px}th{position:sticky;top:0;background:#4098de}summary{cursor:pointer;font-weight:bold}tr:hover{background:#d9f4ff}div{overflow:auto;max-height:80vh;max-width:100vw;width:fit-content}tr.cur td{background:#fff8e1}</style><h1>弹幕XML文件</h1><p>本文件不支持在 IE 浏览器里预览，请使用 Chrome Firefox Edge 等浏览器。</p><p>文件用法参考文档 <a href="https://rec.danmuji.org/user/danmaku/">https://rec.danmuji.org/user/danmaku/</a></p><table><tr><td>房间号</td><td><z:value-of select="/i/metadata/room_id/text()"/></td></tr><tr><td>主播名</td><td><z:value-of select="/i/metadata/user_name/text()"/></td></tr><tr><td><a href="#d">弹幕</a></td><td>共<z:value-of select="count(/i/d)"/>条记录</td></tr>`;
+/** 导航：上船 */
+const XML_NAV_GUARD = `<z:if test="/i/guard"><tr><td><a href="#guard">上船</a></td><td>共<z:value-of select="count(/i/guard)"/>条记录</td></tr></z:if>`;
+/** 导航：SC */
+const XML_NAV_SC = `<z:if test="/i/sc"><tr><td><a href="#sc">SC</a></td><td>共<z:value-of select="count(/i/sc)"/>条记录</td></tr></z:if>`;
+/** 导航：礼物 */
+const XML_NAV_GIFT = `<z:if test="/i/gift"><tr><td><a href="#gift">礼物</a></td><td>共<z:value-of select="count(/i/gift)"/>条记录</td></tr></z:if>`;
+/** 导航：在线人数 */
+const XML_NAV_ROOM = `<z:if test="/i/room"><tr><td><a href="#room">在线人数</a></td><td>共<z:value-of select="count(/i/room)"/>次变化</td></tr></z:if>`;
+/** 导航：贡献榜 */
+const XML_NAV_RANK = `<z:if test="/i/rank"><tr><td><a href="#rank">贡献榜前 3</a></td><td>共<z:value-of select="count(/i/rank)"/>次变化</td></tr></z:if>`;
+/** 导航：PK */
+const XML_NAV_PK = `<z:if test="/i/pk"><tr><td><a href="#pk">PK</a></td><td>共<z:value-of select="count(/i/pk)"/>条记录</td></tr></z:if>`;
+/** 弹幕段（常驻）：关掉导航表 + 弹幕表 */
+const XML_BODY_D = `</table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th><th>出现时间</th><th>用户ID</th><th>弹幕</th><th>等级</th><th>粉丝团</th><th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="substring-before(@p,',')"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td><td><z:value-of select="@p"/></td></tr></z:for-each></table></div>`;
+/** 段落：上船 */
+const XML_SEC_GUARD = `<z:if test="/i/guard"><h2 id="guard">舰长购买</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>舰长等级</th><th>购买数量</th><th>出现时间</th></tr><z:for-each select="/i/guard"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@level"/></td><td><z:value-of select="@count"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
+/** 段落：SC */
+const XML_SEC_SC = `<z:if test="/i/sc"><h2 id="sc">SuperChat 醒目留言</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>内容</th><th>显示时长</th><th>价格</th><th>出现时间</th></tr><z:for-each select="/i/sc"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td><td><z:value-of select="@time"/></td><td><z:value-of select="@price"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
+/** 段落：礼物 */
+const XML_SEC_GIFT = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><z:if test="$hasAv"><th>头像</th></z:if><th>用户名</th><th>用户ID</th><z:if test="$hasGi"><th>图标</th></z:if><th>礼物名</th><th>礼物数量</th><th>出现时间</th><th>等级</th><th>粉丝团</th></tr><z:for-each select="/i/gift"><tr><z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><z:if test="$hasGi"><td><z:variable name="gu" select="key('giById',concat(@giftid,'|',@giftname))/@u"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td></tr></z:for-each></table></div></z:if>`;
+/** 段落：在线人数 */
+const XML_SEC_ROOM = `<z:if test="/i/room"><h2 id="room">在线人数</h2><div><details><z:if test="count(/i/room) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/room)"/> 次，只记人数变化）</summary><table><tr><th>变化时间</th><th>在线人数</th></tr><z:for-each select="/i/room"><tr><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@online"/></td></tr></z:for-each></table></details></div></z:if>`;
+/** 段落：贡献榜 */
+const XML_SEC_RANK = `<z:if test="/i/rank"><h2 id="rank">贡献榜前 3</h2><div><details><z:if test="count(/i/rank) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/rank)"/> 次，成员、名次或贡献值有变化才写入，末行即当前榜）</summary><table><tr><th>变化时间</th><th>第 1 名</th><th>第 2 名</th><th>第 3 名</th></tr><z:for-each select="/i/rank"><tr><z:if test="position() = last()"><z:attribute name="class">cur</z:attribute></z:if><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><z:variable name="u1" select="u[1]"/><z:variable name="u2" select="u[2]"/><z:variable name="u3" select="u[3]"/><td><z:if test="\$u1"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template><z:if test="string(\$u1/@score)"><br/><small style="color:#666;font-size:11px"><z:value-of select="\$u1/@score"/></small></z:if></z:if></td><td><z:if test="\$u2"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template><z:if test="string(\$u2/@score)"><br/><small style="color:#666;font-size:11px"><z:value-of select="\$u2/@score"/></small></z:if></z:if></td><td><z:if test="\$u3"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template><z:if test="string(\$u3/@score)"><br/><small style="color:#666;font-size:11px"><z:value-of select="\$u3/@score"/></small></z:if></z:if></td></tr></z:for-each></table></details></div></z:if>`;
+/** 段落：PK */
+const XML_SEC_PK = `<z:if test="/i/pk"><h2 id="pk">PK分数</h2><z:for-each select="/i/pk[generate-id()=generate-id(key('pkByBattle',string(@battle_id))[1])]"><z:variable name="pkRows" select="key('pkByBattle',string(@battle_id))"/><z:variable name="pkBid" select="string(@battle_id)"/><z:variable name="pkMeta" select="key('pkbByBattle',$pkBid)"/><z:variable name="pkFin" select="key('pkfByBattle',$pkBid)"/><z:variable name="hasTeam" select="$pkRows/player/@team_rank"/><details><summary><z:if test="@battle_id"><z:attribute name="title">battle_id <z:value-of select="@battle_id"/></z:attribute></z:if>PK 场次 <z:value-of select="position()"/><z:if test="not(@battle_id)"><z:text>（未识别场次：缺 battle_id，按时间顺序合并显示）</z:text></z:if><z:if test="$pkMeta/@ts"><z:text> · 开始 </z:text><z:call-template name="fmtTs"><z:with-param name="ts" select="$pkMeta/@ts"/></z:call-template></z:if><z:if test="$pkMeta/@dur"><z:text> · 时长 </z:text><z:value-of select="$pkMeta/@dur"/><z:text> 秒</z:text></z:if><z:if test="$pkFin/player[@result]"><z:text> · </z:text><z:for-each select="$pkFin/player[@result]"><z:if test="position() &gt; 1"><z:text>，</z:text></z:if><z:choose><z:when test="string(@nick)"><z:value-of select="@nick"/></z:when><z:otherwise><z:value-of select="@uid"/></z:otherwise></z:choose><z:choose><z:when test="@result = 1"><z:text> 胜</z:text></z:when><z:when test="@result = 2"><z:text> 负</z:text></z:when><z:otherwise><z:text> 平</z:text></z:otherwise></z:choose></z:for-each></z:if></summary><div><table><tr><th>PK时间</th><th>主播</th><th>主播ID</th><th>分数</th><th>排名</th><z:if test="$hasTeam"><th>团队分数</th><th>团队排名</th></z:if></tr><z:for-each select="$pkRows"><z:for-each select="player"><tr><td><z:if test="position()=1"><z:call-template name="fmtTs"><z:with-param name="ts" select="../@ts"/></z:call-template></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@score"/></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:value-of select="@team_score"/></td><td><z:value-of select="@team_rank"/></td></z:if></tr></z:for-each></z:for-each><z:if test="$pkFin/player[@score]"><z:for-each select="$pkFin/player"><tr><td><z:if test="position()=1"><z:text>结束</z:text></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@score"/></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:value-of select="@team_score"/></td><td><z:value-of select="@team_rank"/></td></z:if></tr></z:for-each></z:if></table></div></details></z:for-each></z:if>`;
+/** 主模板收尾 */
+const XML_MAIN_CLOSE = `</html></z:template>`;
+/** 具名模板 fmtTs：唯一的秒数→`HH:MM:SS.mmm` 实现（弹幕段也用，故恒在） */
+const XML_FMTTS = `<z:template name="fmtTs"><z:param name="ts"/><z:value-of select="format-number(floor($ts div 3600),'00')"/><z:text>:</z:text><z:value-of select="format-number(floor(($ts mod 3600) div 60),'00')"/><z:text>:</z:text><z:value-of select="format-number($ts mod 60,'00.000')"/></z:template>`;
+/** 具名模板 rankAvatar */
+const XML_RANK_AVATAR = `<z:template name="rankAvatar"><z:param name="uid"/><z:param name="nick"/><z:variable name="ra" select="key('rankUser',concat($uid,'|',$nick))/@a"/><z:if test="string($ra)"><z:choose><z:when test="starts-with($ra,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}"/></z:when><z:when test="starts-with($ra,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$ra}.jpeg"/></z:otherwise></z:choose></z:if></z:template>`;
+/** 具名模板 pkPlayer */
+const XML_PK_PLAYER = `<z:template name="pkPlayer"><z:param name="bid"/><z:param name="uid"/><z:variable name="p1" select="key('pkbByBattle',$bid)/player[@uid=$uid]"/><z:variable name="p2" select="key('pkfByBattle',$bid)/player[@uid=$uid]"/><z:variable name="av"><z:choose><z:when test="string($p1/@a)"><z:value-of select="$p1/@a"/></z:when><z:otherwise><z:value-of select="$p2/@a"/></z:otherwise></z:choose></z:variable><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if><z:variable name="n1" select="$p1/@nick"/><z:variable name="n2" select="$p2/@nick"/><z:variable name="n3" select="/i/pk_users/user[@uid=$uid]/@nick"/><z:choose><z:when test="string($n1)"><z:value-of select="$n1"/></z:when><z:when test="string($n2)"><z:value-of select="$n2"/></z:when><z:when test="string($n3)"><z:value-of select="$n3"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
+/** 具名模板 rankNick */
+const XML_RANK_NICK = `<z:template name="rankNick"><z:param name="uid"/><z:param name="nick"/><z:variable name="n" select="key('rankUser',concat($uid,'|',$nick))/@nick"/><z:choose><z:when test="string($n)"><z:value-of select="$n"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
+/**
+ * 样式表与 `<RecorderXmlStyle>` 收尾。
+ *
+ * ⚠️ 末尾这个 `\n` 不能删：头部与随后的数据是两次独立写入（首写 `header + content`、
+ * 之后 `appendFile`），而 `XMLBuilder.build()` 的输出**开头不带换行**。少了它，第一条
+ * 数据（常见是 `<gi>` / `<ui>` 声明）就会贴成 `</RecorderXmlStyle><gi …>`，
+ * 后续每批都从同一行接下去，整份 XML 只有头部那一段有缩进。
+ */
+const XML_TAIL = `</z:stylesheet></RecorderXmlStyle>\n`;
+
+/** 可裁剪的段。弹幕段（`<d>`）不在此列 —— 它是这个文件的主题，恒渲染。 */
+export type XmlSection = "guard" | "sc" | "gift" | "room" | "rank" | "pk";
+
+/** 全量顺序。不传 `sections` 时用它，输出与 2026-11-05 之前的单一常量逐字节相同。 */
+export const ALL_XML_SECTIONS: readonly XmlSection[] = [
+  "guard",
+  "sc",
+  "gift",
+  "room",
+  "rank",
+  "pk",
+];
+
+interface SectionNeeds {
+  /** 弹幕段恒在，fmtTs 因此恒在；其余具名模板/键/变量按段依赖 */
+  gift: boolean;
+  room: boolean;
+  rank: boolean;
+  pk: boolean;
+}
+
+/**
+ * 按段拼出内嵌样式表。
+ *
+ * 裁剪的判据是「该节点在此配置下**可证明永不写入**」，不是「本场没出现」：
+ * 头部在第一条消息之前就落盘，用户中途打开文件时后续数据仍要能渲染。
+ * 因此调用方必须按录制开关（savePk / saveRoomStats / saveRoomRank / saveGiftDanma / saveSCDanma）
+ * 与平台能力（如抖音无 `<guard>` 消息路径）推导，而不是按数据。
+ *
+ * ⚠️ 三条「必须同生共死」的依赖，违反任何一条都是 XSLT **编译期硬失败**（浏览器直接报错，不是静默降级）：
+ * - `fmtTs` ← 弹幕段（恒在），故此处无条件输出
+ * - `rankAvatar` / `rankNick` ← rank；`pkPlayer` ← pk；`giById` / `giftAvatarByUser` / `$hasAv` / `$hasGi` ← gift
+ * - `expandLimit` ← room ∪ rank
+ * 新增一种节点/段落时，type、本函数、以及调用方的 mask 三处要一起改。
+ */
+export function buildXmlHeader(sections: readonly XmlSection[] = ALL_XML_SECTIONS): string {
+  const on = new Set(sections);
+  const needs: SectionNeeds = {
+    gift: on.has("gift"),
+    room: on.has("room"),
+    rank: on.has("rank"),
+    pk: on.has("pk"),
+  };
+  return [
+    XML_HEAD,
+    needs.room || needs.rank ? XML_VAR_EXPAND : "",
+    needs.pk ? XML_KEY_PK : "",
+    needs.gift ? XML_KEY_GIFT : "",
+    needs.rank ? XML_KEY_RANK : "",
+    XML_TPL_OPEN,
+    needs.gift ? XML_VAR_AV + XML_VAR_GI : "",
+    XML_SKELETON,
+    on.has("guard") ? XML_NAV_GUARD : "",
+    on.has("sc") ? XML_NAV_SC : "",
+    needs.gift ? XML_NAV_GIFT : "",
+    needs.room ? XML_NAV_ROOM : "",
+    needs.rank ? XML_NAV_RANK : "",
+    needs.pk ? XML_NAV_PK : "",
+    XML_BODY_D,
+    on.has("guard") ? XML_SEC_GUARD : "",
+    on.has("sc") ? XML_SEC_SC : "",
+    needs.gift ? XML_SEC_GIFT : "",
+    needs.room ? XML_SEC_ROOM : "",
+    needs.rank ? XML_SEC_RANK : "",
+    needs.pk ? XML_SEC_PK : "",
+    XML_MAIN_CLOSE,
+    XML_FMTTS,
+    needs.rank ? XML_RANK_AVATAR : "",
+    needs.pk ? XML_PK_PLAYER : "",
+    needs.rank ? XML_RANK_NICK : "",
+    XML_TAIL,
+  ].join("");
+}
+
+/**
+ * 把录制器的开关映射成段列表。**顺序固定**（与 `ALL_XML_SECTIONS` 一致），便于测试比对。
+ *
+ * 语义是「排除」而不是「包含」：只有显式写 `false` 的段会被裁掉，缺省一律保留。
+ * 这样漏传的方向是安全的（回落到全量头部，只是多几 KB），而不会出现
+ * 「某个平台产出了 `<pk>` 但头部没渲染」这种数据在、看不见的结果。
+ *
+ * 每个平台能产出哪些节点不一样：抖音/斗鱼/虎牙没有 `<guard>`（舰长）消息路径，
+ * B站/斗鱼/虎牙没有 `<room>`/`<rank>`/`<pk>`（只在 DouYinRecorder 里订阅）。
+ */
+export function pickXmlSections(flags: Partial<Record<XmlSection, boolean>>): XmlSection[] {
+  return ALL_XML_SECTIONS.filter((section) => flags[section] !== false);
+}
+
 const DANMA_STATS_INTERVAL = 10;
 
 /** 礼物图标表的一行。键的构成见 {@link giftIconKey}。 */
@@ -94,7 +274,7 @@ interface RankUserEntry {
  * 这是降级不是等价：空 id 的产物在该礼物名上失去同名区分能力（同名不同 id 共用首见图）。
  * 实测 4 份产物 0 命中 —— 抖音正常都下发该字段，此路只在字段缺失时兜底。
  *
- * ⚠️ XSL 侧用 `concat(@i,'|',@n)` 复现同一个键（见 `XML_FILE_HEADER` 的 `giById`），
+ * ⚠️ XSL 侧用 `concat(@i,'|',@n)` 复现同一个键（见 `XML_KEY_GIFT` 的 `giById`），
  * 两侧必须同步改；只改一侧时 `key()` 返回空集，图标会**静默全部消失**，不报错。
  */
 const giftIconKey = (giftId: string, name: string) => `${giftId}|${name}`;
@@ -152,32 +332,17 @@ export interface XmlStreamController {
   /** 设计上来说，外部程序不应该能直接修改 data 上的东西 */
   readonly data: XmlStreamData;
   addMessage: (message: Message) => void;
-  /**
-   * 登记 PK 选手的真实昵称，写入录制结束时追加到 XML 末尾的映射表。
-   *
-   * **这张映射表是 PK 昵称的唯一权威来源**：`<player>` 节点只输出 `@uid`、不含昵称
-   * （PK 分数消息本身也不带昵称），而 XML 单向追加、无法回改，所以 XSL 渲染时统一
-   * 查这张表翻译（查不到才退回显示 uid）。
-   *
-   * 调用方：录制器在拿到 **battle 来源**（`linkMicBattle` / `linkMicBattleFinish` 的
-   * `userInfos`）的昵称时调用（见 `DouYinRecorder` 的 `warmPkNicknamesFromUserInfos`）。
-   * `addMessage` 不做任何隐式登记。
-   *
-   * ⚠️ `hasCompleted` 之后调用一律返回 0（flush 的收尾已完成、文件已闭合，无法再改）。
-   * 这类「迟到昵称」由后处理兜底：`flush` 会把仍缺昵称的 uid 写成待补清单，
-   * 由 `pk_nickname_backfill` 在文件闭合后补齐。
-   *
-   * @returns 该昵称是否是新信息（已登记过相同昵称返回 0）
-   */
-  registerPkNickname: (uid: string, nickname: string) => number;
   setMeta: (meta: Partial<XmlStreamData["meta"]>) => Promise<void>;
   flush: () => Promise<void>;
   getStats: () => XmlStreamStats;
 }
 
-export function createRecordExtraDataController(savePath: string): XmlStreamController {
+export function createRecordExtraDataController(
+  savePath: string,
+  sections: readonly XmlSection[] = ALL_XML_SECTIONS,
+): XmlStreamController {
   const data: XmlStreamData = {
-    header: XML_FILE_HEADER,
+    header: buildXmlHeader(sections),
     meta: {
       recordStartTimestamp: Date.now(),
     },
@@ -215,26 +380,6 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
     };
   };
   /**
-   * 本场 PK 出现过的选手：uid -> 昵称。
-   *
-   * 抖音的 PK 分数消息（`userScores`）不带昵称，昵称要靠 battle 消息或接口另行获取，
-   * 而这两者都不保证早于分数消息到达 —— 于是 `<player nick>` 里会留下 uid 占位值。
-   *
-   * 由于 XML 是单向追加（`appendFile`），已落盘的 uid 占位无法回改。这里改为在录制
-   * 结束、闭合标签之前**追加一张映射表**，由 XSL 在渲染时翻译：
-   * 纯追加、不触碰已写内容，因此崩溃中断最多丢失表尾，不会损坏原有数据。
-   */
-  const pkUserNicknames = new Map<string, string>();
-  /**
-   * 本场出现过的 PK 选手 uid（含尚未拿到昵称的）。
-   *
-   * 昵称在录制期不再即时查询：`flush` 收尾时把仍缺昵称的 uid 写成
-   * `<!--pk_pending ...-->` 注释（`</i>` 之后），由 `pk_nickname_backfill` 在文件
-   * 闭合后按 uid 反查接口补齐 —— 查询不占录制收尾的关键路径，也不再有丢条窗口。
-   */
-  const pkUidsSeen = new Set<string>();
-
-  /**
    * 礼物图标首见表：`giftIconKey(giftId, 礼物名)` -> 表项。
    *
    * 一条礼物消息约 145 字符的图标/头像地址，而全场礼物往往只有几十种，
@@ -242,8 +387,8 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
    * 故改为「某对 (giftId, 礼物名) 第一次出现时插入一行 `<gi>` 声明」，XSL 用 `key()` 查回。
    * 键为什么不是 giftId 单独一个，见 `giftIconKey`。
    *
-   * 与 `<pk_users>` 不同，声明是**就地**写的而非集中到末尾：体积相同，但崩溃中断时
-   * 已写部分不会丢，流式解析也不需要读完整文件。
+   * 声明是**就地**写的而非集中到末尾：体积相同，但崩溃中断时已写部分不会丢，
+   * 流式解析也不需要读完整文件。
    */
   const giftIcons = new Map<string, GiftIconEntry>();
   /** 用户头像首见表：`avatarKey(uid, 昵称)` -> 相对路径。键为什么不是 uid 单独一个，见 `avatarKey`。
@@ -269,9 +414,11 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
   };
 
   const trackInteractedUser = (message: Message) => {
-    // PK 分数、在线人数、贡献榜都不是「用户发言」，消息体里没有 sender
+    // PK 分数/开局/结局、在线人数、贡献榜都不是「用户发言」，消息体里没有 sender
     if (
       message.type === "pk_score" ||
+      message.type === "pk_battle" ||
+      message.type === "pk_finish" ||
       message.type === "room_stats" ||
       message.type === "room_rank"
     )
@@ -392,31 +539,10 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
     } else if (message.type === "guard") {
       guardNum += 1;
     }
-    // PK 分数的选手昵称**不在这里登记**：消息体只带 uid / 分数，
-    // 昵称一律由录制器在拿到后调用 `registerPkNickname` 显式登记
-    // （来源：battle 消息 / 接口查询 / 昵称缓存命中）。
-    // 但这里要记下「本场出现过哪些 uid」，供 flush 前补齐昵称用。
-    if (message.type === "pk_score") {
-      for (const player of message.players ?? []) {
-        if (player?.uid) pkUidsSeen.add(player.uid);
-      }
-    }
+    // PK 昵称不在这里登记：它随 `<pkb>` / `<pkf>` 就地写入（消息自带昵称），
+    // XSL 按 battle_id 反查；`<pk>` 快照只带 uid，不参与昵称。
     trackInteractedUser(message);
     data.pendingMessages.push(message);
-  };
-
-  /**
-   * 登记一个 PK 选手的真实昵称（幂等）。
-   *
-   * 由录制器在拿到昵称后调用，`flush` 统一追加为 XML 末尾的映射表。
-   * **这是 PK 昵称的唯一权威来源** —— XML 单向追加、无法回改，
-   * XSL 渲染时统一查这张表翻译。
-   */
-  const registerPkNickname: XmlStreamController["registerPkNickname"] = (uid, nickname) => {
-    if (hasCompleted || !uid || !nickname) return 0;
-    const previous = pkUserNicknames.get(uid);
-    pkUserNicknames.set(uid, nickname);
-    return previous === nickname ? 0 : 1;
   };
 
   const setMeta: XmlStreamController["setMeta"] = async (meta) => {
@@ -453,45 +579,17 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
       }
     }
 
-    // 收尾阶段**不再同步查昵称**。早期实现会在这里等录制器批量反查接口（最多 1.5s），
-    // 代价是 `addMessage` 首行的 `if (hasCompleted) return` 把这一窗口内的消息全部丢弃，
-    // 且每段都要付一次。现在只把仍缺昵称的 uid 记成待补清单，由
-    // `pk_nickname_backfill` 在文件闭合后补 —— 关键路径零等待、零丢条。
-    // ⚠️ 必须在下方 `pkUserNicknames.clear()` 之前算出来。
-    const pendingNicknameUids = [...pkUidsSeen].filter((uid) => !pkUserNicknames.has(uid));
-
-    // 映射表必须在闭合标签之前追加，且是纯追加 —— 不修改任何已落盘内容。
-    // ⚠️ 与闭合标签**各自独立 try**：映射表写入失败绝不能阻止 `</i>` 落盘，
-    // 否则整份 XML 缺闭合标签、XSL 预览全废（且 hasCompleted 已置位、无法重试）。
-    try {
-      await appendToXmlFile(savePath, buildPkUserMapXml(pkUserNicknames));
-    } catch (error) {
-      console.error("PK 昵称映射表写入失败:", error);
-    }
-
+    // 收尾只写闭合标签。PK 昵称不再需要"事后补写"：它随 `<pkb>` / `<pkf>` 在录制过程中
+    // 就落盘了（就地写，崩溃中断时已写的部分也在），因此这里既不查接口也不追加映射表。
     try {
       await appendToXmlFile(savePath, "</i>");
     } catch (error) {
       console.error("XML 闭合标签写入失败:", error);
     }
 
-    // 待补清单必须写在 `</i>` **之后**：注释节点不会被 XSLT 内建模板输出（换成元素节点
-    // 如 `<pk_pending><uid>1</uid></pk_pending>` 会把文本原样渲染到页面上），且根元素
-    // 之后允许出现注释（XML Misc）⇒ 文件仍是合法 XML。放末尾也让后处理只读尾部字节
-    // 就能判断「这份文件还有没有活干」。
-    if (pendingNicknameUids.length > 0) {
-      try {
-        await appendToXmlFile(savePath, buildPkPendingComment(pendingNicknameUids));
-      } catch (error) {
-        console.error("PK 昵称待补清单写入失败:", error);
-      }
-    }
-
     // 清理内存
     data.pendingMessages = [];
     interactedUsers.clear();
-    pkUserNicknames.clear();
-    pkUidsSeen.clear();
     giftIcons.clear();
     userAvatars.clear();
     // 同类首见表，与上面两张一起清。漏掉本身没有后果（`hasCompleted` 已置位、controller
@@ -508,7 +606,6 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
   return {
     data,
     addMessage,
-    registerPkNickname,
     setMeta,
     flush,
     getStats,
@@ -529,6 +626,94 @@ export function createRecordExtraDataController(savePath: string): XmlStreamCont
  * 头像是就地写在「该 (uid, 昵称) 首个带头像的礼物」的 `@a` 上。
  * 调用方须在写盘成功后把返回的 `new*` 合并进传入的表，否则写盘失败重试时会漏掉声明。
  */
+/** PK 节点的阶段权重：同一场内先开局、再快照、最后收尾 */
+const PK_TAG_ORDER = { pkb: 0, pk: 1, pkf: 2 } as const;
+
+type PkTag = keyof typeof PK_TAG_ORDER;
+
+interface PkXmlEntry {
+  tag: PkTag;
+  node: Record<string, unknown>;
+}
+
+/**
+ * 把 PK 三类节点排成 `pkb → pk… → pkf` 的连续文本（每场一段，场次按时间先后）。
+ *
+ * **为什么不交给 XMLBuilder 一次构建**：它按键名分组输出，同一个键下的节点必然连在一起，
+ * 于是无论怎么组织 `fragment`，都会变成「所有 `<pk>` 在前、所有 `<pkb>`/`<pkf>` 在后」
+ * （实测 597 条快照后面才跟着 4 个开局、4 个收尾）。所以这里按场次排序后**分段构建再拼接**。
+ *
+ * 三条排序规则：
+ * 1. **按 `battle_id` 成场**：一个 `battle_id` 就是一场 PK 的全部节点。
+ *    缺 `battle_id` 的快照无法归属（录制中途接入时可能整场没有开局消息），各自成组、
+ *    按自己的 `@ts` 落到时间线上 —— 宁可交错，也不要把它们错误地并进相邻场次。
+ * 2. **组内不按 ts 统一排序**：收尾消息的 `ts` 可能早于最后一条快照（实测差 0.4 s），
+ *    按 ts 排会让 `<pkf>` 插进快照中间。所以先按阶段（pkb < pk < pkf），同一阶段内再按 ts。
+ * 3. **组间用开局时刻排序**：没有开局时退到组内最早一条，保证多场之间仍按时间排列。
+ *
+ * 每段仍由 XMLBuilder 构建（而不是手拼字符串），转义规则与其余节点完全一致。
+ */
+function buildPkSection(
+  builder: XMLBuilder,
+  scores: Record<string, unknown>[],
+  battles: Record<string, unknown>[],
+  finishes: Record<string, unknown>[],
+): string {
+  if (scores.length === 0 && battles.length === 0 && finishes.length === 0) return "";
+
+  const entries: PkXmlEntry[] = [
+    ...battles.map((node) => ({ tag: "pkb" as const, node })),
+    ...scores.map((node) => ({ tag: "pk" as const, node })),
+    ...finishes.map((node) => ({ tag: "pkf" as const, node })),
+  ];
+
+  const tsOf = (entry: PkXmlEntry): number => Number(entry.node["@@ts"]) || 0;
+  const battleIdOf = (entry: PkXmlEntry): string => {
+    const value = entry.node["@@battle_id"];
+    return value === undefined ? "" : String(value);
+  };
+
+  const groups = new Map<string, PkXmlEntry[]>();
+  let orphanSeq = 0;
+  for (const entry of entries) {
+    const battleId = battleIdOf(entry);
+    // 无 `battle_id` 的节点各自成组：用序号做键，避免把不同场次的快照并到一起
+    const key = battleId || `__unassigned_${orphanSeq++}`;
+    const list = groups.get(key);
+    if (list) list.push(entry);
+    else groups.set(key, [entry]);
+  }
+
+  const ordered = [...groups.values()]
+    .map((list) => {
+      const sorted = [...list].sort(
+        (a, b) => PK_TAG_ORDER[a.tag] - PK_TAG_ORDER[b.tag] || tsOf(a) - tsOf(b),
+      );
+      const firstBattle = sorted.find((entry) => entry.tag === "pkb");
+      // 用 reduce 而不是 Math.min(...)：单场快照可达数千条，展开成实参会撞调用栈上限
+      const at = firstBattle
+        ? tsOf(firstBattle)
+        : sorted.reduce((min, entry) => Math.min(min, tsOf(entry)), Number.POSITIVE_INFINITY);
+      return { at, sorted };
+    })
+    .sort((a, b) => a.at - b.at);
+
+  let xml = "";
+  for (const group of ordered) {
+    // 连续同标签合并成一次 build：产出格式（换行、缩进）与整段构建逐字一致
+    for (let i = 0; i < group.sorted.length; ) {
+      const tag = group.sorted[i].tag;
+      const run: Record<string, unknown>[] = [];
+      while (i < group.sorted.length && group.sorted[i].tag === tag) {
+        run.push(group.sorted[i].node);
+        i += 1;
+      }
+      xml += builder.build({ [tag]: run });
+    }
+  }
+  return xml;
+}
+
 function generateXmlContent(
   metadata: XmlStreamData["meta"],
   messages: Message[],
@@ -622,7 +807,7 @@ function generateXmlContent(
       // `<ui i="" p=""></ui>` 骨架再写一遍（约 39 B/行），而 uid 在这条礼物上本来就有。
       // 实测 2175 条礼物 / 1791 个用户，建表反而比逐条多占 9.9 KB、比就地写多占 49 KB。
       const userKey = uid ? avatarKey(uid, userName) : "";
-      // XSL 用 `key('giftAvatarByUser',concat(@uid,'|',@user))[1]` 反查首见，见 `XML_FILE_HEADER`。
+      // XSL 用 `key('giftAvatarByUser',concat(@uid,'|',@user))[1]` 反查首见，见 `XML_KEY_GIFT` 与 `XML_SEC_GIFT`。
       let avatar = "";
       if (
         userKey &&
@@ -713,6 +898,58 @@ function generateXmlContent(
       };
     });
 
+  // PK 开局/收尾：每场各一条，**就地**写（与 `<gi>` 同一策略 —— 崩溃中断时已写的部分不丢）。
+  // 昵称、头像、胜负都挂在这里，而不是挂到 `<pk>` 快照上：快照每场 150+ 条，
+  // 逐条重复 uid/battle_id 已经占掉 pk 段近一半字节（实测），再加昵称会翻倍。
+  // XSL 用 battle_id 作 key 反查，因此两者都带 `@battle_id`。
+  const pkBattleNodes = messages
+    .filter((item) => item.type === "pk_battle")
+    .map((ele) => {
+      const progress = Math.max((ele.timestamp - metadata.recordStartTimestamp) / 1000, 0);
+      return {
+        ...(ele.battleId ? { "@@battle_id": ele.battleId } : {}),
+        "@@ts": progress,
+        ...(ele.startTimeMs ? { "@@start": ele.startTimeMs } : {}),
+        ...(ele.duration ? { "@@dur": ele.duration } : {}),
+        ...(ele.initiatorId ? { "@@init": ele.initiatorId } : {}),
+        ...(typeof ele.battleType === "number" ? { "@@type": String(ele.battleType) } : {}),
+        player: ele.players.map((p) => ({
+          "@@uid": p.uid,
+          // 昵称/头像缺省时整个属性省掉（与 `<u>`、`<player @team_*>` 一致），XSL 退回显示 uid
+          ...(p.nick ? { "@@nick": p.nick } : {}),
+          ...(p.avatarUri ? { "@@a": p.avatarUri } : {}),
+        })),
+      };
+    });
+
+  const pkFinishNodes = messages
+    .filter((item) => item.type === "pk_finish")
+    .map((ele) => {
+      const progress = Math.max((ele.timestamp - metadata.recordStartTimestamp) / 1000, 0);
+      return {
+        ...(ele.battleId ? { "@@battle_id": ele.battleId } : {}),
+        "@@ts": progress,
+        // 结束时刻用服务端 createTime（`ele.timestamp` 已按 useServerTimestamp 归一），
+        // 不再写一遍 `timestamp`：`ts` 已给出相对秒，绝对时刻只在这里出现一次。
+        "@@end": String(ele.timestamp),
+        ...(typeof ele.endReason === "number" ? { "@@reason": String(ele.endReason) } : {}),
+        ...(ele.cutShortWin === true ? { "@@cut": "1" } : {}),
+        player: ele.players.map((p) => ({
+          "@@uid": p.uid,
+          ...(p.nick ? { "@@nick": p.nick } : {}),
+          ...(p.avatarUri ? { "@@a": p.avatarUri } : {}),
+          ...(typeof p.result === "number" ? { "@@result": String(p.result) } : {}),
+          ...(p.teamId ? { "@@team": p.teamId } : {}),
+          // 终局分数：属性名与 `<pk>` 快照一致（score/rank/team_score/team_rank），
+          // 这样 XSL 的结束行能复用同一套取值。缺失时不写属性，而不是写空串。
+          ...(p.score ? { "@@score": p.score } : {}),
+          ...(p.rank ? { "@@rank": p.rank } : {}),
+          ...(p.teamScore ? { "@@team_score": p.teamScore } : {}),
+          ...(p.teamRank ? { "@@team_rank": p.teamRank } : {}),
+        })),
+      };
+    });
+
   // 在线人数：**只保留值发生变化的那一条**（其余丢弃，不进 XML）。
   // 首个采样点总是写（lastOnline 为 null 时任何值都算变化），作为曲线起点。
   const roomStats: Array<{ "@@ts": number; "@@online": string }> = [];
@@ -725,13 +962,15 @@ function generateXmlContent(
     newLastOnline = ele.online;
   }
 
-  // 贡献榜：**只写「与上次记录不一致」的那一次** —— 判定是整条保序 `(uid, 昵称)` 序列，
-  // 所以换人、名次变动（含轮转、换回）、同一 uid 改名都算「不一致」，不需要逐种枚举。
+  // 贡献榜：**只写「与上次记录不一致」的那一次** —— 判定是整条保序 `(uid, 昵称, 贡献值)` 序列，
+  // 所以换人、名次变动（含轮转、换回）、同一 uid 改名、榜上某人涨分都算「不一致」。
+  // 把贡献值并进键是刻意的：XSL 每行都显示该快照时刻的数值，若只在名单变化时才写，
+  // 末行会长期停在几分钟前的旧金额 —— 那比不显示更糟。代价是「涨分但名次不变」也会多一行。
   // 键必须保序（见控制器 `lastRank`）：排序后轮转会被判成没变。
   // 同内容重推（服务端按 ~1.4 s 节拍广播）在这里被吃光；首个快照总是写（lastRank 为 null）。
   const rankSnapshots: Array<{
     "@@ts": number;
-    u: Array<{ "@@uid": string; "@@nick"?: string }>;
+    u: Array<{ "@@uid": string; "@@nick"?: string; "@@score"?: string }>;
   }> = [];
   const newRankUsers = new Map<string, RankUserEntry>();
   let newLastRank = lastRank;
@@ -739,7 +978,8 @@ function generateXmlContent(
     if (ele.type !== "room_rank") continue;
     // 用 JSON 而不是 `join("|")`：昵称是用户可控的，`|` 既可能出现在昵称里、
     // 又是 `avatarKey` 的内部隔符，拼串会造出「不同快照 = 同一键」的假相等。
-    const key = JSON.stringify(ele.users.map((user) => [user.uid, user.nick]));
+    // 贡献值同样并入键：缺值统一成空串，避免 undefined 在 JSON 里变成 null 而制造两种键。
+    const key = JSON.stringify(ele.users.map((user) => [user.uid, user.nick, user.score ?? ""]));
     if (key === newLastRank) continue;
     newLastRank = key;
     const progress = Math.max((ele.timestamp - metadata.recordStartTimestamp) / 1000, 0);
@@ -758,7 +998,12 @@ function generateXmlContent(
         }
         // ⚠️ `@nick` 是 XSL 侧 `rankUser` 键的组成部分（`concat(@uid,'|',@nick)`），
         // 删掉会让昵称全部退回 uid、头像全部消失 —— 与 `<gi @n>` 同一性质的活字段。
-        return { "@@uid": user.uid, ...(user.nick ? { "@@nick": user.nick } : {}) };
+        // `@score` 缺省时整个属性省掉：XSL 用 string(@score) 判空，写 "" 与不写等价但更占体积。
+        return {
+          "@@uid": user.uid,
+          ...(user.nick ? { "@@nick": user.nick } : {}),
+          ...(user.score ? { "@@score": user.score } : {}),
+        };
       }),
     });
   }
@@ -793,18 +1038,23 @@ function generateXmlContent(
     gift: gifts,
     sc: superChats,
     guard: guardGift,
-    pk: pkScores,
   });
+  // PK 三类节点**不进** `fragment`：要按「场次」穿插成 pkb → pk… → pkf，
+  // 而 XMLBuilder 只能按键名分组输出（同一个键下的节点必然连成一片）。
+  // 单独构建成字符串再拼接，顺序逻辑见 `buildPkSection`。
+  const pkSection = buildPkSection(builder, pkScores, pkBattleNodes, pkFinishNodes);
+  // room/rank 必须排在 PK 段之后：单独构建尾部再拼接（空对象 build 出空串）。
+  const tail: Record<string, unknown> = {};
   // 空数组会让 XMLBuilder 写出空的 <room/>，显式只在有采样点时挂上去
   if (roomStats.length > 0) {
-    fragment.room = roomStats;
+    tail.room = roomStats;
   }
   if (rankSnapshots.length > 0) {
-    fragment.rank = rankSnapshots;
+    tail.rank = rankSnapshots;
   }
 
   return {
-    xml: builder.build(fragment),
+    xml: builder.build(fragment) + pkSection + builder.build(tail),
     newGiftIcons,
     newUserAvatars,
     newLastOnline,

@@ -7,8 +7,6 @@ import {
   genRecordUUID,
   utils,
   createDownloader,
-  enqueuePkNicknameBackfill,
-  resolveXmlPathFromVideoPath,
 } from "@bililive-tools/manager";
 import type {
   Recorder,
@@ -32,22 +30,16 @@ import {
   type RawLogReporter,
 } from "./rawLog.js";
 import {
-  buildPkNicknameStoreKey,
-  getPkNicknameStore,
-  markPkNicknameSkipped,
-  routePkNicknameResult,
-  writePkNickname,
-} from "./pkNickname.js";
-import {
+  buildPkBattleMessage,
+  buildPkFinishMessage,
   buildPkScoreMessage,
   buildRoomRankMessage,
   buildRoomStatsMessage,
   pickGiftAssets,
 } from "./messages.js";
-import { resolveShortURL, parseUser, getUserNickname } from "./douyin_api.js";
+import { resolveShortURL, parseUser } from "./douyin_api.js";
 import {
   buildBattleKey,
-  collectPkNicknames,
   createPkChannelTracker,
   normalizeUserInfosKeys,
 } from "./pkNicknameCache.js";
@@ -333,49 +325,6 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     },
   );
 
-  /**
-   * 本「直播场次」的 PK 昵称状态。
-   *
-   * 按 `${channelId}#${liveId}` 隔离：跨场次不复用（昵称会随改名过期），同场次断线
-   * 重连复用（liveId 不变），多房间同时录制互不影响。详见 `PkNicknameStore`。
-   */
-  const pkStore = getPkNicknameStore(
-    buildPkNicknameStoreKey(this.channelId, this.liveInfo?.liveId),
-  );
-
-  /**
-   * 后处理用的单 uid 查询：**缓存优先**，其次接口。
-   *
-   * 缓存优先不只是省一次请求：`flush` 之后才到的 battle 昵称（文件已闭合、写不进本段）
-   * 也在缓存里，用它补写比接口值更权威，且能让迟到的权威值不至于永远丢掉。
-   *
-   * 返回 `null` 表示「本次没拿到」，后处理会把该 uid 留在待补清单里等下次；
-   * `not_found` 是结论（服务端确认查无此人），记进 `failed` 后不再重试。
-   */
-  const queryPkNicknameForBackfill = async (uid: string): Promise<string | null> => {
-    const cached = pkStore.cache.get(uid);
-    if (cached?.nickname) return cached.nickname;
-    if (pkStore.failed.has(uid)) return null;
-
-    const outcome: { nickname: string | null } = { nickname: null };
-    routePkNicknameResult(await getUserNickname(uid), {
-      onFound: (nickname) => {
-        writePkNickname(pkStore, uid, nickname, "api");
-        outcome.nickname = nickname;
-      },
-      onNotFound: () => {
-        markPkNicknameSkipped(
-          pkStore,
-          uid,
-          "查不到昵称（服务端确认不存在）。该 uid 可能是抖音内部 ID 而非抖音号，无法通过昵称接口查询。",
-        );
-      },
-      // 本次没拿到：不记账、不告警。待补清单在 XML 里，下次再补。
-      onUnavailable: () => {},
-    });
-    return outcome.nickname;
-  };
-
   const handleVideoCreated = async ({ filename, title, cover, rawFilename }) => {
     this.emit("videoFileCreated", { filename, cover, rawFilename });
 
@@ -398,17 +347,6 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   downloader.on("videoFileCreated", handleVideoCreated);
   downloader.on("videoFileCompleted", (data) => {
     this.emit("videoFileCompleted", data);
-    // PK 昵称补全：放在文件闭合**之后**（`flush` 已在 handleSegmentEnd 里 await 完）。
-    // `flush` 只把仍缺昵称的 uid 写成 `<!--pk_pending ...-->`，这里再按 uid 反查接口、
-    // 把结果插回 `</i>` 之前 —— 录制收尾的关键路径零等待，也不再丢等待窗口内的消息。
-    // 分段录制的每一段都会触发一次；没有待补清单的段是空操作（只读尾部 8KB）。
-    if (this.savePk !== false && typeof data?.filename === "string") {
-      void enqueuePkNicknameBackfill(resolveXmlPathFromVideoPath(data.filename), {
-        query: queryPkNicknameForBackfill,
-        // 日志直接进 `DebugLog` 通道（与上游一致：该通道无级别，落盘一律 info）。
-        onLog: (text) => this.emit("DebugLog", { type: "common", text }),
-      });
-    }
   });
   downloader.on("DebugLog", (data) => {
     this.emit("DebugLog", data);
@@ -429,9 +367,9 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     }
   >();
 
-  // 录制期间**不查昵称**：分数消息只把 uid 交给 controller 登记。补齐发生在文件闭合
-  // **之后**（`videoFileCompleted` → `enqueuePkNicknameBackfill`）——
-  // 「battle 覆盖全场」的场次因此完全不发请求，且查询不占录制收尾的关键路径。
+  // 录制期间**不查昵称接口**：PK 昵称与头像一律来自 battle 消息的 `user_infos`，
+  // 随 `<pkb>` / `<pkf>` 就地写进 XML（见 messages.ts 的 buildPkBattleMessage）。
+  // 实测 3 段录制里「分数快照所属场次」全部至少收到 battle 或 battleFinish 之一 ⇒ 无需兜底查询。
 
   // 礼物延迟处理时间(毫秒),可根据实际情况调整
   const GIFT_DELAY = 5000;
@@ -441,43 +379,19 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   });
 
   /**
-   * 昵称缓存的建立策略（同一场 PK 只建立一次，避免重复/无意义覆盖）：
+   * 场次去重：`<pkb>` 与 `<pkf>` **各用一个追踪器**。
    *
-   *   场景 1「全程观看」：battleId 相同，开始与结束属同一场 PK
-   *       => 仅用「PK 开始」写缓存；结束事件不再重复写。
-   *   场景 2「中途加入且等到结束」：未收到本场开始事件，收到了结束事件
-   *       => 用「PK 结束」写缓存（battle 来源，权威），不必依赖接口。
-   *   场景 3「中途加入未等到结束」：两条battle 事件都没收到
-   *       => 由分数消息登记 uid，文件闭合后由后处理反查接口补（见 `enqueuePkNicknameBackfill`）。
+   * ⛔ 绝不能共用：`createPkChannelTracker` 的 `accept` 是**跨来源**拦截的 ——
+   * battle 先把 key 记进 `handled`，之后 battleFinish 查同一个 key 直接返回 false。
+   * 共用会让「先收到 battle 的场次」永远写不出 `<pkf>`，而这是最常见的情形。
    *
-   * 场次判定：`battleId` 相同即视为同一场（单场 PK 的唯一标识）。
-   * 取不到 `battleId` 时**不做去重**（返回 null 直接放行）—— 重复写缓存无害，错误合并会丢昵称。
-   * ⚠️ 既不用 `channelId`（只表示同一次开播，多场 PK 共用同一个值），
-   * 也不用 uid 集合（连打同一批对手时集合也相同）—— 两者都有实测样本证明会误合并。
-   *
-   * 幂等性：
-   * - 同一场次重复的 battle / battleFinish 事件只生效第一次
-   *   （见 pkNicknameCache.ts 的 createPkChannelTracker）；
-   * - 跨来源允许 battle 覆盖 api（api 是兜底，昵称可能已过期）；
-   *   反向（api 覆盖 battle）被 `writePkNickname` 的优先级拒绝；
-   * - 同来源重复写入视为更新（last-write-wins，非"首次为准"）；
-   * - 只有 `writePkNickname` 实际写入成功时才登记映射表，保证缓存与映射表一致。
+   * 去重键只能取 `battleId`：结束消息实测成对到达（同 battleId/同 createTime、
+   * 内容逐字相同、只有 msgId 差 1.2e5），按 msgId 去重会写出两份 `<pkf>`。
+   * 取不到 battleId 时追踪器一律放行（`accept` 对 null key 返回 true），
+   * 此时宁可重复也不误合并 —— 场次归属本来就无从判定。
    */
-  const warmPkNicknamesFromUserInfos = (
-    userInfos: Record<string, { user?: { userId?: string; nickName?: string } }> | undefined,
-  ) => {
-    const ctrl = downloader.getExtraDataController();
-    for (const { uid, nickname } of collectPkNicknames(userInfos)) {
-      // battle 是最高优先级，正常情况下必然写入成功；仍判断返回值，
-      // 是为了让「缓存与映射表必须一致」这条不变量在所有来源上都成立。
-      if (!writePkNickname(pkStore, uid, nickname, "battle")) continue;
-      // 登记到 XML 末尾的映射表（昵称的唯一权威来源）
-      ctrl?.registerPkNickname(uid, nickname);
-    }
-  };
-
-  /** 场次去重：同一场 PK 只让首个事件生效（实现见 pkNicknameCache.ts） */
-  const pkChannelTracker = createPkChannelTracker();
+  const pkBattleTracker = createPkChannelTracker();
+  const pkFinishTracker = createPkChannelTracker();
 
   // 四路转储的开关只读一次，同时用于「写入器」与「全关汇总日志」：分两处各读一次，
   // 会出现「日志说没开、实际却在写文件」这种自相矛盾的排查现场。
@@ -512,32 +426,35 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     // 重排成真实 uid 键，消除 _pk_raw.jsonl 调试转储里的乱码（下游只读 values，不受影响）。
     msg.userInfos = normalizeUserInfosKeys(msg.userInfos);
     void appendPkRawLog(downloader.videoFilePath, "linkMicBattle", msg);
-    // 场景 1：同一场次若已由「结束事件」处理过，则不再用开始事件覆盖
-    // （中途接入时结束事件先到的情况极少见，但需保证幂等）
-    const key = buildBattleKey(msg.battleSettings);
-    if (pkChannelTracker.acceptBattle(key)) {
-      // 关闭 PK 时不能登记昵称：registerPkNickname 会直接写 XML 末尾的 <pk_users> 映射表
-      if (this.savePk !== false) warmPkNicknamesFromUserInfos(msg.userInfos);
-    }
+    if (this.savePk === false) return;
+    // 同一场次重复的开始事件只写一次（取不到 battleId 时追踪器放行）
+    if (!pkBattleTracker.acceptBattle(buildBattleKey(msg.battleSettings))) return;
+    const extraDataController = downloader.getExtraDataController();
+    if (!extraDataController) return;
+    const pkBattle = buildPkBattleMessage(msg, this.useServerTimestamp ?? true);
+    if (!pkBattle) return;
+    extraDataController.addMessage(pkBattle);
   });
 
   /**
-   * PK 结束消息。
+   * PK 结束消息 → `<pkf>`（结局、结束原因、每位选手的胜负与队伍）。
    *
-   * - 场景 1（本场已由开始事件建过缓存）=> 直接跳过，不重复写入；
-   * - 场景 2（中途接入，未收到本场开始事件）=> 用结束事件建立缓存，不调用接口；
-   * - 重复的结束事件做幂等处理：同一场次只生效一次。
+   * 与 `<pkb>` 各自独立去重：结束消息实测成对到达（同 battleId、内容逐字相同、
+   * 只有 msgId 不同），第二份必须丢掉，否则 XSL 里会出现「一场 PK 两个结果」。
+   *
+   * 中途接入（本段没收到开始事件）时这条是**唯一**的昵称来源，所以它也带昵称。
    */
   client.on("linkMicBattleFinish", (msg) => {
     // 同上：user_infos 键归一化为真实 uid，消除调试转储里的乱码。
     msg.userInfos = normalizeUserInfosKeys(msg.userInfos);
     void appendPkRawLog(downloader.videoFilePath, "linkMicBattleFinish", msg);
-    // 场景 1（本场已由开始事件建过缓存）或重复的结束事件 => 跳过，不重复写入
-    const key = buildBattleKey(msg.battleSettings);
-    if (pkChannelTracker.acceptBattleFinish(key)) {
-      // 同 linkMicBattle：关闭 PK 时不写昵称映射表
-      if (this.savePk !== false) warmPkNicknamesFromUserInfos(msg.userInfos);
-    }
+    if (this.savePk === false) return;
+    if (!pkFinishTracker.acceptBattleFinish(buildBattleKey(msg.battleSettings))) return;
+    const extraDataController = downloader.getExtraDataController();
+    if (!extraDataController) return;
+    const pkFinish = buildPkFinishMessage(msg, this.useServerTimestamp ?? true);
+    if (!pkFinish) return;
+    extraDataController.addMessage(pkFinish);
   });
 
   // 人数相关消息（转储开关见 createRoomRawLogger）。两者原样落盘，便于比对字段口径。
@@ -710,9 +627,9 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     const extraDataController = downloader.getExtraDataController();
     if (!extraDataController) return;
     if (this.savePk === false) return;
-    // 昵称不进消息体、**也不在录制期查询**：`addMessage` 会把本场选手 uid 交给
-    // controller 登记（`pkUidsSeen`），缺失的在文件闭合后由后处理补
-    // （见 `enqueuePkNicknameBackfill`）—— 有 battle 的场次因此零请求。
+    // 昵称不进消息体、**也不在录制期查询**：`<pk>` 快照只带 uid 与分数，
+    // 昵称/头像由 `<pkb>`（linkMicBattle）与 `<pkf>`（linkMicBattleFinish）就地写入，
+    // XSL 按 battle_id 反查。本函数只负责分数快照与场次归属（`battleId`）。
     //
     // 注意：`userScores` 可能缺失（普通连麦消息不含 user_scores），
     // 由 `buildPkScoreMessage` 内部兜底，无选手时返回 null。
@@ -795,24 +712,12 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       }
       giftMessageCache.clear();
 
-      // 输出昵称缓存统计：便于评估 PK 昵称的实际覆盖率
-      if (pkStore.cache.size > 0 || pkStore.failed.size > 0) {
-        let byBattle = 0;
-        let byApi = 0;
-        pkStore.cache.forEach((entry) => {
-          if (entry.source === "battle") byBattle += 1;
-          else byApi += 1;
-        });
-        const pkStats = pkChannelTracker.stats();
+      // PK 场次统计：核对「每场是否既有开局又有结局」。
+      // 只数去重后的场次，不数消息条数 —— 结局消息成对到达，条数会翻倍且无意义。
+      if (pkBattleTracker.size > 0 || pkFinishTracker.size > 0) {
         this.emit("DebugLog", {
           type: "common",
-          text:
-            `[PK] 昵称缓存：共 ${pkStore.cache.size} 条` +
-            `（battle ${byBattle} / api ${byApi}），查询失败 ${pkStore.failed.size} 条` +
-            (pkStore.failed.size > 0
-              ? `；无法获取昵称的 uid: ${[...pkStore.failed].join(", ")}`
-              : "") +
-            `；场次 ${pkStats.total} 场（开始建缓存 ${pkStats.byBattle} / 结束建缓存 ${pkStats.byBattleFinish}）`,
+          text: `[PK] 场次：开局 ${pkBattleTracker.size} 场，结局 ${pkFinishTracker.size} 场`,
         });
       }
     } catch (err) {

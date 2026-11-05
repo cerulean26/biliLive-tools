@@ -1,0 +1,229 @@
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs/promises";
+import crypto from "node:crypto";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  ALL_XML_SECTIONS,
+  buildXmlHeader,
+  createRecordExtraDataController,
+  pickXmlSections,
+  type XmlSection,
+} from "../src/xml_stream_controller";
+
+/**
+ * 模板内容一致性的护栏（2026-11-05 统一后）。
+ *
+ * 三件事各自都曾有两个以上实现并存：
+ * 1. 时间列：礼物/上船/SC 直接输出 `@ts` 裸值（`0`、`6822.715`），弹幕与其余表各自格式化 ⇒ 同文件两种时间格式。
+ * 2. 弹幕的「出现时间 / 用户ID」由一段内联 `<script>` 后处理 ⇒ 385 B 脚本、DCL 慢 40%、链接畸形。
+ * 3. 用户ID：`<a rel href="">`、`<span rel href="">`、JS 拼的畸形 `<a … "">` 三种写法，全都点不动。
+ *
+ * 现在的约定：**含时间的表只走 `fmtTs`；用户ID 一律纯文本 `@uid`；模板里没有内联脚本**。
+ * 这些断言检查的是模板文本本身——XSLT 的运行时行为由无头浏览器对照验证，见 .workbuddy/tmp/render-compare.mjs。
+ */
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+});
+
+async function header() {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "xml-tpl-"));
+  tempDirs.push(tempDir);
+  const savePath = path.join(tempDir, "record.xml");
+  const controller = createRecordExtraDataController(savePath);
+  await controller.flush();
+  return fs.readFile(savePath, "utf8");
+}
+
+describe("模板内容一致性", () => {
+  it("模板里没有内联 <script>", async () => {
+    const xml = await header();
+    expect(xml).not.toContain("<script");
+  });
+
+  it("任何表都不裸输出 @ts（必须经 fmtTs）", async () => {
+    const xml = await header();
+    expect(xml).not.toMatch(/<z:value-of select="@ts"\s*\/>/);
+    // 反向确认：fmtTs 确实被引用（防「删了裸输出也删了模板」的空洞通过）
+    expect((xml.match(/<z:call-template name="fmtTs">/g) ?? []).length).toBeGreaterThanOrEqual(7);
+  });
+
+  it("弹幕时间取 @p 首段，而不是 JS 后处理", async () => {
+    const xml = await header();
+    expect(xml).toContain(`<z:with-param name="ts" select="substring-before(@p,',')"/>`);
+    // 旧实现留的空单元格就是脚本挂载点，出现即说明回退了
+    expect(xml).not.toContain("<td></td><td></td>");
+  });
+
+  it("用户ID 列没有 a/span 包裹（无死链）", async () => {
+    const xml = await header();
+    expect(xml).not.toContain(`rel="nofollow`);
+    expect(xml).not.toContain(`href=""`);
+    expect(xml).not.toContain(`<span rel=`);
+    expect(xml).not.toContain(`<z:attribute name="href">`);
+  });
+
+  it("7 张表都有时间列", async () => {
+    const xml = await header();
+    // 表头文案固定，逐表断言：任一张表被改成裸值或漏掉时间列都会失败
+    for (const th of ["变化时间", "PK时间", "出现时间"]) {
+      expect(xml).toContain(`<th>${th}</th>`);
+    }
+    // 出现时间 ×4（弹幕/上船/SC/礼物）+ 变化时间 ×2（在线人数/贡献榜）+ PK时间 ×1
+    expect((xml.match(/<th>出现时间<\/th>/g) ?? []).length).toBe(4);
+    expect((xml.match(/<th>变化时间<\/th>/g) ?? []).length).toBe(2);
+    expect((xml.match(/<th>PK时间<\/th>/g) ?? []).length).toBe(1);
+  });
+});
+
+/**
+ * 按需裁剪：`buildXmlHeader(sections)` 的护栏。
+ *
+ * 模板被切成 28 个片段后，任何顺序错位、漏拼、把某段的开关接到另一个段上，都只会表现为
+ * 产物体积变化或浏览器里少一张表 —— 都不报错。所以用三类断言钉住：
+ * 1. 全量输出**逐字节固定**（sha256 + 字节数）—— 拼接顺序或空白动一下就会红；
+ * 2. 64 种段组合下，`call-template` / `key()` / 顶层变量的引用都能在同串里找到定义；
+ * 3. 每段的导航行与段落由同一个位控制（不能出现「导航有链接、点进去没段落」）。
+ */
+const GOLDEN_SHA = "7aa0bf7c7ce599a1fc8ada39432719990c78f888763ae0d84b52898e1e756a80";
+const GOLDEN_BYTES = 14624;
+
+/** 引用 → 声明的兜底扫描：缺一个就是 XSLT 编译期错误，浏览器整页显示错误而不是表格。 */
+function assertResolvable(header: string, label: string) {
+  const tpls = new Set([...header.matchAll(/<z:template name="([^"]+)"/g)].map((m) => m[1]));
+  const calls = new Set([...header.matchAll(/<z:call-template name="([^"]+)"/g)].map((m) => m[1]));
+  for (const c of calls) expect(tpls.has(c), `${label}: call-template "${c}" 无定义`).toBe(true);
+
+  const keyDecls = new Set([...header.matchAll(/<z:key name="([^"]+)"/g)].map((m) => m[1]));
+  const keyRefs = new Set([...header.matchAll(/key\('([^']+)'/g)].map((m) => m[1]));
+  for (const k of keyRefs) expect(keyDecls.has(k), `${label}: key('${k}') 无声明`).toBe(true);
+
+  for (const v of ["expandLimit", "hasAv", "hasGi"]) {
+    expect(
+      header.includes(`<z:variable name="${v}"`),
+      `${label}: 变量 $${v} 引用与声明不一致`,
+    ).toBe(header.includes(`$${v}`));
+  }
+}
+
+function* allSubsets(): Generator<XmlSection[]> {
+  const all = ALL_XML_SECTIONS;
+  for (let mask = 0; mask < 1 << all.length; mask++) {
+    yield all.filter((_, i) => mask & (1 << i));
+  }
+}
+
+describe("buildXmlHeader 按需裁剪", () => {
+  it("全量输出逐字节固定", () => {
+    const all = buildXmlHeader();
+    expect(buildXmlHeader([...ALL_XML_SECTIONS]).length).toBe(all.length);
+    expect(Buffer.byteLength(all)).toBe(GOLDEN_BYTES);
+    expect(crypto.createHash("sha256").update(all).digest("hex")).toBe(GOLDEN_SHA);
+  });
+
+  it("64 种段组合下引用都能解析", () => {
+    for (const sections of allSubsets()) {
+      assertResolvable(buildXmlHeader(sections), `[${sections.join(",") || "无"}]`);
+    }
+  });
+
+  it("导航行与段落同生共死", () => {
+    for (const section of ALL_XML_SECTIONS) {
+      const on = buildXmlHeader([section]);
+      const off = buildXmlHeader(ALL_XML_SECTIONS.filter((s) => s !== section));
+      expect(on, `${section} 开启时应有导航链接`).toContain(`href="#${section}"`);
+      expect(on, `${section} 开启时应有段落`).toContain(`<h2 id="${section}"`);
+      expect(off, `${section} 关闭时不应有导航链接`).not.toContain(`href="#${section}"`);
+      expect(off, `${section} 关闭时不应有段落`).not.toContain(`<h2 id="${section}"`);
+    }
+  });
+
+  it("裁到只剩弹幕时仍然可用", () => {
+    const min = buildXmlHeader([]);
+    assertResolvable(min, "[无]");
+    // 弹幕表与它的时间/ID 列必须还在
+    expect(min).toContain('<h2 id="d">弹幕</h2>');
+    expect(min).toContain(`substring-before(@p,',')`);
+    expect(min).not.toContain("<z:if");
+    // 全量 14624 → 只剩弹幕；这个数字是「按需裁剪」的实际收益
+    expect(Buffer.byteLength(min)).toBe(2180);
+  });
+
+  it("头部以换行结尾，数据不会贴在 </RecorderXmlStyle> 后面", async () => {
+    // 头部与数据是两次独立写入（首写 `header + content`，之后 `appendFile`），而
+    // `XMLBuilder.build()` 的输出**开头不带换行**。少了这个 `\n`，第一条数据（真实产物里
+    // 常常是 `<gi>` 图标声明）会贴成 `</RecorderXmlStyle><gi …>`，整份文件只有头部有缩进。
+    for (const sections of [[], ALL_XML_SECTIONS]) {
+      expect(buildXmlHeader(sections).endsWith("</RecorderXmlStyle>\n")).toBe(true);
+    }
+
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "xml-nl-"));
+    tempDirs.push(tempDir);
+    const savePath = path.join(tempDir, "record.xml");
+    const controller = createRecordExtraDataController(savePath);
+    controller.addMessage({
+      type: "give_gift",
+      timestamp: Date.now() + 1000,
+      name: "小心心",
+      count: 1,
+      price: 1,
+      giftId: "1",
+      imageUri: "webcast/x.png",
+      sender: { name: "甲", uid: "111" },
+    });
+    await controller.flush();
+    const xml = await fs.readFile(savePath, "utf8");
+    expect(xml).toContain("</RecorderXmlStyle>\n<");
+    // 每一行都是从标签开始（`<metadata>` 子元素带 2 空格缩进），没有被贴到上一行尾部
+    expect(xml.split("\n").filter((line) => line && !/^\s*</.test(line))).toEqual([]);
+  });
+
+  it("工厂把它透传到产物头部", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "xml-tpl-"));
+    tempDirs.push(tempDir);
+    const savePath = path.join(tempDir, "record.xml");
+    const controller = createRecordExtraDataController(savePath, ["pk"]);
+    await controller.flush();
+    const xml = await fs.readFile(savePath, "utf8");
+    expect(xml).toContain('<h2 id="pk">PK分数</h2>');
+    expect(xml).not.toContain('<h2 id="gift"');
+    expect(xml).toContain('<h2 id="d">弹幕</h2>');
+  });
+});
+
+describe("pickXmlSections", () => {
+  it("缺省保留全部（漏传方向是安全的）", () => {
+    expect(pickXmlSections({})).toEqual([...ALL_XML_SECTIONS]);
+  });
+
+  it("只有显式 false 才裁掉，顺序与 ALL_XML_SECTIONS 一致", () => {
+    const got = pickXmlSections({ guard: false, sc: false, gift: false });
+    expect(got).toEqual(["room", "rank", "pk"]);
+    // 与构建结果对齐：裁掉的段在头部里彻底消失
+    const header = buildXmlHeader(got);
+    expect(header).not.toContain('id="gift"');
+    expect(header).not.toContain('id="sc"');
+    expect(header).not.toContain('id="guard"');
+    expect(header).toContain('id="room"');
+  });
+
+  it("抖音默认配置：只剩在线人数/贡献榜/PK", () => {
+    // 抖音没有 guard 与 sc 的写入路径；saveGiftDanma 默认 false
+    const got = pickXmlSections({
+      guard: false,
+      sc: false,
+      gift: false,
+      room: true,
+      rank: true,
+      pk: true,
+    });
+    expect(got).toEqual(["room", "rank", "pk"]);
+    // 相比全量，省掉的部分在 2 KB 以上（礼物段最大）
+    expect(GOLDEN_BYTES - Buffer.byteLength(buildXmlHeader(got))).toBeGreaterThan(2000);
+  });
+});
