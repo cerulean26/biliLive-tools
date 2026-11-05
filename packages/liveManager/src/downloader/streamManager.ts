@@ -15,7 +15,7 @@ import {
 
 import type { RecorderCreateOpts } from "../recorder.js";
 import type { TrueVideoFormat } from "../index.js";
-import type { XmlStreamStats } from "../xml_stream_controller.js";
+import type { XmlSection, XmlStreamStats } from "../xml_stream_controller.js";
 
 export type GetSavePath = (data: {
   startTime: number;
@@ -39,19 +39,22 @@ export class Segment extends EventEmitter {
   outputVideoFilePath!: string;
   disableDanma: boolean;
   videoExt: TrueVideoFormat;
+  /** 内嵌样式表保留的段；缺省（undefined）= 全量。只为透传给 XML 控制器。 */
+  xmlSections?: readonly XmlSection[];
   options?: { firstStartTime: number };
 
   constructor(
     getSavePath: GetSavePath,
     disableDanma: boolean,
     videoExt: TrueVideoFormat,
-    options?: { firstStartTime: number },
+    options?: { firstStartTime: number; xmlSections?: readonly XmlSection[] },
   ) {
     super();
     this.getSavePath = getSavePath;
     this.disableDanma = disableDanma;
     this.videoExt = videoExt;
     this.options = options;
+    this.xmlSections = options?.xmlSections;
   }
 
   private getVideoFileCompletedPayload(): VideoFileCompletedPayload {
@@ -133,7 +136,10 @@ export class Segment extends EventEmitter {
     ensureFolderExist(this.outputVideoFilePath);
 
     if (!this.disableDanma) {
-      this.extraDataController = createRecordExtraDataController(`${this.outputVideoFilePath}.xml`);
+      this.extraDataController = createRecordExtraDataController(
+        `${this.outputVideoFilePath}.xml`,
+        this.xmlSections,
+      );
     }
 
     // 支持两种格式的正则表达式
@@ -176,6 +182,8 @@ export class StreamManager extends EventEmitter {
   hasSegment: boolean;
   recorderType: RecorderType;
   private videoFormat: TrueVideoFormat;
+  /** 内嵌样式表保留的段；undefined = 全量（与改造前一致）。 */
+  private xmlSections?: readonly XmlSection[];
   private callBack?: {
     onUpdateLiveInfo: () => Promise<{ title?: string; cover?: string }>;
   };
@@ -189,6 +197,7 @@ export class StreamManager extends EventEmitter {
     callBack?: {
       onUpdateLiveInfo: () => Promise<{ title?: string; cover?: string }>;
     },
+    xmlSections?: readonly XmlSection[],
   ) {
     super();
     const startTime = Date.now();
@@ -197,6 +206,7 @@ export class StreamManager extends EventEmitter {
     this.recorderType = recorderType;
     this.hasSegment = hasSegment;
     this.callBack = callBack;
+    this.xmlSections = xmlSections;
 
     console.log("Initial recordSavePath:", recordSavePath);
     // 文件重复判断
@@ -210,6 +220,7 @@ export class StreamManager extends EventEmitter {
     if (hasSegment) {
       this.segment = new Segment(getSavePath, disableDanma, this.videoExt, {
         firstStartTime: startTime,
+        xmlSections,
       });
       this.segment.on("DebugLog", (data) => {
         this.emit("DebugLog", data);
@@ -224,7 +235,7 @@ export class StreamManager extends EventEmitter {
       const extraDataSavePath = `${recordSavePath}.xml`;
 
       if (!disableDanma) {
-        this.extraDataController = createRecordExtraDataController(extraDataSavePath);
+        this.extraDataController = createRecordExtraDataController(extraDataSavePath, xmlSections);
       }
     }
   }

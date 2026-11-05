@@ -6,6 +6,7 @@ import {
   genRecordUUID,
   utils,
   createDownloader,
+  pickXmlSections,
 } from "@bililive-tools/manager";
 import type {
   Comment,
@@ -200,6 +201,15 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
           extraMs: opts.extraMs,
         }),
       disableDanma: this.disableProvideCommentsWhenRecording,
+      // 斗鱼产出 comment / give_gift / super_chat：没有舰长节点，也没有在线人数/贡献榜/PK。
+      xmlSections: pickXmlSections({
+        guard: false,
+        room: false,
+        rank: false,
+        pk: false,
+        gift: this.saveGiftDanma !== false,
+        sc: this.saveSCDanma !== false,
+      }),
       videoFormat: this.videoFormat ?? "auto",
       debugLevel: this.debugLevel ?? "none",
       onlyAudio: stream.onlyAudio,

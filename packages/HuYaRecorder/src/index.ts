@@ -7,6 +7,7 @@ import {
   genRecordUUID,
   utils,
   createDownloader,
+  pickXmlSections,
 } from "@bililive-tools/manager";
 
 import { getInfo, getStream } from "./stream.js";
@@ -201,6 +202,15 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
           extraMs: opts.extraMs,
         }),
       disableDanma: this.disableProvideCommentsWhenRecording,
+      // 虎牙只产出 comment / give_gift：舰长、SC、在线人数、贡献榜、PK 都没有。
+      xmlSections: pickXmlSections({
+        guard: false,
+        sc: false,
+        room: false,
+        rank: false,
+        pk: false,
+        gift: this.saveGiftDanma !== false,
+      }),
       videoFormat: this.videoFormat ?? "auto",
       debugLevel: this.debugLevel ?? "none",
       headers: {

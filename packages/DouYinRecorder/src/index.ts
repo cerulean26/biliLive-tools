@@ -7,6 +7,7 @@ import {
   genRecordUUID,
   utils,
   createDownloader,
+  pickXmlSections,
 } from "@bililive-tools/manager";
 import type {
   Recorder,
@@ -306,6 +307,16 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
           extraMs: opts.extraMs,
         }),
       disableDanma: this.disableProvideCommentsWhenRecording,
+      // 抖音只产出 comment / give_gift / room_stats / room_rank / pk_* 这五类，
+      // 没有舰长（guard）也没有 SC —— 这两段永不写进内嵌样式表；其余按开关裁。
+      xmlSections: pickXmlSections({
+        guard: false,
+        sc: false,
+        gift: this.saveGiftDanma !== false,
+        room: this.saveRoomStats !== false,
+        rank: this.saveRoomRank !== false,
+        pk: this.savePk !== false,
+      }),
       videoFormat: this.videoFormat ?? "auto",
       debugLevel: this.debugLevel ?? "none",
       onlyAudio: stream.onlyAudio,

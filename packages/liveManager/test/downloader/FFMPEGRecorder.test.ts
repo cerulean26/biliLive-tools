@@ -232,6 +232,7 @@ describe("FFmpegDownloader", () => {
         "ffmpeg",
         "mkv", // videoFormat
         { onUpdateLiveInfo: mockOnUpdateLiveInfo },
+        undefined, // xmlSections（未传 = 全量）
       );
     });
 
@@ -258,6 +259,36 @@ describe("FFmpegDownloader", () => {
         "ffmpeg",
         "m4s", // videoFormat (auto-detected)
         { onUpdateLiveInfo: mockOnUpdateLiveInfo },
+        undefined, // xmlSections（未传 = 全量）
+      );
+    });
+
+    it("should pass xmlSections to StreamManager", () => {
+      const getSavePath = vi.fn().mockReturnValue("/test/path/video");
+
+      new FFmpegDownloader(
+        {
+          url: "https://example.com/stream.flv",
+          getSavePath,
+          segment: 10,
+          outputOptions: ["-c:v", "copy"],
+          videoFormat: "mkv",
+          formatName: "flv",
+          xmlSections: ["room", "pk"],
+        },
+        mockOnEnd,
+        mockOnUpdateLiveInfo,
+      );
+
+      // 下载器不理解 savePk 之类的语义，只负责透传；漏传会让按需裁剪静默失效
+      expect(StreamManager).toHaveBeenCalledWith(
+        getSavePath,
+        true,
+        false,
+        "ffmpeg",
+        "mkv",
+        { onUpdateLiveInfo: mockOnUpdateLiveInfo },
+        ["room", "pk"],
       );
     });
   });

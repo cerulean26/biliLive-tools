@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 
 import type { VideoFormat } from "../index.js";
 import type { FormatName } from "./index.js";
-import type { XmlStreamController } from "../xml_stream_controller.js";
+import type { XmlSection, XmlStreamController } from "../xml_stream_controller.js";
 import type { VideoFileCompletedPayload } from "./streamManager.js";
 
 export type Segment = number | string | undefined;
@@ -23,6 +23,11 @@ export interface BaseRecorderOptions {
   segment: Segment;
   inputOptions?: string[];
   disableDanma?: boolean;
+  /**
+   * 内嵌样式表要保留哪些段（缺省 = 全量）。由 `pickXmlSections` 按平台能力与录制开关算好传进来，
+   * 下载器只负责透传 —— 它看不到 `savePk` / `saveRoomRank` 这些语义。
+   */
+  xmlSections?: readonly XmlSection[];
   formatName: FormatName;
   debugLevel?: "none" | "basic" | "verbose";
   headers?: {

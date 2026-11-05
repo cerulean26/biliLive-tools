@@ -7,6 +7,7 @@ import {
   genRecordUUID,
   utils,
   createDownloader,
+  pickXmlSections,
 } from "@bililive-tools/manager";
 
 import { getInfo, getStream, getLiveStatus, getStrictStream } from "./stream.js";
@@ -265,6 +266,16 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         }),
       formatName: streamOptions.format_name as "flv" | "ts" | "fmp4",
       disableDanma: this.disableProvideCommentsWhenRecording,
+      // B站产出 comment / give_gift / guard / super_chat：舰长与礼物共用一个开关（见 danma handler），
+      // 没有在线人数、贡献榜、PK（那些只在 DouYinRecorder 里订阅）。
+      xmlSections: pickXmlSections({
+        room: false,
+        rank: false,
+        pk: false,
+        gift: this.saveGiftDanma !== false,
+        guard: this.saveGiftDanma !== false,
+        sc: this.saveSCDanma !== false,
+      }),
       videoFormat: this.videoFormat,
       debugLevel: this.debugLevel ?? "none",
       headers: {
