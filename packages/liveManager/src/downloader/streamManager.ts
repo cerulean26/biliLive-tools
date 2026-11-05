@@ -182,8 +182,6 @@ export class StreamManager extends EventEmitter {
   hasSegment: boolean;
   recorderType: RecorderType;
   private videoFormat: TrueVideoFormat;
-  /** 内嵌样式表保留的段；undefined = 全量（与改造前一致）。 */
-  private xmlSections?: readonly XmlSection[];
   private callBack?: {
     onUpdateLiveInfo: () => Promise<{ title?: string; cover?: string }>;
   };
@@ -206,7 +204,6 @@ export class StreamManager extends EventEmitter {
     this.recorderType = recorderType;
     this.hasSegment = hasSegment;
     this.callBack = callBack;
-    this.xmlSections = xmlSections;
 
     console.log("Initial recordSavePath:", recordSavePath);
     // 文件重复判断
