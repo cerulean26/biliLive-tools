@@ -1166,8 +1166,9 @@ const BASE_PARAMS: Record<string, string> = {
  * - `not_found`：服务端明确回复「查无此人」（`status_code` 3170 / 2，均有实测）
  * - `unavailable`：本次未取到（ttwid 拿不到 / 超时 / HTTP 错误 / 响应体无法识别）
  *
- * ⚠️ `not_found` 与 `unavailable` **语义不同、后果一致**：两者都让调用方本会话不再查该 uid，
- * 但只有 `not_found` 是"该 uid 不存在"的结论。它是不可逆的，故只认实测过的白名单码。
+ * ⚠️ `not_found` 与 `unavailable` **语义不同、当前后果一致**：调用方对两者都记作
+ * 「本次未取到」，待补清单保留，下次触发仍会再查该 uid。只有 `not_found` 是
+ * "该 uid 不存在"的强结论，故只认实测过的白名单码，避免把 uid 误判成永久缺失。
  */
 export type GetUserNicknameResult =
   | { status: "found"; nickname: string; avatarUri?: string }
@@ -1183,7 +1184,8 @@ const CONFIRMED_MISSING = new Set([3170, 2]);
  * 实测形态：成功 `{status_code:0, user:{…,nickname}}`；查无此人 `{status_code:3170, user:{…}}`；
  * uid 不合法 `{status_code:2, user:{}}`；ttwid 失效则**完全空响应**（axios 解析为 `""`）。
  *
- * ⚠️ 只有白名单码判 `not_found`（不可逆）；其余一律 `unavailable` —— 宁可漏判，也不把 uid 判死。
+ * ⚠️ 只有白名单码判 `not_found`（"该 uid 不存在"的强结论）；其余一律 `unavailable`
+ * —— 宁可漏判，也不把 uid 判成永久缺失。
  */
 export function classifyProfileResponse(data: unknown): GetUserNicknameResult {
   const body = (data ?? {}) as {

@@ -1,13 +1,11 @@
 /**
  * PK 选手的确定性排序（产出 `pk_score` 消息时用）。
  *
- * 2026-11-04 之前本文件还承载「按场次隔离的昵称缓存 + 来源优先级」那一套，
- * 配合 XML 末尾的 `<pk_users>` 映射表与 `pk_nickname_backfill` 后处理使用。
- * 现在昵称与头像随 `<pkb>` / `<pkf>` 就地写进 XML（每场一份、来自 battle 的 `userInfos`），
- * 那套缓存与本文件的关系只剩这一个排序函数，其余全部删除 —— 留着会让人以为
- * 还有一条"查接口补昵称"的活路径。
+ * 本文件只做排序，不缓存任何选手档案：昵称与头像在录制期随 `<pkb>` / `<pkf>` 就地写进
+ * XML（来自 battle / battleFinish 的 `user_infos`）；整场只有分数快照、拿不到就地档案的
+ * uid，由文件闭合后的 `pk_nickname_backfill` 按场次差集查接口补进 `<pk_users>`。
  *
- * ⚠️ 与 `pkNicknameCache.ts` 分工不同：那边是 `user_infos` 键归一化 + 场次去重追踪器，
+ * ⚠️ 与 `pkBattleTracker.ts` 分工不同：那边是 `user_infos` 键归一化 + 场次去重追踪器，
  * 与排序无关。
  */
 

@@ -12,7 +12,7 @@
  */
 import type { Message, PkPlayerProfile } from "@bililive-tools/manager";
 
-import { sortPkPlayers } from "./pkNickname.js";
+import { sortPkPlayers } from "./pkPlayerSort.js";
 
 /**
  * 从 `WebcastRoomStatsMessage` 构造 `room_stats` 消息（纯函数，便于单测）。

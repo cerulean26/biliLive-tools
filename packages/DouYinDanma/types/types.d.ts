@@ -236,10 +236,11 @@ export interface ScreenChatMessage {
 
 /**
  * PK 场次信息。用于判断「开始消息」与「结束消息」是否属于同一场 PK
- * （见 pkNicknameCache.ts 的 `buildBattleKey`）：
+ * （见 pkBattleTracker.ts 的 `buildBattleKey`）：
  * - **battleId 相同 => 同一场**（它是单场 PK 的唯一标识）
- * - 取不到 battleId => **不去重**（重复写缓存无害，误合并会静默丢昵称）
- * - 未收到开始消息 => 中途接入 => 缓存改用结束消息建立，不必等 API
+ * - 取不到 battleId => **不去重**（重复写一条 `<pkb>`/`<pkf>` 无害，误合并会静默丢掉整场档案）
+ * - 未收到开始消息 => 中途接入 => 该场档案由结束消息就地写入；两条消息都没收到时，
+ *   由 XML 闭合后的接口后补 `<pk_users>` 兜底
  *
  * ⚠️ `channelId` **不参与判定**：它是开播场次级标识，一次开播内的多场 PK 共用它。
  * 实测样本：桃子🍑 一次录制 3 场 PK，channelId 恒为 7696377304752362496；

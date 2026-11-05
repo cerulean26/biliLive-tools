@@ -45,14 +45,14 @@ import {
   buildBattleKey,
   createPkChannelTracker,
   normalizeUserInfosKeys,
-} from "./pkNicknameCache.js";
+} from "./pkBattleTracker.js";
 
 import DouYinDanmaClient from "douyin-danma-listener";
 
 import type { APIType } from "./types.js";
 
 export * from "./rawLog.js";
-export * from "./pkNickname.js";
+export * from "./pkPlayerSort.js";
 export * from "./messages.js";
 
 /**
@@ -397,9 +397,9 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     }
   >();
 
-  // 录制期间**不查昵称接口**：PK 昵称与头像一律来自 battle 消息的 `user_infos`，
-  // 随 `<pkb>` / `<pkf>` 就地写进 XML（见 messages.ts 的 buildPkBattleMessage）。
-  // 实测 3 段录制里「分数快照所属场次」全部至少收到 battle 或 battleFinish 之一 ⇒ 无需兜底查询。
+  // 录制期间不查昵称接口：PK 昵称与头像由 battle / battleFinish 的 `user_infos`
+  // 随 `<pkb>` / `<pkf>` 就地写进 XML。整场只有分数快照、拿不到就地档案的 uid，
+  // 由文件闭合后的 `pk_nickname_backfill` 按场次差集查接口补进 `<pk_users>`。
 
   // 礼物延迟处理时间(毫秒),可根据实际情况调整
   const GIFT_DELAY = 5000;
