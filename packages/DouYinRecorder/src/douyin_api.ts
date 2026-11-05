@@ -1162,7 +1162,7 @@ const BASE_PARAMS: Record<string, string> = {
  * 昵称查询结果（判别联合）。
  *
  * 判别字段用 `status` 字面量而非布尔：布尔字段在 `else if` 里无法收窄类型。
- * - `found`：查到昵称
+ * - `found`：查到昵称，可能同时带回 `avatarUri`
  * - `not_found`：服务端明确回复「查无此人」（`status_code` 3170 / 2，均有实测）
  * - `unavailable`：本次未取到（ttwid 拿不到 / 超时 / HTTP 错误 / 响应体无法识别）
  *
@@ -1170,7 +1170,7 @@ const BASE_PARAMS: Record<string, string> = {
  * 但只有 `not_found` 是"该 uid 不存在"的结论。它是不可逆的，故只认实测过的白名单码。
  */
 export type GetUserNicknameResult =
-  | { status: "found"; nickname: string }
+  | { status: "found"; nickname: string; avatarUri?: string }
   | { status: "not_found" }
   | { status: "unavailable" };
 
@@ -1186,10 +1186,21 @@ const CONFIRMED_MISSING = new Set([3170, 2]);
  * ⚠️ 只有白名单码判 `not_found`（不可逆）；其余一律 `unavailable` —— 宁可漏判，也不把 uid 判死。
  */
 export function classifyProfileResponse(data: unknown): GetUserNicknameResult {
-  const body = (data ?? {}) as { status_code?: number; user?: { nickname?: unknown } | null };
+  const body = (data ?? {}) as {
+    status_code?: number;
+    user?: { nickname?: unknown; avatar_thumb?: { uri?: unknown } | null } | null;
+  };
   const nickname = body.user?.nickname;
   if (typeof nickname === "string" && nickname.length > 0) {
-    return { status: "found", nickname };
+    // 只取 avatar_thumb.uri：实测 5 个头像字段（thumb/medium/larger/168/300）的 uri 逐字
+    // 相同，url_list[0] 则是 5 条互不相同的绝对地址（同一张图的尺寸变体）。存相对 uri
+    // 既避免选尺寸，又与 <pkb>/<pkf> 的 @a 经 XSL 拼出同一个 URL。缺头像仍算 found。
+    const uri = body.user?.avatar_thumb?.uri;
+    return {
+      status: "found",
+      nickname,
+      ...(typeof uri === "string" && uri.length > 0 ? { avatarUri: uri } : {}),
+    };
   }
   if (typeof body.status_code === "number" && CONFIRMED_MISSING.has(body.status_code)) {
     return { status: "not_found" };
@@ -1198,7 +1209,26 @@ export function classifyProfileResponse(data: unknown): GetUserNicknameResult {
 }
 
 /**
- * 通过数字 UID 查询抖音用户昵称。
+ * 把昵称查询结果转成 PK 后补档案（纯函数，便于护栏）。
+ *
+ * 录制器侧的 query 回调必须把**头像一起**带过去，否则 `<pk_users>` 只写昵称、预览缺头像；
+ * 内联在回调里没有单测能覆盖到，故单独导出。返回 `null` 表示本次没拿到，清单保留待重试。
+ */
+export function toPkUserProfile(
+  result: GetUserNicknameResult,
+): { nickname: string; avatarUri?: string } | null {
+  if (result.status !== "found") return null;
+  return {
+    nickname: result.nickname,
+    ...(result.avatarUri ? { avatarUri: result.avatarUri } : {}),
+  };
+}
+
+/**
+ * 通过数字 UID 查询抖音用户档案（昵称 + 头像相对路径）。
+ *
+ * 函数名沿用 `getUserNickname`：昵称仍是主要产物，头像只是**同一次响应**里的附带字段，
+ * 改名会波及调用方且没有收益。
  *
  * 实测：只带 ttwid 即可查询，**无需登录 Cookie**，故不发送登录凭据 ——
  * 既减小凭据使用面，也避免 `auth` 中可能存在的 `ttwid=` 造成重复。
@@ -1211,7 +1241,8 @@ export function classifyProfileResponse(data: unknown): GetUserNicknameResult {
  * 不发请求。2026-11-05 起恢复用于 A1 后补：控制器**按场次**算「缺就地昵称」的 uid 写进
  * `<!--pk_pending-->` 清单（同一 uid 在别场有昵称、本场只有快照时仍要查，不复用别场昵称），
  * 由 `pk_nickname_backfill` 在**文件闭合之后**按 uid 调用本函数，结果写进 `<pk_users>`。
- * 录制流程里仍然没有等待接口的路径。只取 `nickname`，头像字段不解析（产品只展示昵称）。
+ * 录制流程里仍然没有等待接口的路径。结果同时带 `nickname` 与可选的 `avatarUri`
+ * （`user.avatar_thumb.uri`），写进 `<pk_users>` 的 `nick` / `a` 供 XSL 第三级兜底渲染。
  *
  * @param uid 用户数字 ID
  */

@@ -79,6 +79,26 @@ describe("模板内容一致性", () => {
     expect((xml.match(/<th>变化时间<\/th>/g) ?? []).length).toBe(2);
     expect((xml.match(/<th>PK时间<\/th>/g) ?? []).length).toBe(1);
   });
+
+  /**
+   * 头像的第三级兜底：后补 `<pk_users>/user/@a` 只在 pkb/pkf 都缺头像时才生效。
+   * 顺序错了不会报错，只会让「接口头像盖掉录制期头像」或整列不显示 —— 静默变丑。
+   */
+  it("pkPlayer 头像按 pkb → pkf → pk_users 三级兜底", async () => {
+    const xml = await header();
+    expect(xml).toContain('name="a3" select="/i/pk_users/user[@uid=$uid]/@a"');
+    const p1 = xml.indexOf('name="p1"');
+    const p2 = xml.indexOf('name="p2"');
+    const a3 = xml.indexOf('name="a3"');
+    expect(p1).toBeGreaterThan(-1);
+    expect(p1).toBeLessThan(p2);
+    expect(p2).toBeLessThan(a3);
+    expect(xml).toContain('<z:when test="string($p1/@a)"><z:value-of select="$p1/@a"/>');
+    expect(xml).toContain('<z:when test="string($p2/@a)"><z:value-of select="$p2/@a"/>');
+    expect(xml).toContain('<z:otherwise><z:value-of select="$a3"/>');
+    // API 的 uri 不带 `100x100/` 前缀，必须走 starts-with 分支才能和就地 @a 拼出同一个 URL
+    expect(xml).toContain("<z:when test=\"starts-with($av,'aweme-avatar/')\">");
+  });
 });
 
 /**
@@ -90,8 +110,8 @@ describe("模板内容一致性", () => {
  * 2. 64 种段组合下，`call-template` / `key()` / 顶层变量的引用都能在同串里找到定义；
  * 3. 每段的导航行与段落由同一个位控制（不能出现「导航有链接、点进去没段落」）。
  */
-const GOLDEN_SHA = "00aacd028e4ba3af3c8730d94f7d93cca65dec2efb0576b1eccc40e147187bf8";
-const GOLDEN_BYTES = 14648;
+const GOLDEN_SHA = "bf1a575c952c6884cc73c9b9ff51155c560161a40494038c722ecb684097aced";
+const GOLDEN_BYTES = 14776;
 
 /** 引用 → 声明的兜底扫描：缺一个就是 XSLT 编译期错误，浏览器整页显示错误而不是表格。 */
 function assertResolvable(header: string, label: string) {
@@ -150,7 +170,7 @@ describe("buildXmlHeader 按需裁剪", () => {
     expect(min).toContain('<h2 id="d">弹幕</h2>');
     expect(min).toContain(`substring-before(@p,',')`);
     expect(min).not.toContain("<z:if");
-    // 全量 14648 → 只剩弹幕；这个数字是「按需裁剪」的实际收益
+    // 全量 14776 → 只剩弹幕；这个数字是「按需裁剪」的实际收益
     expect(Buffer.byteLength(min)).toBe(2180);
   });
 

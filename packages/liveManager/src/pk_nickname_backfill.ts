@@ -12,7 +12,8 @@
  *
  * 现在改为**文件闭合之后**再补：`flush` 只把仍缺昵称的 uid 写成
  * `<!--pk_pending ...-->` 注释（在 `</i>` 之后，合法 XML 且 XSL 不受影响），
- * 由本模块读回来查、再把结果插入 `</i>` 之前的 `<pk_users>` 段。
+ * 由本模块读回来查、再把结果插入 `</i>` 之前的 `<pk_users>` 段。一次响应同时给出昵称与
+ * 可选的 `avatar_thumb.uri`，分别写成 `user/@nick` 与 `user/@a`，不额外打接口。
  *
  * 关键约束（改之前务必理解）：
  * 1. `</i>` 已写 ⇒ 之后的**元素**非法；只能重写文件（本实现）或预留定长槽位。
@@ -33,6 +34,7 @@ import {
   buildPkPendingComment,
   buildPkUserMapXml,
   parsePkPendingComment,
+  type PkUserProfile,
 } from "./pk_nickname_xml.js";
 
 /** 待补清单永远在文件末尾，读这么多字节足够（注释里只有 uid，几十个也才几百字节） */
@@ -66,8 +68,11 @@ export interface PkNicknameBackfillResult {
 }
 
 export interface PkNicknameBackfillOptions {
-  /** 单个 uid → 昵称；返回 `null` 表示本次没拿到（保留待补，下次重试） */
-  query: (uid: string) => Promise<string | null>;
+  /**
+   * 单个 uid → 档案（昵称 + 可选头像 URI，都来自同一次接口响应）。
+   * 返回 `null` 或昵称空串表示本次没拿到（保留待补，下次重试）。
+   */
+  query: (uid: string) => Promise<PkUserProfile | null>;
   concurrency?: number;
   /**
    * 诊断日志出口；录制器接 `DebugLog`，测试可忽略。
@@ -133,11 +138,12 @@ export async function backfillPkNicknames(
   const pending = parsePkPendingComment(tail);
   if (!pending) return report(empty("no-pending"));
 
-  const found = new Map<string, string>();
+  const found = new Map<string, PkUserProfile>();
   await mapWithConcurrency(pending, opts.concurrency ?? DEFAULT_CONCURRENCY, async (uid) => {
     try {
-      const nickname = await opts.query(uid);
-      if (nickname) found.set(uid, nickname);
+      const profile = await opts.query(uid);
+      // 只有拿到昵称才算补齐：否则会出现「清单被移除、但条目被 buildPkUserMapXml 过滤掉」的假成功
+      if (profile?.nickname) found.set(uid, profile);
     } catch (error) {
       log(`uid ${uid} 补查昵称失败：${error instanceof Error ? error.message : String(error)}`);
     }

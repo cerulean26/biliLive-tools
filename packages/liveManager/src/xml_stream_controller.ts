@@ -67,9 +67,12 @@ const GIFT_IMG_ATTRS = `height="24" loading="lazy" decoding="async" onerror="thi
 // ⚠️ 胜负摘要只在正常结算的场次显示：`pkf` 带 `@reason` 即非正常结束，胜负按产品口径不展示。
 // 只判断「属性是否存在」，绝不比较其值 —— end_reason 是 int32、无枚举，翻成中文等于宣称穷举值域。
 // ⚠️ 结算行取 `pkf` 的 battle_scores（可能晚于最后一条快照，实测差 0.6~1.4 s）；无分数时整段不输出。
-// ⚠️ `pkPlayer` 的选手档案有两个来源：`<pkb>`（开赛）与 `<pkf>`（收尾），两者都写昵称/头像，
-// 因为中途接入时只有其中之一到达（实测 3 段录制里所有场次至少有一个）；
-// 旧文件（pk_users 时代）没有这两个节点 ⇒ 第三级退回 pk_users，最后才是 uid。
+// ⚠️ `pkPlayer` 的昵称（$n1/$n2/$n3）与头像（$p1/@a、$p2/@a、$a3）都按
+// pkb → pkf → pk_users → uid 逐级兜底：前两级就地写（中途接入时可能只到达其一，
+// 实测 3 段录制里所有场次至少有一个）；第三级是收尾后接口反查写入的全局表，
+// 专补「整场只有快照」的场次，且排在就地数据之后 ⇒ 不会盖掉录制期档案。
+// API 的 `avatar_thumb.uri` 不带 `100x100/` 前缀，走 `starts-with` 分支；就地 `@a` 带前缀
+// 走 `otherwise` 分支 —— 两者拼出的 URL 逐字相同，故 URL 拼接逻辑不用改。
 // —— 模板片段 ——
 // 顺序即输出顺序，`buildXmlHeader` 只做顺序拼接、不做任何重排：重排会改变产物字节，
 // 让「全量输出与原常量逐字节相同」这条护栏失效（测试里钉了 sha256）。
@@ -125,7 +128,7 @@ const XML_FMTTS = `<z:template name="fmtTs"><z:param name="ts"/><z:value-of sele
 /** 具名模板 rankAvatar */
 const XML_RANK_AVATAR = `<z:template name="rankAvatar"><z:param name="uid"/><z:param name="nick"/><z:variable name="ra" select="key('rankUser',concat($uid,'|',$nick))/@a"/><z:if test="string($ra)"><z:choose><z:when test="starts-with($ra,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}"/></z:when><z:when test="starts-with($ra,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$ra}.jpeg"/></z:otherwise></z:choose></z:if></z:template>`;
 /** 具名模板 pkPlayer */
-const XML_PK_PLAYER = `<z:template name="pkPlayer"><z:param name="bid"/><z:param name="uid"/><z:variable name="p1" select="key('pkbByBattle',$bid)/player[@uid=$uid]"/><z:variable name="p2" select="key('pkfByBattle',$bid)/player[@uid=$uid]"/><z:variable name="av"><z:choose><z:when test="string($p1/@a)"><z:value-of select="$p1/@a"/></z:when><z:otherwise><z:value-of select="$p2/@a"/></z:otherwise></z:choose></z:variable><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if><z:variable name="n1" select="$p1/@nick"/><z:variable name="n2" select="$p2/@nick"/><z:variable name="n3" select="/i/pk_users/user[@uid=$uid]/@nick"/><z:choose><z:when test="string($n1)"><z:value-of select="$n1"/></z:when><z:when test="string($n2)"><z:value-of select="$n2"/></z:when><z:when test="string($n3)"><z:value-of select="$n3"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
+const XML_PK_PLAYER = `<z:template name="pkPlayer"><z:param name="bid"/><z:param name="uid"/><z:variable name="p1" select="key('pkbByBattle',$bid)/player[@uid=$uid]"/><z:variable name="p2" select="key('pkfByBattle',$bid)/player[@uid=$uid]"/><z:variable name="a3" select="/i/pk_users/user[@uid=$uid]/@a"/><z:variable name="av"><z:choose><z:when test="string($p1/@a)"><z:value-of select="$p1/@a"/></z:when><z:when test="string($p2/@a)"><z:value-of select="$p2/@a"/></z:when><z:otherwise><z:value-of select="$a3"/></z:otherwise></z:choose></z:variable><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if><z:variable name="n1" select="$p1/@nick"/><z:variable name="n2" select="$p2/@nick"/><z:variable name="n3" select="/i/pk_users/user[@uid=$uid]/@nick"/><z:choose><z:when test="string($n1)"><z:value-of select="$n1"/></z:when><z:when test="string($n2)"><z:value-of select="$n2"/></z:when><z:when test="string($n3)"><z:value-of select="$n3"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
 /** 具名模板 rankNick */
 const XML_RANK_NICK = `<z:template name="rankNick"><z:param name="uid"/><z:param name="nick"/><z:variable name="n" select="key('rankUser',concat($uid,'|',$nick))/@nick"/><z:choose><z:when test="string($n)"><z:value-of select="$n"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
 /**
@@ -946,9 +949,10 @@ function generateXmlContent(
         // 缺省时不写该属性（与 player 的 team_* 处理一致）。
         ...(ele.battleId ? { "@@battle_id": ele.battleId } : {}),
         // 刻意不输出昵称：PK 分数消息本身不带昵称，`@nick` 只会是 uid 占位。
-        // 昵称由开赛/收尾消息的 <pkb> / <pkf> 就地承载：XSL 用 battle_id 定位对应节点、
-        // 再按 uid 取 @nick（pkb 优先，见 pkPlayer 模板）。按场次判定缺就地昵称的 uid，
-        // 由文件闭合后的后处理统一查接口写进 <pk_users>，作为 $n3 第三级兜底。
+        // 昵称与头像由开赛/收尾消息的 <pkb> / <pkf> 就地承载：XSL 用 battle_id 定位
+        // 对应节点、再按 uid 取 @nick/@a（pkb 优先，见 pkPlayer 模板）。按场次判定缺
+        // 就地档案的 uid，由文件闭合后的后处理统一查接口写进 <pk_users>，作为
+        // $n3/$a3 第三级兜底。
         player: ele.players.map((p) => ({
           "@@uid": String(p.uid),
           "@@score": String(p.score ?? "0"),

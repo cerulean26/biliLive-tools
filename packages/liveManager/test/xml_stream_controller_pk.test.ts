@@ -422,10 +422,10 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
   });
 
   /**
-   * 昵称链路护栏：`<pk>` 只带 uid，昵称靠 pkb/pkf 反查。
-   * 三个 key/模板缺一个，PK 表就会整列退回 uid（不报错，静默变丑）。
+   * 档案链路护栏：`<pk>` 只带 uid，昵称/头像靠 pkb/pkf 反查，缺就地档案时落到 pk_users。
+   * 少一个 key/模板或 XPath，PK 表就会整列退回 uid / 不显示头像（不报错，静默变丑）。
    */
-  it("样式表按 battle_id 反查 pkb/pkf 的昵称，并保留旧文件的 pk_users 兜底", async () => {
+  it("样式表按 battle_id 反查 pkb/pkf 的昵称与头像，并保留 pk_users 第三级兜底", async () => {
     ctrl.addMessage(pkBattleMessage({ battleId: "b-1" }));
     ctrl.addMessage(pkFinishMessage({ battleId: "b-1" }));
     await ctrl.flush();
@@ -438,10 +438,12 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
     expect(style).toContain('key name="pkbByBattle" match="pkb" use="string(@battle_id)"');
     expect(style).toContain('key name="pkfByBattle" match="pkf" use="string(@battle_id)"');
     expect(style).toContain('<z:template name="pkPlayer">');
-    // 三级兜底顺序：pkb -> pkf -> 旧文件的 pk_users -> uid
+    // 三级兜底顺序：pkb -> pkf -> 后补写入的 pk_users -> uid（昵称与头像各一条）
     expect(style).toContain("key('pkbByBattle',$bid)/player[@uid=$uid]");
     expect(style).toContain("key('pkfByBattle',$bid)/player[@uid=$uid]");
     expect(style).toContain("/i/pk_users/user[@uid=$uid]/@nick");
+    expect(style).toContain("/i/pk_users/user[@uid=$uid]/@a");
+    expect(style).toContain('<z:otherwise><z:value-of select="$a3"/>');
   });
 
   /**

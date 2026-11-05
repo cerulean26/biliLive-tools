@@ -163,9 +163,10 @@ describe("A1 待补清单：flush 侧", () => {
     expect(content).not.toContain("pk_pending");
   });
 
-  it("XSL 已内置 pk_users 第三级兜底，A1 不需要改模板", () => {
+  it("XSL 对昵称与头像都有 pk_users 第三级兜底，且排在就地数据之后", () => {
     const header = buildXmlHeader();
     expect(header).toContain('name="n3" select="/i/pk_users/user[@uid=$uid]/@nick"');
+    expect(header).toContain('name="a3" select="/i/pk_users/user[@uid=$uid]/@a"');
     const n1 = header.indexOf('name="n1"');
     const n2 = header.indexOf('name="n2"');
     const n3 = header.indexOf('name="n3"');
@@ -173,6 +174,15 @@ describe("A1 待补清单：flush 侧", () => {
     expect(n1).toBeGreaterThan(-1);
     expect(n1).toBeLessThan(n2);
     expect(n2).toBeLessThan(n3);
+    // 头像同理：$a3 声明在 $av 之前，但只在 p1/p2 都缺 @a 时才被取用
+    const p1 = header.indexOf('name="p1"');
+    const a3 = header.indexOf('name="a3"');
+    // 礼物段也有一个 `name="av"`，但它带 select；pkPlayer 的是带内容的变量
+    const av = header.indexOf('<z:variable name="av">');
+    expect(p1).toBeGreaterThan(-1);
+    expect(p1).toBeLessThan(a3);
+    expect(a3).toBeLessThan(av);
+    expect(header).toContain('<z:otherwise><z:value-of select="$a3"/>');
   });
 });
 
@@ -183,7 +193,7 @@ describe("A1 后处理：backfill 侧", () => {
     await ctrl.flush();
 
     const result = await backfillPkNicknames(file, {
-      query: async (uid) => (uid === "111" ? 'A&B<C>"D"' : "选手二"),
+      query: async (uid) => ({ nickname: uid === "111" ? 'A&B<C>"D"' : "选手二" }),
     });
     expect(result.status).toBe("resolved");
     expect(result.resolved).toBe(2);
@@ -207,7 +217,7 @@ describe("A1 后处理：backfill 侧", () => {
     await ctrl.flush();
 
     const first = await backfillPkNicknames(file, {
-      query: async (uid) => (uid === "111" ? "选手一" : null),
+      query: async (uid) => (uid === "111" ? { nickname: "选手一" } : null),
     });
     expect(first.status).toBe("partial");
     expect(parsePkPendingComment(tailAfterClose(await fs.readFile(file, "utf-8")))).toEqual([
@@ -215,7 +225,9 @@ describe("A1 后处理：backfill 侧", () => {
     ]);
 
     const contentAfterFirst = await fs.readFile(file, "utf-8");
-    const second = await backfillPkNicknames(file, { query: async () => "选手二" });
+    const second = await backfillPkNicknames(file, {
+      query: async () => ({ nickname: "选手二" }),
+    });
     expect(second.status).toBe("resolved");
     const contentAfterSecond = await fs.readFile(file, "utf-8");
     // partial 重跑会再追加一张同名表（条目互斥、`string()` 取文档序第一个，功能正确）
@@ -224,7 +236,9 @@ describe("A1 后处理：backfill 侧", () => {
     expect(contentAfterSecond).toContain("选手一");
     expect(contentAfterSecond).toContain("选手二");
 
-    const third = await backfillPkNicknames(file, { query: async () => "不该被调用" });
+    const third = await backfillPkNicknames(file, {
+      query: async () => ({ nickname: "不该被调用" }),
+    });
     expect(third.status).toBe("no-pending");
     expect(await fs.readFile(file, "utf-8")).toBe(contentAfterSecond);
   });
@@ -246,7 +260,9 @@ describe("A1 后处理：backfill 侧", () => {
     ctrl.addMessage(pkScore(["111"], "b-B"));
     await ctrl.flush();
 
-    const result = await backfillPkNicknames(file, { query: async () => "接口昵称" });
+    const result = await backfillPkNicknames(file, {
+      query: async () => ({ nickname: "接口昵称", avatarUri: "aweme-avatar/api-a" }),
+    });
     expect(result.status).toBe("resolved");
 
     const content = await fs.readFile(file, "utf-8");
@@ -254,6 +270,54 @@ describe("A1 后处理：backfill 侧", () => {
     expect(content).toContain('nick="录制期昵称"');
     const map = content.slice(content.indexOf("<pk_users>"), content.indexOf("</pk_users>"));
     expect(map).toContain('nick="接口昵称"');
+    expect(map).toContain('a="aweme-avatar/api-a"');
     expect(map).not.toContain("录制期昵称");
+  });
+
+  it("后补档案同时写入昵称与头像相对 uri（缺头像的账号不写 @a）", async () => {
+    const ctrl = createRecordExtraDataController(file);
+    ctrl.addMessage(pkScore(["111", "222"]));
+    await ctrl.flush();
+
+    const result = await backfillPkNicknames(file, {
+      query: async (uid) =>
+        uid === "111"
+          ? { nickname: "选手一", avatarUri: "aweme-avatar/tos-cn-avt-0015_a&b" }
+          : { nickname: "选手二" },
+    });
+    expect(result.status).toBe("resolved");
+
+    const content = await fs.readFile(file, "utf-8");
+    const map = content.slice(content.indexOf("<pk_users>"), content.indexOf("</pk_users>"));
+    // 只存相对 uri，不存带尺寸模板/签名的绝对地址；uri 里的 & 同样要转义
+    expect(map).not.toContain("http");
+    expect(map).toContain("&amp;");
+    const parsed = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@@" }).parse(
+      content,
+    );
+    const users = Array.isArray(parsed.i.pk_users.user)
+      ? parsed.i.pk_users.user
+      : [parsed.i.pk_users.user];
+    const one = users.find((u) => String(u["@@uid"]) === "111");
+    const two = users.find((u) => String(u["@@uid"]) === "222");
+    expect(one?.["@@nick"]).toBe("选手一");
+    expect(one?.["@@a"]).toBe("aweme-avatar/tos-cn-avt-0015_a&b");
+    expect(two?.["@@nick"]).toBe("选手二");
+    expect(two?.["@@a"]).toBeUndefined();
+  });
+
+  /** 防「清单被移除、条目却被 buildPkUserMapXml 过滤掉」的假成功 */
+  it("只有头像没有昵称时不算补齐：清单保留、文件字节不变", async () => {
+    const ctrl = createRecordExtraDataController(file);
+    ctrl.addMessage(pkScore(["111"]));
+    await ctrl.flush();
+    const before = await fs.readFile(file, "utf-8");
+
+    const result = await backfillPkNicknames(file, {
+      query: async () => ({ nickname: "", avatarUri: "aweme-avatar/x" }),
+    });
+
+    expect(result.status).toBe("unresolved");
+    expect(await fs.readFile(file, "utf-8")).toBe(before);
   });
 });
