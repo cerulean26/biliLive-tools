@@ -679,9 +679,25 @@ message RoomRank {
   bool profile_hidden = 3;
 }
 
+// Webcast.Data.Rank（注意：不是 WebcastIm 里的另一个同名 Rank，那个是 {name, score}）。
+// 只在 RoomRankMessage 的字段 3 上实测出现：wire 上每条都是 {1:user, 2:varint, 3:varint, 5:varint}，
+// 与下面的编号逐一对应，且按 2 严格降序（2026-11-05 孙恩盛实测 108/108 条带 score）。
+// 字段 4/6/7/8/9（gap_description / first_gift / is_hidden / score_description / exactly_score）
+// 在 wire 上从未出现，按本仓库纪律不声明。
+message Rank {
+  User user = 1;
+  uint64 score = 2;
+  uint64 rank = 3;
+  uint64 delta = 5;
+}
+
 message RoomRankMessage {
   Common common = 1;
+  // 实测恒为 3 条，条目内只有 user（字段 1）。保留声明是因为它是「没有字段 3 时」的兜底来源。
   repeated RoomRank ranks = 2;
+  // 权威 proto 写的是单数 `Data.Rank`，但实测是 9 条（前 9 名）⇒ 必须 repeated，否则 pbjs 只留最后一条。
+  // 这是唯一携带贡献值（score）的通道，`ranks` 里没有。
+  repeated Rank audience_ranks = 3;
 }
 
 // from https://github.com/HaoDong108/DouyinBarrageGrab/blob/main/BarrageGrab/proto/message.proto
@@ -721,7 +737,30 @@ message FansclubMessage {
 // 仍未声明的（无消费方或结构膨胀）：punish_config(18) / play_tags(37) /
 // survival_info(17) / breakthrough_info(14) / operational_play(7) / scoreUpdateLogId /
 // scoreVersion / gender —— 需要时按上面的路径补回并录一场验证。
-// BattleScore（battle_scores, finish 的 4 号）已删除：零消费方，且字段与实时 userScores 一致。
+// BattleScore（battle_scores, finish 的 4 号）2026-10-14 曾以「零消费方」删除，
+// 2026-11-05 恢复：`<pkf>` 需要自带终局分数，不能再依赖「该场最后一条 linkMic 快照」
+// （实测 6 场里 4 场的最后快照早于结束 0.6~1.4 s，见 .workbuddy/tmp/pk-only/）。
+// 当年「与实时 userScores 完全一致」只是旧样本结论；恢复后须重录一场复核。
+// 字段号取自权威 proto 的 Webcast.Data.BattleScore（17057 行），**不是** UserScores（字段号不同）。
+
+// 连线用户档案（`LinkMicMethod.linked_users`，45 号）。
+//
+// ⚠️ 权威 proto 里该字段是 `repeated Data.User`（`new_douyin.proto:4637`）。这里只取
+//    `Data.User` 的 3 个字段，**编号必须照 `Data.User`**：id(1) / nickname(3) / id_str(1028)。
+//    ⛔ 不是 `BattleUserInfo.BaseUserInfo`（那里叫 `nick_name`、编号也不同）——
+//    照错了解码不报错、只读到空属性（`BattleSettings` 上踩过一次）。
+//
+// 用途：**取证**。本仓库此前从未声明过该字段，所以四份历史转储里都看不到它，也无法回溯
+// （转储只存 toJSON 结果、不存原始字节；未声明的字段在解码时被整段丢弃）。
+// 因此 2026-10-09「实测不下发」的结论**无效**——那是「未声明」被读成了「未下发」。
+// 声明后下一次真实录制即可回答：`_pk_raw.jsonl` 的 linkMic 行里有没有 `linkedUsers`。
+//   · 发：它是「中途进入 + 没等到 PK 结束」场景唯一的本地昵称来源（`<pk>` 快照自身无昵称）。
+//   · 不发：退回「同文件复用 pkb/pkf 昵称 + 主播名兜底」。
+message LinkedUser {
+  uint64 id = 1;
+  string nickname = 3;
+  string id_str = 1028;
+}
 
 message LinkMicMethod {
   Common common = 1;
@@ -730,7 +769,12 @@ message LinkMicMethod {
   // 用途：给 <pk> 分数快照打场次标记 —— 一场直播可打多场 PK，仅凭时间戳无法归属。
   uint64 battle_id = 104;
 
-  // 实时分数。本消息没有昵称字段，PK 昵称只能从 battle/battleFinish 的 user_infos 取。
+  // 连线用户档案（45）。见紧邻其上的 `LinkedUser`：**只为取证而声明**，
+  // 抖音是否真的下发尚未证实，消费方必须当作可选。
+  repeated LinkedUser linked_users = 45;
+
+  // 实时分数。`UserScores` 自身没有昵称字段；昵称只有三处来源：battle/battleFinish 的
+  // `user_infos`、本消息的 `linked_users`（待取证）、或 API 查询。
   message UserScores {
     uint64 score = 1;
     uint64 user_id = 2;
@@ -747,6 +791,22 @@ message LinkMicBattle {
   map<int64, BattleUserInfo> user_infos = 6;
 }
 
+// PK 终局分数（`LinkMicBattleFinish.battle_scores`，4 号）。
+//
+// 只声明消费方要用的字段：分数 / 名次 / 19 位用户标识。`score` 在权威 proto 里是
+// **int32**（与 `LinkMicMethod.UserScores.score` 的 uint64 不同），其余用 uint64。
+// 落 XML 前一律 String()：uint64 经 float64 会丢低位。
+message BattleScore {
+  int32 score = 1;
+  uint64 user_id = 2;
+  // 未舍入的真实标识，作键优先用它（与 BattleUserInfo.BaseUserInfo.user_id_str 同义）
+  string user_id_str = 8;
+  uint64 battle_rank = 16;
+  // 团队赛的阵营分数/名次；1v1 不下发（缺失，不是 0）
+  uint64 multi_pk_team_score = 19;
+  uint64 multi_pk_team_rank = 20;
+}
+
 // PK结束消息。除昵称与 battle_id 外，另取「结束方式」用于区分正常打完与中途结束。
 // user_infos 的字段号是 12（LinkMicBattle 是 6），两者仅复用 BattleUserInfo 结构。
 message LinkMicBattleFinish {
@@ -759,6 +819,10 @@ message LinkMicBattleFinish {
   // 单独使用没有意义（字段名只说明「提前结束这一方是否判胜」）。
   bool cut_short_win = 11;
   map<int64, BattleUserInfo> user_infos = 12;
+  // 终局分数，每人一条。这是「结算那一刻」的值，正常应当等于该场最后一条
+  // linkMic 快照 —— 但实测量者不总是同一时刻，故以本字段为准，快照只作趋势。
+  // 可能整体缺失（例如 end_reason=13 的补发消息 user_infos 也为空）。
+  repeated BattleScore battle_scores = 4;
 }
 
 // 关联同一场 PK 的开始/结束/实时消息。battle_id 是单场 PK 的唯一标识；

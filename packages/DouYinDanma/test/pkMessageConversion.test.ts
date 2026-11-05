@@ -106,6 +106,73 @@ describe("PK 消息的 decode → toJSON 转换路径", () => {
   });
 });
 
+describe("LinkMicMethod.linked_users（45 号，取证用声明）", () => {
+  /**
+   * 一条 `linked_users` 元素。编号照权威 proto 的 `Data.User`：
+   * id(1) / nickname(3) / id_str(1028)。⛔ 不是 `BaseUserInfo` 的 `nick_name`。
+   */
+  function linkedUser(id: string, nickname: string): number[] {
+    return [
+      ...fVarint(1, BigInt(id)),
+      ...fLenDelim(3, [...Buffer.from(nickname, "utf8")]),
+      ...fLenDelim(1028, [...Buffer.from(id, "utf8")]),
+    ];
+  }
+
+  /** `LinkMicMethod{ user_scores(17), linked_users(45)…, battle_id(104) }` */
+  function linkMicPayload(users: number[][]): number[] {
+    return [
+      ...fLenDelim(17, [
+        ...fVarint(1, 46654n),
+        ...fVarint(2, BigInt(REAL_CHAN)),
+        ...fVarint(8, 1n),
+      ]),
+      ...users.flatMap((u) => fLenDelim(45, u)),
+      ...fVarint(104, 7704368245222380594n),
+    ];
+  }
+
+  it("解出 id / nickname / id_str，19 位 id 保持字符串", () => {
+    const m = douyin.LinkMicMethod.decode(
+      Uint8Array.from(linkMicPayload([linkedUser(REAL_CHAN, "迪士尼在逃公主👸")])),
+    );
+    const json = m.toJSON() as unknown as {
+      linkedUsers?: { id?: unknown; nickname?: string; idStr?: string }[];
+      userScores?: { score?: unknown; userId?: unknown }[];
+      battleId?: unknown;
+    };
+    expect(json.linkedUsers).toHaveLength(1);
+    expect(json.linkedUsers?.[0].id).toBe(REAL_CHAN);
+    expect(typeof json.linkedUsers?.[0].id).toBe("string");
+    expect(json.linkedUsers?.[0].nickname).toBe("迪士尼在逃公主👸");
+    expect(json.linkedUsers?.[0].idStr).toBe(REAL_CHAN);
+    // 同消息的既有字段不受影响
+    expect(json.userScores).toHaveLength(1);
+    expect(json.userScores?.[0].score).toBe("46654");
+    expect(json.battleId).toBe("7704368245222380594");
+  });
+
+  it("只解析已声明的 3 个字段（多余字段不解析，防止误加声明）", () => {
+    // 在元素里多塞一个 Data.User.gender(4)——本仓库未声明，必须不出现
+    const body = [...linkedUser(REAL_CHAN, "甲"), ...fVarint(4, 2n)];
+    const json = douyin.LinkMicMethod.decode(
+      Uint8Array.from([...fLenDelim(45, body)]),
+    ).toJSON() as unknown as { linkedUsers?: Record<string, unknown>[] };
+    expect(Object.keys(json.linkedUsers?.[0] ?? {}).sort()).toEqual(["id", "idStr", "nickname"]);
+  });
+
+  it("未下发 linked_users 时不产生 linkedUsers（消费方必须当作可选）", () => {
+    const bytes = Uint8Array.from([
+      ...fLenDelim(17, [...fVarint(1, 100n), ...fVarint(2, 123n)]),
+      ...fVarint(104, 123n),
+    ]);
+    const json = douyin.LinkMicMethod.decode(bytes).toJSON() as unknown as {
+      linkedUsers?: unknown;
+    };
+    expect(json.linkedUsers).toBeUndefined();
+  });
+});
+
 /**
  * 链路级护栏：直接驱动 `DouYinDanmaClient.decode()` 的 `WebcastLinkMicBattleFinishMethod`
  * 分支 —— 即 index.ts 里真正调 `toJSON()` 的那一行。
@@ -165,5 +232,35 @@ describe("index.ts 的 PK 分支（链路级）", () => {
     expect(msg.battleSettings?.channelId).toBe(REAL_CHAN);
     expect(typeof msg.battleSettings?.channelId).toBe("string");
     expect(msg.battleSettings?.battleId).toBe("777888999");
+  });
+
+  it("decode() 走 WebcastLinkMicMethod 分支，linkedUsers 随 toJSON 一起透出", async () => {
+    const client = new DouYinDanmaClient("123", { autoStart: false });
+    const received: unknown[] = [];
+    client.on("linkMic", (m) => received.push(m));
+
+    // linked_users(45) 内：id(1) / nickname(3)
+    const user = [
+      ...fVarint(1, BigInt(REAL_CHAN)),
+      ...fLenDelim(3, [...Buffer.from("臭皮酱", "utf8")]),
+    ];
+    const payload = [
+      ...fLenDelim(17, [...fVarint(1, 999n), ...fVarint(2, BigInt(REAL_CHAN))]),
+      ...fLenDelim(45, user),
+    ];
+
+    const wire = wrapPushFrame(wrapResponse(wrapMessage("WebcastLinkMicMethod", payload)));
+    await client.decode(Buffer.from(wire));
+
+    expect(received).toHaveLength(1);
+    const msg = received[0] as {
+      linkedUsers?: { id?: unknown; nickname?: string }[];
+      userScores?: unknown[];
+    };
+    // 这条链路正是 _pk_raw.jsonl 的来源：声明生效后转储里才看得到这个字段
+    expect(msg.linkedUsers).toHaveLength(1);
+    expect(msg.linkedUsers?.[0].id).toBe(REAL_CHAN);
+    expect(msg.linkedUsers?.[0].nickname).toBe("臭皮酱");
+    expect(msg.userScores).toHaveLength(1);
   });
 });

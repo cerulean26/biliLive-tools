@@ -23751,6 +23751,367 @@ export const douyin = ($root.douyin = (() => {
     return RoomRank;
   })();
 
+  douyin.Rank = (function () {
+    /**
+     * Properties of a Rank.
+     * @memberof douyin
+     * @interface IRank
+     * @property {douyin.IUser|null} [user] Rank user
+     * @property {number|Long|null} [score] Rank score
+     * @property {number|Long|null} [rank] Rank rank
+     * @property {number|Long|null} [delta] Rank delta
+     */
+
+    /**
+     * Constructs a new Rank.
+     * @memberof douyin
+     * @classdesc Represents a Rank.
+     * @implements IRank
+     * @constructor
+     * @param {douyin.IRank=} [properties] Properties to set
+     */
+    function Rank(properties) {
+      if (properties)
+        for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+          if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
+    }
+
+    /**
+     * Rank user.
+     * @member {douyin.IUser|null|undefined} user
+     * @memberof douyin.Rank
+     * @instance
+     */
+    Rank.prototype.user = null;
+
+    /**
+     * Rank score.
+     * @member {number|Long} score
+     * @memberof douyin.Rank
+     * @instance
+     */
+    Rank.prototype.score = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * Rank rank.
+     * @member {number|Long} rank
+     * @memberof douyin.Rank
+     * @instance
+     */
+    Rank.prototype.rank = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * Rank delta.
+     * @member {number|Long} delta
+     * @memberof douyin.Rank
+     * @instance
+     */
+    Rank.prototype.delta = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * Creates a new Rank instance using the specified properties.
+     * @function create
+     * @memberof douyin.Rank
+     * @static
+     * @param {douyin.IRank=} [properties] Properties to set
+     * @returns {douyin.Rank} Rank instance
+     */
+    Rank.create = function create(properties) {
+      return new Rank(properties);
+    };
+
+    /**
+     * Encodes the specified Rank message. Does not implicitly {@link douyin.Rank.verify|verify} messages.
+     * @function encode
+     * @memberof douyin.Rank
+     * @static
+     * @param {douyin.IRank} message Rank message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    Rank.encode = function encode(message, writer) {
+      if (!writer) writer = $Writer.create();
+      if (message.user != null && Object.hasOwnProperty.call(message, "user"))
+        $root.douyin.User.encode(
+          message.user,
+          writer.uint32(/* id 1, wireType 2 =*/ 10).fork(),
+        ).ldelim();
+      if (message.score != null && Object.hasOwnProperty.call(message, "score"))
+        writer.uint32(/* id 2, wireType 0 =*/ 16).uint64(message.score);
+      if (message.rank != null && Object.hasOwnProperty.call(message, "rank"))
+        writer.uint32(/* id 3, wireType 0 =*/ 24).uint64(message.rank);
+      if (message.delta != null && Object.hasOwnProperty.call(message, "delta"))
+        writer.uint32(/* id 5, wireType 0 =*/ 40).uint64(message.delta);
+      return writer;
+    };
+
+    /**
+     * Encodes the specified Rank message, length delimited. Does not implicitly {@link douyin.Rank.verify|verify} messages.
+     * @function encodeDelimited
+     * @memberof douyin.Rank
+     * @static
+     * @param {douyin.IRank} message Rank message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    Rank.encodeDelimited = function encodeDelimited(message, writer) {
+      return this.encode(message, writer).ldelim();
+    };
+
+    /**
+     * Decodes a Rank message from the specified reader or buffer.
+     * @function decode
+     * @memberof douyin.Rank
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @param {number} [length] Message length if known beforehand
+     * @returns {douyin.Rank} Rank
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    Rank.decode = function decode(reader, length) {
+      if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+      let end = length === undefined ? reader.len : reader.pos + length,
+        message = new $root.douyin.Rank();
+      while (reader.pos < end) {
+        let tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            message.user = $root.douyin.User.decode(reader, reader.uint32());
+            break;
+          }
+          case 2: {
+            message.score = reader.uint64();
+            break;
+          }
+          case 3: {
+            message.rank = reader.uint64();
+            break;
+          }
+          case 5: {
+            message.delta = reader.uint64();
+            break;
+          }
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+      return message;
+    };
+
+    /**
+     * Decodes a Rank message from the specified reader or buffer, length delimited.
+     * @function decodeDelimited
+     * @memberof douyin.Rank
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @returns {douyin.Rank} Rank
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    Rank.decodeDelimited = function decodeDelimited(reader) {
+      if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+      return this.decode(reader, reader.uint32());
+    };
+
+    /**
+     * Verifies a Rank message.
+     * @function verify
+     * @memberof douyin.Rank
+     * @static
+     * @param {Object.<string,*>} message Plain object to verify
+     * @returns {string|null} `null` if valid, otherwise the reason why it is not
+     */
+    Rank.verify = function verify(message) {
+      if (typeof message !== "object" || message === null) return "object expected";
+      if (message.user != null && message.hasOwnProperty("user")) {
+        let error = $root.douyin.User.verify(message.user);
+        if (error) return "user." + error;
+      }
+      if (message.score != null && message.hasOwnProperty("score"))
+        if (
+          !$util.isInteger(message.score) &&
+          !(
+            message.score &&
+            $util.isInteger(message.score.low) &&
+            $util.isInteger(message.score.high)
+          )
+        )
+          return "score: integer|Long expected";
+      if (message.rank != null && message.hasOwnProperty("rank"))
+        if (
+          !$util.isInteger(message.rank) &&
+          !(message.rank && $util.isInteger(message.rank.low) && $util.isInteger(message.rank.high))
+        )
+          return "rank: integer|Long expected";
+      if (message.delta != null && message.hasOwnProperty("delta"))
+        if (
+          !$util.isInteger(message.delta) &&
+          !(
+            message.delta &&
+            $util.isInteger(message.delta.low) &&
+            $util.isInteger(message.delta.high)
+          )
+        )
+          return "delta: integer|Long expected";
+      return null;
+    };
+
+    /**
+     * Creates a Rank message from a plain object. Also converts values to their respective internal types.
+     * @function fromObject
+     * @memberof douyin.Rank
+     * @static
+     * @param {Object.<string,*>} object Plain object
+     * @returns {douyin.Rank} Rank
+     */
+    Rank.fromObject = function fromObject(object) {
+      if (object instanceof $root.douyin.Rank) return object;
+      let message = new $root.douyin.Rank();
+      if (object.user != null) {
+        if (typeof object.user !== "object") throw TypeError(".douyin.Rank.user: object expected");
+        message.user = $root.douyin.User.fromObject(object.user);
+      }
+      if (object.score != null)
+        if ($util.Long) (message.score = $util.Long.fromValue(object.score)).unsigned = true;
+        else if (typeof object.score === "string") message.score = parseInt(object.score, 10);
+        else if (typeof object.score === "number") message.score = object.score;
+        else if (typeof object.score === "object")
+          message.score = new $util.LongBits(
+            object.score.low >>> 0,
+            object.score.high >>> 0,
+          ).toNumber(true);
+      if (object.rank != null)
+        if ($util.Long) (message.rank = $util.Long.fromValue(object.rank)).unsigned = true;
+        else if (typeof object.rank === "string") message.rank = parseInt(object.rank, 10);
+        else if (typeof object.rank === "number") message.rank = object.rank;
+        else if (typeof object.rank === "object")
+          message.rank = new $util.LongBits(object.rank.low >>> 0, object.rank.high >>> 0).toNumber(
+            true,
+          );
+      if (object.delta != null)
+        if ($util.Long) (message.delta = $util.Long.fromValue(object.delta)).unsigned = true;
+        else if (typeof object.delta === "string") message.delta = parseInt(object.delta, 10);
+        else if (typeof object.delta === "number") message.delta = object.delta;
+        else if (typeof object.delta === "object")
+          message.delta = new $util.LongBits(
+            object.delta.low >>> 0,
+            object.delta.high >>> 0,
+          ).toNumber(true);
+      return message;
+    };
+
+    /**
+     * Creates a plain object from a Rank message. Also converts values to other types if specified.
+     * @function toObject
+     * @memberof douyin.Rank
+     * @static
+     * @param {douyin.Rank} message Rank
+     * @param {$protobuf.IConversionOptions} [options] Conversion options
+     * @returns {Object.<string,*>} Plain object
+     */
+    Rank.toObject = function toObject(message, options) {
+      if (!options) options = {};
+      let object = {};
+      if (options.defaults) {
+        object.user = null;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.score =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.score = options.longs === String ? "0" : 0;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.rank =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.rank = options.longs === String ? "0" : 0;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.delta =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.delta = options.longs === String ? "0" : 0;
+      }
+      if (message.user != null && message.hasOwnProperty("user"))
+        object.user = $root.douyin.User.toObject(message.user, options);
+      if (message.score != null && message.hasOwnProperty("score"))
+        if (typeof message.score === "number")
+          object.score = options.longs === String ? String(message.score) : message.score;
+        else
+          object.score =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.score)
+              : options.longs === Number
+                ? new $util.LongBits(message.score.low >>> 0, message.score.high >>> 0).toNumber(
+                    true,
+                  )
+                : message.score;
+      if (message.rank != null && message.hasOwnProperty("rank"))
+        if (typeof message.rank === "number")
+          object.rank = options.longs === String ? String(message.rank) : message.rank;
+        else
+          object.rank =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.rank)
+              : options.longs === Number
+                ? new $util.LongBits(message.rank.low >>> 0, message.rank.high >>> 0).toNumber(true)
+                : message.rank;
+      if (message.delta != null && message.hasOwnProperty("delta"))
+        if (typeof message.delta === "number")
+          object.delta = options.longs === String ? String(message.delta) : message.delta;
+        else
+          object.delta =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.delta)
+              : options.longs === Number
+                ? new $util.LongBits(message.delta.low >>> 0, message.delta.high >>> 0).toNumber(
+                    true,
+                  )
+                : message.delta;
+      return object;
+    };
+
+    /**
+     * Converts this Rank to JSON.
+     * @function toJSON
+     * @memberof douyin.Rank
+     * @instance
+     * @returns {Object.<string,*>} JSON object
+     */
+    Rank.prototype.toJSON = function toJSON() {
+      return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+    };
+
+    /**
+     * Gets the default type url for Rank
+     * @function getTypeUrl
+     * @memberof douyin.Rank
+     * @static
+     * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+     * @returns {string} The default type url
+     */
+    Rank.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+      if (typeUrlPrefix === undefined) {
+        typeUrlPrefix = "type.googleapis.com";
+      }
+      return typeUrlPrefix + "/douyin.Rank";
+    };
+
+    return Rank;
+  })();
+
   douyin.RoomRankMessage = (function () {
     /**
      * Properties of a RoomRankMessage.
@@ -23758,6 +24119,7 @@ export const douyin = ($root.douyin = (() => {
      * @interface IRoomRankMessage
      * @property {douyin.ICommon|null} [common] RoomRankMessage common
      * @property {Array.<douyin.IRoomRank>|null} [ranks] RoomRankMessage ranks
+     * @property {Array.<douyin.IRank>|null} [audienceRanks] RoomRankMessage audienceRanks
      */
 
     /**
@@ -23770,6 +24132,7 @@ export const douyin = ($root.douyin = (() => {
      */
     function RoomRankMessage(properties) {
       this.ranks = [];
+      this.audienceRanks = [];
       if (properties)
         for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
           if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
@@ -23790,6 +24153,14 @@ export const douyin = ($root.douyin = (() => {
      * @instance
      */
     RoomRankMessage.prototype.ranks = $util.emptyArray;
+
+    /**
+     * RoomRankMessage audienceRanks.
+     * @member {Array.<douyin.IRank>} audienceRanks
+     * @memberof douyin.RoomRankMessage
+     * @instance
+     */
+    RoomRankMessage.prototype.audienceRanks = $util.emptyArray;
 
     /**
      * Creates a new RoomRankMessage instance using the specified properties.
@@ -23824,6 +24195,12 @@ export const douyin = ($root.douyin = (() => {
           $root.douyin.RoomRank.encode(
             message.ranks[i],
             writer.uint32(/* id 2, wireType 2 =*/ 18).fork(),
+          ).ldelim();
+      if (message.audienceRanks != null && message.audienceRanks.length)
+        for (let i = 0; i < message.audienceRanks.length; ++i)
+          $root.douyin.Rank.encode(
+            message.audienceRanks[i],
+            writer.uint32(/* id 3, wireType 2 =*/ 26).fork(),
           ).ldelim();
       return writer;
     };
@@ -23866,6 +24243,12 @@ export const douyin = ($root.douyin = (() => {
           case 2: {
             if (!(message.ranks && message.ranks.length)) message.ranks = [];
             message.ranks.push($root.douyin.RoomRank.decode(reader, reader.uint32()));
+            break;
+          }
+          case 3: {
+            if (!(message.audienceRanks && message.audienceRanks.length))
+              message.audienceRanks = [];
+            message.audienceRanks.push($root.douyin.Rank.decode(reader, reader.uint32()));
             break;
           }
           default:
@@ -23912,6 +24295,13 @@ export const douyin = ($root.douyin = (() => {
           if (error) return "ranks." + error;
         }
       }
+      if (message.audienceRanks != null && message.hasOwnProperty("audienceRanks")) {
+        if (!Array.isArray(message.audienceRanks)) return "audienceRanks: array expected";
+        for (let i = 0; i < message.audienceRanks.length; ++i) {
+          let error = $root.douyin.Rank.verify(message.audienceRanks[i]);
+          if (error) return "audienceRanks." + error;
+        }
+      }
       return null;
     };
 
@@ -23941,6 +24331,16 @@ export const douyin = ($root.douyin = (() => {
           message.ranks[i] = $root.douyin.RoomRank.fromObject(object.ranks[i]);
         }
       }
+      if (object.audienceRanks) {
+        if (!Array.isArray(object.audienceRanks))
+          throw TypeError(".douyin.RoomRankMessage.audienceRanks: array expected");
+        message.audienceRanks = [];
+        for (let i = 0; i < object.audienceRanks.length; ++i) {
+          if (typeof object.audienceRanks[i] !== "object")
+            throw TypeError(".douyin.RoomRankMessage.audienceRanks: object expected");
+          message.audienceRanks[i] = $root.douyin.Rank.fromObject(object.audienceRanks[i]);
+        }
+      }
       return message;
     };
 
@@ -23956,7 +24356,10 @@ export const douyin = ($root.douyin = (() => {
     RoomRankMessage.toObject = function toObject(message, options) {
       if (!options) options = {};
       let object = {};
-      if (options.arrays || options.defaults) object.ranks = [];
+      if (options.arrays || options.defaults) {
+        object.ranks = [];
+        object.audienceRanks = [];
+      }
       if (options.defaults) object.common = null;
       if (message.common != null && message.hasOwnProperty("common"))
         object.common = $root.douyin.Common.toObject(message.common, options);
@@ -23964,6 +24367,11 @@ export const douyin = ($root.douyin = (() => {
         object.ranks = [];
         for (let j = 0; j < message.ranks.length; ++j)
           object.ranks[j] = $root.douyin.RoomRank.toObject(message.ranks[j], options);
+      }
+      if (message.audienceRanks && message.audienceRanks.length) {
+        object.audienceRanks = [];
+        for (let j = 0; j < message.audienceRanks.length; ++j)
+          object.audienceRanks[j] = $root.douyin.Rank.toObject(message.audienceRanks[j], options);
       }
       return object;
     };
@@ -24497,6 +24905,267 @@ export const douyin = ($root.douyin = (() => {
     return FansclubMessage;
   })();
 
+  douyin.LinkedUser = (function () {
+    /**
+     * Properties of a LinkedUser.
+     * @memberof douyin
+     * @interface ILinkedUser
+     * @property {number|Long|null} [id] LinkedUser id
+     * @property {string|null} [nickname] LinkedUser nickname
+     * @property {string|null} [idStr] LinkedUser idStr
+     */
+
+    /**
+     * Constructs a new LinkedUser.
+     * @memberof douyin
+     * @classdesc Represents a LinkedUser.
+     * @implements ILinkedUser
+     * @constructor
+     * @param {douyin.ILinkedUser=} [properties] Properties to set
+     */
+    function LinkedUser(properties) {
+      if (properties)
+        for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+          if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
+    }
+
+    /**
+     * LinkedUser id.
+     * @member {number|Long} id
+     * @memberof douyin.LinkedUser
+     * @instance
+     */
+    LinkedUser.prototype.id = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * LinkedUser nickname.
+     * @member {string} nickname
+     * @memberof douyin.LinkedUser
+     * @instance
+     */
+    LinkedUser.prototype.nickname = "";
+
+    /**
+     * LinkedUser idStr.
+     * @member {string} idStr
+     * @memberof douyin.LinkedUser
+     * @instance
+     */
+    LinkedUser.prototype.idStr = "";
+
+    /**
+     * Creates a new LinkedUser instance using the specified properties.
+     * @function create
+     * @memberof douyin.LinkedUser
+     * @static
+     * @param {douyin.ILinkedUser=} [properties] Properties to set
+     * @returns {douyin.LinkedUser} LinkedUser instance
+     */
+    LinkedUser.create = function create(properties) {
+      return new LinkedUser(properties);
+    };
+
+    /**
+     * Encodes the specified LinkedUser message. Does not implicitly {@link douyin.LinkedUser.verify|verify} messages.
+     * @function encode
+     * @memberof douyin.LinkedUser
+     * @static
+     * @param {douyin.ILinkedUser} message LinkedUser message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    LinkedUser.encode = function encode(message, writer) {
+      if (!writer) writer = $Writer.create();
+      if (message.id != null && Object.hasOwnProperty.call(message, "id"))
+        writer.uint32(/* id 1, wireType 0 =*/ 8).uint64(message.id);
+      if (message.nickname != null && Object.hasOwnProperty.call(message, "nickname"))
+        writer.uint32(/* id 3, wireType 2 =*/ 26).string(message.nickname);
+      if (message.idStr != null && Object.hasOwnProperty.call(message, "idStr"))
+        writer.uint32(/* id 1028, wireType 2 =*/ 8226).string(message.idStr);
+      return writer;
+    };
+
+    /**
+     * Encodes the specified LinkedUser message, length delimited. Does not implicitly {@link douyin.LinkedUser.verify|verify} messages.
+     * @function encodeDelimited
+     * @memberof douyin.LinkedUser
+     * @static
+     * @param {douyin.ILinkedUser} message LinkedUser message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    LinkedUser.encodeDelimited = function encodeDelimited(message, writer) {
+      return this.encode(message, writer).ldelim();
+    };
+
+    /**
+     * Decodes a LinkedUser message from the specified reader or buffer.
+     * @function decode
+     * @memberof douyin.LinkedUser
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @param {number} [length] Message length if known beforehand
+     * @returns {douyin.LinkedUser} LinkedUser
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    LinkedUser.decode = function decode(reader, length) {
+      if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+      let end = length === undefined ? reader.len : reader.pos + length,
+        message = new $root.douyin.LinkedUser();
+      while (reader.pos < end) {
+        let tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            message.id = reader.uint64();
+            break;
+          }
+          case 3: {
+            message.nickname = reader.string();
+            break;
+          }
+          case 1028: {
+            message.idStr = reader.string();
+            break;
+          }
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+      return message;
+    };
+
+    /**
+     * Decodes a LinkedUser message from the specified reader or buffer, length delimited.
+     * @function decodeDelimited
+     * @memberof douyin.LinkedUser
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @returns {douyin.LinkedUser} LinkedUser
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    LinkedUser.decodeDelimited = function decodeDelimited(reader) {
+      if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+      return this.decode(reader, reader.uint32());
+    };
+
+    /**
+     * Verifies a LinkedUser message.
+     * @function verify
+     * @memberof douyin.LinkedUser
+     * @static
+     * @param {Object.<string,*>} message Plain object to verify
+     * @returns {string|null} `null` if valid, otherwise the reason why it is not
+     */
+    LinkedUser.verify = function verify(message) {
+      if (typeof message !== "object" || message === null) return "object expected";
+      if (message.id != null && message.hasOwnProperty("id"))
+        if (
+          !$util.isInteger(message.id) &&
+          !(message.id && $util.isInteger(message.id.low) && $util.isInteger(message.id.high))
+        )
+          return "id: integer|Long expected";
+      if (message.nickname != null && message.hasOwnProperty("nickname"))
+        if (!$util.isString(message.nickname)) return "nickname: string expected";
+      if (message.idStr != null && message.hasOwnProperty("idStr"))
+        if (!$util.isString(message.idStr)) return "idStr: string expected";
+      return null;
+    };
+
+    /**
+     * Creates a LinkedUser message from a plain object. Also converts values to their respective internal types.
+     * @function fromObject
+     * @memberof douyin.LinkedUser
+     * @static
+     * @param {Object.<string,*>} object Plain object
+     * @returns {douyin.LinkedUser} LinkedUser
+     */
+    LinkedUser.fromObject = function fromObject(object) {
+      if (object instanceof $root.douyin.LinkedUser) return object;
+      let message = new $root.douyin.LinkedUser();
+      if (object.id != null)
+        if ($util.Long) (message.id = $util.Long.fromValue(object.id)).unsigned = true;
+        else if (typeof object.id === "string") message.id = parseInt(object.id, 10);
+        else if (typeof object.id === "number") message.id = object.id;
+        else if (typeof object.id === "object")
+          message.id = new $util.LongBits(object.id.low >>> 0, object.id.high >>> 0).toNumber(true);
+      if (object.nickname != null) message.nickname = String(object.nickname);
+      if (object.idStr != null) message.idStr = String(object.idStr);
+      return message;
+    };
+
+    /**
+     * Creates a plain object from a LinkedUser message. Also converts values to other types if specified.
+     * @function toObject
+     * @memberof douyin.LinkedUser
+     * @static
+     * @param {douyin.LinkedUser} message LinkedUser
+     * @param {$protobuf.IConversionOptions} [options] Conversion options
+     * @returns {Object.<string,*>} Plain object
+     */
+    LinkedUser.toObject = function toObject(message, options) {
+      if (!options) options = {};
+      let object = {};
+      if (options.defaults) {
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.id =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.id = options.longs === String ? "0" : 0;
+        object.nickname = "";
+        object.idStr = "";
+      }
+      if (message.id != null && message.hasOwnProperty("id"))
+        if (typeof message.id === "number")
+          object.id = options.longs === String ? String(message.id) : message.id;
+        else
+          object.id =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.id)
+              : options.longs === Number
+                ? new $util.LongBits(message.id.low >>> 0, message.id.high >>> 0).toNumber(true)
+                : message.id;
+      if (message.nickname != null && message.hasOwnProperty("nickname"))
+        object.nickname = message.nickname;
+      if (message.idStr != null && message.hasOwnProperty("idStr")) object.idStr = message.idStr;
+      return object;
+    };
+
+    /**
+     * Converts this LinkedUser to JSON.
+     * @function toJSON
+     * @memberof douyin.LinkedUser
+     * @instance
+     * @returns {Object.<string,*>} JSON object
+     */
+    LinkedUser.prototype.toJSON = function toJSON() {
+      return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+    };
+
+    /**
+     * Gets the default type url for LinkedUser
+     * @function getTypeUrl
+     * @memberof douyin.LinkedUser
+     * @static
+     * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+     * @returns {string} The default type url
+     */
+    LinkedUser.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+      if (typeUrlPrefix === undefined) {
+        typeUrlPrefix = "type.googleapis.com";
+      }
+      return typeUrlPrefix + "/douyin.LinkedUser";
+    };
+
+    return LinkedUser;
+  })();
+
   douyin.LinkMicMethod = (function () {
     /**
      * Properties of a LinkMicMethod.
@@ -24505,6 +25174,7 @@ export const douyin = ($root.douyin = (() => {
      * @property {douyin.ICommon|null} [common] LinkMicMethod common
      * @property {Array.<douyin.LinkMicMethod.IUserScores>|null} [userScores] LinkMicMethod userScores
      * @property {number|Long|null} [battleId] LinkMicMethod battleId
+     * @property {Array.<douyin.ILinkedUser>|null} [linkedUsers] LinkMicMethod linkedUsers
      */
 
     /**
@@ -24517,6 +25187,7 @@ export const douyin = ($root.douyin = (() => {
      */
     function LinkMicMethod(properties) {
       this.userScores = [];
+      this.linkedUsers = [];
       if (properties)
         for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
           if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
@@ -24545,6 +25216,14 @@ export const douyin = ($root.douyin = (() => {
      * @instance
      */
     LinkMicMethod.prototype.battleId = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * LinkMicMethod linkedUsers.
+     * @member {Array.<douyin.ILinkedUser>} linkedUsers
+     * @memberof douyin.LinkMicMethod
+     * @instance
+     */
+    LinkMicMethod.prototype.linkedUsers = $util.emptyArray;
 
     /**
      * Creates a new LinkMicMethod instance using the specified properties.
@@ -24579,6 +25258,12 @@ export const douyin = ($root.douyin = (() => {
           $root.douyin.LinkMicMethod.UserScores.encode(
             message.userScores[i],
             writer.uint32(/* id 17, wireType 2 =*/ 138).fork(),
+          ).ldelim();
+      if (message.linkedUsers != null && message.linkedUsers.length)
+        for (let i = 0; i < message.linkedUsers.length; ++i)
+          $root.douyin.LinkedUser.encode(
+            message.linkedUsers[i],
+            writer.uint32(/* id 45, wireType 2 =*/ 362).fork(),
           ).ldelim();
       if (message.battleId != null && Object.hasOwnProperty.call(message, "battleId"))
         writer.uint32(/* id 104, wireType 0 =*/ 832).uint64(message.battleId);
@@ -24629,6 +25314,11 @@ export const douyin = ($root.douyin = (() => {
           }
           case 104: {
             message.battleId = reader.uint64();
+            break;
+          }
+          case 45: {
+            if (!(message.linkedUsers && message.linkedUsers.length)) message.linkedUsers = [];
+            message.linkedUsers.push($root.douyin.LinkedUser.decode(reader, reader.uint32()));
             break;
           }
           default:
@@ -24685,6 +25375,13 @@ export const douyin = ($root.douyin = (() => {
           )
         )
           return "battleId: integer|Long expected";
+      if (message.linkedUsers != null && message.hasOwnProperty("linkedUsers")) {
+        if (!Array.isArray(message.linkedUsers)) return "linkedUsers: array expected";
+        for (let i = 0; i < message.linkedUsers.length; ++i) {
+          let error = $root.douyin.LinkedUser.verify(message.linkedUsers[i]);
+          if (error) return "linkedUsers." + error;
+        }
+      }
       return null;
     };
 
@@ -24726,6 +25423,16 @@ export const douyin = ($root.douyin = (() => {
             object.battleId.low >>> 0,
             object.battleId.high >>> 0,
           ).toNumber(true);
+      if (object.linkedUsers) {
+        if (!Array.isArray(object.linkedUsers))
+          throw TypeError(".douyin.LinkMicMethod.linkedUsers: array expected");
+        message.linkedUsers = [];
+        for (let i = 0; i < object.linkedUsers.length; ++i) {
+          if (typeof object.linkedUsers[i] !== "object")
+            throw TypeError(".douyin.LinkMicMethod.linkedUsers: object expected");
+          message.linkedUsers[i] = $root.douyin.LinkedUser.fromObject(object.linkedUsers[i]);
+        }
+      }
       return message;
     };
 
@@ -24741,7 +25448,10 @@ export const douyin = ($root.douyin = (() => {
     LinkMicMethod.toObject = function toObject(message, options) {
       if (!options) options = {};
       let object = {};
-      if (options.arrays || options.defaults) object.userScores = [];
+      if (options.arrays || options.defaults) {
+        object.userScores = [];
+        object.linkedUsers = [];
+      }
       if (options.defaults) {
         object.common = null;
         if ($util.Long) {
@@ -24763,6 +25473,11 @@ export const douyin = ($root.douyin = (() => {
             message.userScores[j],
             options,
           );
+      }
+      if (message.linkedUsers && message.linkedUsers.length) {
+        object.linkedUsers = [];
+        for (let j = 0; j < message.linkedUsers.length; ++j)
+          object.linkedUsers[j] = $root.douyin.LinkedUser.toObject(message.linkedUsers[j], options);
       }
       if (message.battleId != null && message.hasOwnProperty("battleId"))
         if (typeof message.battleId === "number")
@@ -25601,6 +26316,459 @@ export const douyin = ($root.douyin = (() => {
     return LinkMicBattle;
   })();
 
+  douyin.BattleScore = (function () {
+    /**
+     * Properties of a BattleScore.
+     * @memberof douyin
+     * @interface IBattleScore
+     * @property {number|null} [score] BattleScore score
+     * @property {number|Long|null} [userId] BattleScore userId
+     * @property {string|null} [userIdStr] BattleScore userIdStr
+     * @property {number|Long|null} [battleRank] BattleScore battleRank
+     * @property {number|Long|null} [multiPkTeamScore] BattleScore multiPkTeamScore
+     * @property {number|Long|null} [multiPkTeamRank] BattleScore multiPkTeamRank
+     */
+
+    /**
+     * Constructs a new BattleScore.
+     * @memberof douyin
+     * @classdesc Represents a BattleScore.
+     * @implements IBattleScore
+     * @constructor
+     * @param {douyin.IBattleScore=} [properties] Properties to set
+     */
+    function BattleScore(properties) {
+      if (properties)
+        for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+          if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
+    }
+
+    /**
+     * BattleScore score.
+     * @member {number} score
+     * @memberof douyin.BattleScore
+     * @instance
+     */
+    BattleScore.prototype.score = 0;
+
+    /**
+     * BattleScore userId.
+     * @member {number|Long} userId
+     * @memberof douyin.BattleScore
+     * @instance
+     */
+    BattleScore.prototype.userId = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * BattleScore userIdStr.
+     * @member {string} userIdStr
+     * @memberof douyin.BattleScore
+     * @instance
+     */
+    BattleScore.prototype.userIdStr = "";
+
+    /**
+     * BattleScore battleRank.
+     * @member {number|Long} battleRank
+     * @memberof douyin.BattleScore
+     * @instance
+     */
+    BattleScore.prototype.battleRank = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * BattleScore multiPkTeamScore.
+     * @member {number|Long} multiPkTeamScore
+     * @memberof douyin.BattleScore
+     * @instance
+     */
+    BattleScore.prototype.multiPkTeamScore = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * BattleScore multiPkTeamRank.
+     * @member {number|Long} multiPkTeamRank
+     * @memberof douyin.BattleScore
+     * @instance
+     */
+    BattleScore.prototype.multiPkTeamRank = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * Creates a new BattleScore instance using the specified properties.
+     * @function create
+     * @memberof douyin.BattleScore
+     * @static
+     * @param {douyin.IBattleScore=} [properties] Properties to set
+     * @returns {douyin.BattleScore} BattleScore instance
+     */
+    BattleScore.create = function create(properties) {
+      return new BattleScore(properties);
+    };
+
+    /**
+     * Encodes the specified BattleScore message. Does not implicitly {@link douyin.BattleScore.verify|verify} messages.
+     * @function encode
+     * @memberof douyin.BattleScore
+     * @static
+     * @param {douyin.IBattleScore} message BattleScore message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    BattleScore.encode = function encode(message, writer) {
+      if (!writer) writer = $Writer.create();
+      if (message.score != null && Object.hasOwnProperty.call(message, "score"))
+        writer.uint32(/* id 1, wireType 0 =*/ 8).int32(message.score);
+      if (message.userId != null && Object.hasOwnProperty.call(message, "userId"))
+        writer.uint32(/* id 2, wireType 0 =*/ 16).uint64(message.userId);
+      if (message.userIdStr != null && Object.hasOwnProperty.call(message, "userIdStr"))
+        writer.uint32(/* id 8, wireType 2 =*/ 66).string(message.userIdStr);
+      if (message.battleRank != null && Object.hasOwnProperty.call(message, "battleRank"))
+        writer.uint32(/* id 16, wireType 0 =*/ 128).uint64(message.battleRank);
+      if (
+        message.multiPkTeamScore != null &&
+        Object.hasOwnProperty.call(message, "multiPkTeamScore")
+      )
+        writer.uint32(/* id 19, wireType 0 =*/ 152).uint64(message.multiPkTeamScore);
+      if (message.multiPkTeamRank != null && Object.hasOwnProperty.call(message, "multiPkTeamRank"))
+        writer.uint32(/* id 20, wireType 0 =*/ 160).uint64(message.multiPkTeamRank);
+      return writer;
+    };
+
+    /**
+     * Encodes the specified BattleScore message, length delimited. Does not implicitly {@link douyin.BattleScore.verify|verify} messages.
+     * @function encodeDelimited
+     * @memberof douyin.BattleScore
+     * @static
+     * @param {douyin.IBattleScore} message BattleScore message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    BattleScore.encodeDelimited = function encodeDelimited(message, writer) {
+      return this.encode(message, writer).ldelim();
+    };
+
+    /**
+     * Decodes a BattleScore message from the specified reader or buffer.
+     * @function decode
+     * @memberof douyin.BattleScore
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @param {number} [length] Message length if known beforehand
+     * @returns {douyin.BattleScore} BattleScore
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    BattleScore.decode = function decode(reader, length) {
+      if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+      let end = length === undefined ? reader.len : reader.pos + length,
+        message = new $root.douyin.BattleScore();
+      while (reader.pos < end) {
+        let tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            message.score = reader.int32();
+            break;
+          }
+          case 2: {
+            message.userId = reader.uint64();
+            break;
+          }
+          case 8: {
+            message.userIdStr = reader.string();
+            break;
+          }
+          case 16: {
+            message.battleRank = reader.uint64();
+            break;
+          }
+          case 19: {
+            message.multiPkTeamScore = reader.uint64();
+            break;
+          }
+          case 20: {
+            message.multiPkTeamRank = reader.uint64();
+            break;
+          }
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+      return message;
+    };
+
+    /**
+     * Decodes a BattleScore message from the specified reader or buffer, length delimited.
+     * @function decodeDelimited
+     * @memberof douyin.BattleScore
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @returns {douyin.BattleScore} BattleScore
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    BattleScore.decodeDelimited = function decodeDelimited(reader) {
+      if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+      return this.decode(reader, reader.uint32());
+    };
+
+    /**
+     * Verifies a BattleScore message.
+     * @function verify
+     * @memberof douyin.BattleScore
+     * @static
+     * @param {Object.<string,*>} message Plain object to verify
+     * @returns {string|null} `null` if valid, otherwise the reason why it is not
+     */
+    BattleScore.verify = function verify(message) {
+      if (typeof message !== "object" || message === null) return "object expected";
+      if (message.score != null && message.hasOwnProperty("score"))
+        if (!$util.isInteger(message.score)) return "score: integer expected";
+      if (message.userId != null && message.hasOwnProperty("userId"))
+        if (
+          !$util.isInteger(message.userId) &&
+          !(
+            message.userId &&
+            $util.isInteger(message.userId.low) &&
+            $util.isInteger(message.userId.high)
+          )
+        )
+          return "userId: integer|Long expected";
+      if (message.userIdStr != null && message.hasOwnProperty("userIdStr"))
+        if (!$util.isString(message.userIdStr)) return "userIdStr: string expected";
+      if (message.battleRank != null && message.hasOwnProperty("battleRank"))
+        if (
+          !$util.isInteger(message.battleRank) &&
+          !(
+            message.battleRank &&
+            $util.isInteger(message.battleRank.low) &&
+            $util.isInteger(message.battleRank.high)
+          )
+        )
+          return "battleRank: integer|Long expected";
+      if (message.multiPkTeamScore != null && message.hasOwnProperty("multiPkTeamScore"))
+        if (
+          !$util.isInteger(message.multiPkTeamScore) &&
+          !(
+            message.multiPkTeamScore &&
+            $util.isInteger(message.multiPkTeamScore.low) &&
+            $util.isInteger(message.multiPkTeamScore.high)
+          )
+        )
+          return "multiPkTeamScore: integer|Long expected";
+      if (message.multiPkTeamRank != null && message.hasOwnProperty("multiPkTeamRank"))
+        if (
+          !$util.isInteger(message.multiPkTeamRank) &&
+          !(
+            message.multiPkTeamRank &&
+            $util.isInteger(message.multiPkTeamRank.low) &&
+            $util.isInteger(message.multiPkTeamRank.high)
+          )
+        )
+          return "multiPkTeamRank: integer|Long expected";
+      return null;
+    };
+
+    /**
+     * Creates a BattleScore message from a plain object. Also converts values to their respective internal types.
+     * @function fromObject
+     * @memberof douyin.BattleScore
+     * @static
+     * @param {Object.<string,*>} object Plain object
+     * @returns {douyin.BattleScore} BattleScore
+     */
+    BattleScore.fromObject = function fromObject(object) {
+      if (object instanceof $root.douyin.BattleScore) return object;
+      let message = new $root.douyin.BattleScore();
+      if (object.score != null) message.score = object.score | 0;
+      if (object.userId != null)
+        if ($util.Long) (message.userId = $util.Long.fromValue(object.userId)).unsigned = true;
+        else if (typeof object.userId === "string") message.userId = parseInt(object.userId, 10);
+        else if (typeof object.userId === "number") message.userId = object.userId;
+        else if (typeof object.userId === "object")
+          message.userId = new $util.LongBits(
+            object.userId.low >>> 0,
+            object.userId.high >>> 0,
+          ).toNumber(true);
+      if (object.userIdStr != null) message.userIdStr = String(object.userIdStr);
+      if (object.battleRank != null)
+        if ($util.Long)
+          (message.battleRank = $util.Long.fromValue(object.battleRank)).unsigned = true;
+        else if (typeof object.battleRank === "string")
+          message.battleRank = parseInt(object.battleRank, 10);
+        else if (typeof object.battleRank === "number") message.battleRank = object.battleRank;
+        else if (typeof object.battleRank === "object")
+          message.battleRank = new $util.LongBits(
+            object.battleRank.low >>> 0,
+            object.battleRank.high >>> 0,
+          ).toNumber(true);
+      if (object.multiPkTeamScore != null)
+        if ($util.Long)
+          (message.multiPkTeamScore = $util.Long.fromValue(object.multiPkTeamScore)).unsigned =
+            true;
+        else if (typeof object.multiPkTeamScore === "string")
+          message.multiPkTeamScore = parseInt(object.multiPkTeamScore, 10);
+        else if (typeof object.multiPkTeamScore === "number")
+          message.multiPkTeamScore = object.multiPkTeamScore;
+        else if (typeof object.multiPkTeamScore === "object")
+          message.multiPkTeamScore = new $util.LongBits(
+            object.multiPkTeamScore.low >>> 0,
+            object.multiPkTeamScore.high >>> 0,
+          ).toNumber(true);
+      if (object.multiPkTeamRank != null)
+        if ($util.Long)
+          (message.multiPkTeamRank = $util.Long.fromValue(object.multiPkTeamRank)).unsigned = true;
+        else if (typeof object.multiPkTeamRank === "string")
+          message.multiPkTeamRank = parseInt(object.multiPkTeamRank, 10);
+        else if (typeof object.multiPkTeamRank === "number")
+          message.multiPkTeamRank = object.multiPkTeamRank;
+        else if (typeof object.multiPkTeamRank === "object")
+          message.multiPkTeamRank = new $util.LongBits(
+            object.multiPkTeamRank.low >>> 0,
+            object.multiPkTeamRank.high >>> 0,
+          ).toNumber(true);
+      return message;
+    };
+
+    /**
+     * Creates a plain object from a BattleScore message. Also converts values to other types if specified.
+     * @function toObject
+     * @memberof douyin.BattleScore
+     * @static
+     * @param {douyin.BattleScore} message BattleScore
+     * @param {$protobuf.IConversionOptions} [options] Conversion options
+     * @returns {Object.<string,*>} Plain object
+     */
+    BattleScore.toObject = function toObject(message, options) {
+      if (!options) options = {};
+      let object = {};
+      if (options.defaults) {
+        object.score = 0;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.userId =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.userId = options.longs === String ? "0" : 0;
+        object.userIdStr = "";
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.battleRank =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.battleRank = options.longs === String ? "0" : 0;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.multiPkTeamScore =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.multiPkTeamScore = options.longs === String ? "0" : 0;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.multiPkTeamRank =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.multiPkTeamRank = options.longs === String ? "0" : 0;
+      }
+      if (message.score != null && message.hasOwnProperty("score")) object.score = message.score;
+      if (message.userId != null && message.hasOwnProperty("userId"))
+        if (typeof message.userId === "number")
+          object.userId = options.longs === String ? String(message.userId) : message.userId;
+        else
+          object.userId =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.userId)
+              : options.longs === Number
+                ? new $util.LongBits(message.userId.low >>> 0, message.userId.high >>> 0).toNumber(
+                    true,
+                  )
+                : message.userId;
+      if (message.userIdStr != null && message.hasOwnProperty("userIdStr"))
+        object.userIdStr = message.userIdStr;
+      if (message.battleRank != null && message.hasOwnProperty("battleRank"))
+        if (typeof message.battleRank === "number")
+          object.battleRank =
+            options.longs === String ? String(message.battleRank) : message.battleRank;
+        else
+          object.battleRank =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.battleRank)
+              : options.longs === Number
+                ? new $util.LongBits(
+                    message.battleRank.low >>> 0,
+                    message.battleRank.high >>> 0,
+                  ).toNumber(true)
+                : message.battleRank;
+      if (message.multiPkTeamScore != null && message.hasOwnProperty("multiPkTeamScore"))
+        if (typeof message.multiPkTeamScore === "number")
+          object.multiPkTeamScore =
+            options.longs === String ? String(message.multiPkTeamScore) : message.multiPkTeamScore;
+        else
+          object.multiPkTeamScore =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.multiPkTeamScore)
+              : options.longs === Number
+                ? new $util.LongBits(
+                    message.multiPkTeamScore.low >>> 0,
+                    message.multiPkTeamScore.high >>> 0,
+                  ).toNumber(true)
+                : message.multiPkTeamScore;
+      if (message.multiPkTeamRank != null && message.hasOwnProperty("multiPkTeamRank"))
+        if (typeof message.multiPkTeamRank === "number")
+          object.multiPkTeamRank =
+            options.longs === String ? String(message.multiPkTeamRank) : message.multiPkTeamRank;
+        else
+          object.multiPkTeamRank =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.multiPkTeamRank)
+              : options.longs === Number
+                ? new $util.LongBits(
+                    message.multiPkTeamRank.low >>> 0,
+                    message.multiPkTeamRank.high >>> 0,
+                  ).toNumber(true)
+                : message.multiPkTeamRank;
+      return object;
+    };
+
+    /**
+     * Converts this BattleScore to JSON.
+     * @function toJSON
+     * @memberof douyin.BattleScore
+     * @instance
+     * @returns {Object.<string,*>} JSON object
+     */
+    BattleScore.prototype.toJSON = function toJSON() {
+      return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+    };
+
+    /**
+     * Gets the default type url for BattleScore
+     * @function getTypeUrl
+     * @memberof douyin.BattleScore
+     * @static
+     * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+     * @returns {string} The default type url
+     */
+    BattleScore.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+      if (typeUrlPrefix === undefined) {
+        typeUrlPrefix = "type.googleapis.com";
+      }
+      return typeUrlPrefix + "/douyin.BattleScore";
+    };
+
+    return BattleScore;
+  })();
+
   douyin.LinkMicBattleFinish = (function () {
     /**
      * Properties of a LinkMicBattleFinish.
@@ -25611,6 +26779,7 @@ export const douyin = ($root.douyin = (() => {
      * @property {number|null} [endReason] LinkMicBattleFinish endReason
      * @property {boolean|null} [cutShortWin] LinkMicBattleFinish cutShortWin
      * @property {Object.<string,douyin.IBattleUserInfo>|null} [userInfos] LinkMicBattleFinish userInfos
+     * @property {Array.<douyin.IBattleScore>|null} [battleScores] LinkMicBattleFinish battleScores
      */
 
     /**
@@ -25623,6 +26792,7 @@ export const douyin = ($root.douyin = (() => {
      */
     function LinkMicBattleFinish(properties) {
       this.userInfos = {};
+      this.battleScores = [];
       if (properties)
         for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
           if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
@@ -25669,6 +26839,14 @@ export const douyin = ($root.douyin = (() => {
     LinkMicBattleFinish.prototype.userInfos = $util.emptyObject;
 
     /**
+     * LinkMicBattleFinish battleScores.
+     * @member {Array.<douyin.IBattleScore>} battleScores
+     * @memberof douyin.LinkMicBattleFinish
+     * @instance
+     */
+    LinkMicBattleFinish.prototype.battleScores = $util.emptyArray;
+
+    /**
      * Creates a new LinkMicBattleFinish instance using the specified properties.
      * @function create
      * @memberof douyin.LinkMicBattleFinish
@@ -25701,6 +26879,12 @@ export const douyin = ($root.douyin = (() => {
           message.battleSettings,
           writer.uint32(/* id 2, wireType 2 =*/ 18).fork(),
         ).ldelim();
+      if (message.battleScores != null && message.battleScores.length)
+        for (let i = 0; i < message.battleScores.length; ++i)
+          $root.douyin.BattleScore.encode(
+            message.battleScores[i],
+            writer.uint32(/* id 4, wireType 2 =*/ 34).fork(),
+          ).ldelim();
       if (message.endReason != null && Object.hasOwnProperty.call(message, "endReason"))
         writer.uint32(/* id 8, wireType 0 =*/ 64).int32(message.endReason);
       if (message.cutShortWin != null && Object.hasOwnProperty.call(message, "cutShortWin"))
@@ -25793,6 +26977,11 @@ export const douyin = ($root.douyin = (() => {
             message.userInfos[typeof key === "object" ? $util.longToHash(key) : key] = value;
             break;
           }
+          case 4: {
+            if (!(message.battleScores && message.battleScores.length)) message.battleScores = [];
+            message.battleScores.push($root.douyin.BattleScore.decode(reader, reader.uint32()));
+            break;
+          }
           default:
             reader.skipType(tag & 7);
             break;
@@ -25849,6 +27038,13 @@ export const douyin = ($root.douyin = (() => {
           }
         }
       }
+      if (message.battleScores != null && message.hasOwnProperty("battleScores")) {
+        if (!Array.isArray(message.battleScores)) return "battleScores: array expected";
+        for (let i = 0; i < message.battleScores.length; ++i) {
+          let error = $root.douyin.BattleScore.verify(message.battleScores[i]);
+          if (error) return "battleScores." + error;
+        }
+      }
       return null;
     };
 
@@ -25887,6 +27083,16 @@ export const douyin = ($root.douyin = (() => {
           );
         }
       }
+      if (object.battleScores) {
+        if (!Array.isArray(object.battleScores))
+          throw TypeError(".douyin.LinkMicBattleFinish.battleScores: array expected");
+        message.battleScores = [];
+        for (let i = 0; i < object.battleScores.length; ++i) {
+          if (typeof object.battleScores[i] !== "object")
+            throw TypeError(".douyin.LinkMicBattleFinish.battleScores: object expected");
+          message.battleScores[i] = $root.douyin.BattleScore.fromObject(object.battleScores[i]);
+        }
+      }
       return message;
     };
 
@@ -25902,6 +27108,7 @@ export const douyin = ($root.douyin = (() => {
     LinkMicBattleFinish.toObject = function toObject(message, options) {
       if (!options) options = {};
       let object = {};
+      if (options.arrays || options.defaults) object.battleScores = [];
       if (options.objects || options.defaults) object.userInfos = {};
       if (options.defaults) {
         object.common = null;
@@ -25916,6 +27123,14 @@ export const douyin = ($root.douyin = (() => {
           message.battleSettings,
           options,
         );
+      if (message.battleScores && message.battleScores.length) {
+        object.battleScores = [];
+        for (let j = 0; j < message.battleScores.length; ++j)
+          object.battleScores[j] = $root.douyin.BattleScore.toObject(
+            message.battleScores[j],
+            options,
+          );
+      }
       if (message.endReason != null && message.hasOwnProperty("endReason"))
         object.endReason = message.endReason;
       if (message.cutShortWin != null && message.hasOwnProperty("cutShortWin"))

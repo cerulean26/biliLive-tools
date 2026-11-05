@@ -122,35 +122,70 @@ describe("proto: LinkMicBattleFinish", () => {
   });
 
   /**
-   * `BattleScore`（field 4）已于 2026-10-14 从 proto 整体删除（零消费方，
-   * 且实测其字段与该场最后一条 linkMic 的 userScores 完全一致）。
-   * 本用例保留为**回归护栏**：若抖音某天开始下发该字段，不得导致解码异常，
-   * 且不得影响同消息里已声明的 user_infos。
+   * `BattleScore`（field 4）2026-10-14 曾以「零消费方」删除，2026-11-05 恢复声明
+   * ——`<pkf>` 需要自带终局分数（实测 4/6 场的最后一条快照早于结束 0.6~1.4 s）。
+   *
+   * ⚠️ 本仓库有**两套** PK 分数编号：`LinkMicMethod.UserScores` 是
+   * 8=rank / 11=teamScore / 12=teamRank，而 `Data.BattleScore` 是
+   * 16=rank / 19=teamScore / 20=teamRank。照抄前者不报错、只读到错误属性，
+   * 所以这里用「按正确编号编码 ⇒ 解出值」+「按错误编号编码 ⇒ 解不出」双向钉住。
    */
-  it("battleScores(field 4) 已删除声明，未声明字段应被安全跳过", () => {
+  it("battleScores(field 4) 按 Data.BattleScore 编号解出分数与 uid", () => {
     const payload = Uint8Array.from([
       ...lenDelim(1, stringField(1, "WebcastLinkMicBattleFinishMethod")),
       ...lenDelim(2, varintBig(6, "7655333244545569801")), // battleSettings.channel_id
-      ...lenDelim(4, [...varintBig(1, "80939"), ...varintBig(2, "65305021017")]), // 未声明的 field 4
+      ...lenDelim(4, [
+        ...varintField(1, 80939), // score（int32）
+        ...varintBig(2, "65305021017"), // user_id
+        ...stringField(8, "65305021017"), // user_id_str
+        ...varintBig(16, "2"), // battle_rank
+        ...varintBig(19, "45654"), // multi_pk_team_score
+        ...varintBig(20, "1"), // multi_pk_team_rank
+      ]),
       ...mapEntryField(65305021017, "迪士尼在逃公主👸", { fieldNo: 12 }),
     ]);
-    let err: string | null = null;
-    let decoded: any = null;
-    try {
-      decoded = douyin.LinkMicBattleFinish.toObject(douyin.LinkMicBattleFinish.decode(payload), {
-        longs: String,
-      });
-    } catch (e) {
-      err = (e as Error).message;
-    }
-    expect(err).toBeNull();
-    // 未声明字段不出现在结果里
-    expect(decoded.battleScores ?? undefined).toBeUndefined();
-    // 已声明字段仍正常解析
+    const decoded: any = douyin.LinkMicBattleFinish.toObject(
+      douyin.LinkMicBattleFinish.decode(payload),
+      { longs: String },
+    );
+    expect(decoded.battleScores).toHaveLength(1);
+    expect(decoded.battleScores[0]).toMatchObject({
+      score: 80939,
+      userId: "65305021017",
+      userIdStr: "65305021017",
+      battleRank: "2",
+      multiPkTeamScore: "45654",
+      multiPkTeamRank: "1",
+    });
+    // 同消息里已声明的 user_infos 不受影响
     const got = Object.fromEntries(
       Object.values(decoded.userInfos ?? {}).map((i: any) => [i.user?.userId, i.user?.nickName]),
     );
     expect(got).toEqual({ "65305021017": "迪士尼在逃公主👸" });
+  });
+
+  it("battleScores 不会按 UserScores 的编号（11/12）误读", () => {
+    // field 8 没有放进这条用例：`Data.BattleScore` 的 8 是 string `user_id_str`，
+    // 用 varint 编码会因 wiretype 冲突直接把解码打崩（RangeError），属于另一种失败形态。
+    // 这里钉住的是**真正危险的那一种**：未声明编号被静默跳过、读出来是 undefined，
+    // 一旦有人照抄 UserScores 的 11/12 补字段，就会得到「有值但错」的产物。
+    const payload = Uint8Array.from([
+      ...lenDelim(1, stringField(1, "WebcastLinkMicBattleFinishMethod")),
+      ...lenDelim(4, [
+        ...varintField(1, 100), // score 照常
+        ...varintBig(2, "65305021017"),
+        ...varintField(11, 99), // ❌ UserScores 的 team_score 编号；本结构未声明
+        ...varintField(12, 3), // ❌ UserScores 的 team_rank 编号；本结构未声明
+      ]),
+    ]);
+    const decoded: any = douyin.LinkMicBattleFinish.toObject(
+      douyin.LinkMicBattleFinish.decode(payload),
+      { longs: String },
+    );
+    const one = decoded.battleScores[0];
+    expect(one.score).toBe(100);
+    expect(one.multiPkTeamScore ?? undefined).toBeUndefined();
+    expect(one.multiPkTeamRank ?? undefined).toBeUndefined();
   });
 });
 

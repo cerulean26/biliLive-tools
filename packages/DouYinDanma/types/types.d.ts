@@ -196,8 +196,28 @@ export interface RoomStatsMessage {
 
 export interface RoomRankMessage {
   common: Common & { method: "WebcastRoomRankMessage" };
+  /** 字段 2：实测恒为 3 条、条目内只有 `user`（无贡献值）。字段 3 缺失时的兜底来源。 */
   ranks: {
     user: User;
+  }[];
+  /**
+   * 字段 3（权威 proto 叫 `audience_ranks` 且写成单数，实测是 9 条）。
+   *
+   * 这是**唯一**带贡献值的通道：wire 上每条都是 `{1:user, 2:varint, 3:varint, 5:varint}`，
+   * 与 proto 里 `Rank{user=1, score=2, rank=3, delta=5}` 逐一对应；2026-11-05 孙恩盛实测
+   * 12 条消息共 108 个条目，`score` 108/108 全部下发，且同一 uid 的 score 单调不减。
+   *
+   * 字段 4/6/7/8/9（gap_description / first_gift / is_hidden / score_description /
+   * exactly_score）在 wire 上从未出现，故未声明 —— 别按它们读。
+   */
+  audienceRanks: {
+    user: User;
+    /** 贡献值（音浪）。uint64，运行时是 Long 对象 ⇒ 一律 `String()` 取十进制串，别当 number 比大小 */
+    score?: string;
+    /** 显式名次（1..9）。与数组下标一致，消费方仍以下标为准 */
+    rank?: string;
+    /** 本次增量（同一 uid 前后两条之差）。服务端不保证每条都带 */
+    delta?: string;
   }[];
 }
 
@@ -230,18 +250,26 @@ export interface BattleSettings {
   channelId?: string;
   /**
    * PK 开始时刻（`uint64`，toJSON 后为十进制字符串）。
-   * ⚠️ 基准未实测：可能是 Unix epoch，也可能与 `common.createTime` 同基准。
-   * 未确认前**不得**与本地时间直接相减，否则会得到相差数小时甚至数天的错误时长。
+   *
+   * ✅ 已实测（2026-11-04，3 段录制）：是 **Unix epoch 毫秒**（如 `1793803965352`），
+   * 与 `common.createTime` 同基准，可直接相减。
+   * ⚠️ 它比首条分数快照早约 **1.5 s**（实测 1793803965352 vs 1793803966882），
+   * 所以「PK 起止时刻」不能用首条快照推算。
    */
   startTimeMs?: string;
   /**
-   * PK 时长。⚠️ 单位未实测：权威 proto 无后缀，抖音既可能是秒（300/600）
-   * 也可能是毫秒。落盘前必须用真实样本确认，不得按字段名推断。
+   * PK 时长。
+   *
+   * ✅ 已实测（2026-11-04）：单位是**秒**，1v1 恒为 `"300"`。满时长场次实测
+   * `end - start` ≈ 301.5 s（结算消息有几百毫秒延迟），提前结束时显著小于 300。
    */
   duration?: string;
   /** 发起方 uid（`uint64`）。缺失或 `"0"` 表示非本方发起 */
   initiatorId?: string;
-  /** PK 类型（`int32` 枚举）。值域未实测，仅作透传，不做语义判断 */
+  /**
+   * PK 类型（`int32` 枚举）。实测 1v1 一律**不下发**，只有多人赛才有值 ⇒ 必须当作可选。
+   * 值域（哪个数字表示几人）未取证，只做透传，不据此判断赛制。
+   */
   battleType?: number;
 }
 
@@ -250,8 +278,9 @@ export interface BattleUserEntry {
     userId: string;
     nickName: string;
     /**
-     * 头像。`uri` 前缀的分布未实测（`webcast-` / `aweme-avatar-` / 其它），
-     * 拼 URL 时需沿用礼物头像的三分支兜底。
+     * 头像。✅ 已实测（2026-11-04）：uri 形如 `100x100/aweme-avatar/tos-cn-avt-0015_…`
+     * ——**自带尺寸段**，拼 URL 时直接接在域名的 `/aweme/` 后（`/aweme/{uri}.jpeg`），
+     * 不能再补一次 `100x100/`（会 403）。仍是三分支兜底的老规矩：前缀不止一种。
      */
     avatarThumb?: Image;
     /**
@@ -262,8 +291,12 @@ export interface BattleUserEntry {
     userIdStr?: string;
   };
   /**
-   * 该选手本场结果（`int32`）。值域未实测（通常 0=未知/1=胜/2=负，但未取证实）。
-   * ⛔ 未取证前不要据此判断胜负，否则会把「未知」写成「负」。
+   * 该选手本场结果（`int32`）。
+   *
+   * ✅ 已实测（2026-11-04，4 场 1v1）：`1`=胜 / `2`=负 / `3`=平局或作废。
+   * 作废场次（`endReason=4`）双方都是 `3`，所以 `3` 单独出现时无法区分「真平局」
+   * 与「作废」—— 需要配合 {@link LinkMicBattleFinishMessage.endReason} 才有语义。
+   * ⚠️ 语义按**选手**而非团队；团队赛的胜负要看 `multiPkTeamId` 分组。
    */
   pkResult?: number;
   /** 多人 PK 队伍编号（`uint64`）。非多人局缺失，不能当作必有值的外键 */
@@ -277,22 +310,55 @@ export interface LinkMicBattleMessage {
 }
 
 /**
+ * PK 终局分数（`LinkMicBattleFinish.battle_scores` 的单项）。
+ *
+ * ✅ 字段号取自权威 proto 的 `Webcast.Data.BattleScore`（17057 行）：
+ *   score(1) / user_id(2) / user_id_str(8) / battle_rank(16) /
+ *   multi_pk_team_score(19) / multi_pk_team_rank(20)
+ * ⛔ 不要照抄 `UserScore`（`LinkMicMethod.UserScores`）的编号 —— 那个是
+ *   8=rank / 11=teamScore / 12=teamRank，混用会读到错误的属性且不报错。
+ *
+ * ⚠️ `score` 是 **int32**（其余 uint64）；uint64 运行时是 Long 对象，
+ * 落 XML 前一律 `String()`，否则 19 位 ID 会丢低位。
+ */
+export interface BattleScore {
+  score?: number;
+  userId?: string;
+  userIdStr?: string;
+  battleRank?: string;
+  multiPkTeamScore?: string;
+  multiPkTeamRank?: string;
+}
+
+/**
  * PK 结束消息。
  * user_infos 的结构与 LinkMicBattle 完全一致，仅 method 与字段号（12vs 6）不同。
  *
- * ⛔ 不含 battleScores：`BattleScore` 已从 proto 整体删除（2026-10-14）——
- * 零消费方，且实测其字段与该场最后一条 linkMic 的 userScores 完全一致。
+ * ✅ 含 battleScores（2026-11-05 恢复声明）：finish 的 4 号字段就是终局分数。
+ * 用它而不是「该场最后一条 linkMic 快照」：实测 6 场里 4 场的最后快照早于结束
+ * 0.6~1.4 s，那 1 秒内的礼物不会被算进快照。
+ * 旧结论「与实时 userScores 完全一致」来自 2026-10-14 的样本，恢复后须重录一场复核。
  */
 export interface LinkMicBattleFinishMessage {
   common: Common & { method: "WebcastLinkMicBattleFinishMethod" };
   battleSettings?: BattleSettings;
   /**
-   * 结束原因（`int32`）。值域未实测（抖音通常 1=正常结束，但未取证）。
-   * ⛔ 未取证前只能原样透传，不得把「非 1」一律判成中途结束。
+   * 结束原因（`int32`）。
+   *
+   * ✅ 已实测（2026-11-04，4 场）：缺省 = 正常打满 / `1` = 提前结束 / `4` = 作废 /
+   * `13` = 结算后补发（这条的 `userInfos` 为空，且比正常结算晚约 67 s）。
+   * 其它值原样透传，不要套用「非 1 即中途结束」这类猜测。
    */
   endReason?: number;
   /** 提前结束时的胜负标记（`bool`）。与 `endReason` 配合才有意义 */
   cutShortWin?: boolean;
+  /**
+   * 终局分数（`battle_scores`，proto 字段 4），每人一条。
+   *
+   * ⚠️ 可能整体缺失：空 repeated 不产生对象属性；`endReason=13` 的补发消息连
+   * `userInfos` 都是空的。消费方必须当作可选。
+   */
+  battleScores?: BattleScore[];
   userInfos: Record<string, BattleUserEntry>;
 }
 
@@ -302,7 +368,8 @@ export interface LinkMicBattleFinishMessage {
  *   score(1) / userId(2) / battleRank(8) / multiPkTeamScore(11) / multiPkTeamRank(12)
  *
  * 注意：`UserScores` **没有昵称字段**，故此处不声明 `nickName`。
- * PK 昵称只能从 battle / battleFinish 的 `userInfos` 取（经映射表落到 XML）。
+ * PK 昵称有三处来源：battle / battleFinish 的 `userInfos`、本消息的 `linkedUsers`
+ * （待取证，见 {@link LinkedUser}）、以及 API 查询。
  * 若在此声明，调用方写 `score.nickName` 会编译通过、运行时恒为 undefined —— 静默 bug。
  */
 export interface UserScore {
@@ -313,12 +380,39 @@ export interface UserScore {
   multiPkTeamRank?: string;
 }
 
+/**
+ * 连线用户档案（`LinkMicMethod.linked_users`，proto 字段 45）。
+ *
+ * ✅ 字段号取自权威 proto 的 `Data.User`：id(1) / nickname(3) / id_str(1028)。
+ * ⛔ 不是 `BattleUserInfo.BaseUserInfo`（那里叫 `nick_name`，编号也不同）——
+ *    照错了解码不报错、只读到 undefined（`BattleSettings` 上踩过一次）。
+ *
+ * ⚠️ **抖音是否真的下发该字段尚未取证**。本仓库此前从未声明过它，所以历史转储里看不到，
+ * 也无法反推（未声明字段解码时被整段丢弃）。声明后下一次真实录制看 `_pk_raw.jsonl` 的
+ * linkMic 行有没有 `linkedUsers` 即可得出答案。
+ *
+ * 若确认下发，它是「中途进入 + 没等到 PK 结束」场景唯一的本地昵称来源
+ * （`<pk>` 快照自身没有任何昵称字段）。消费方必须当作可选。
+ */
+export interface LinkedUser {
+  /** 19 位用户标识；uint64 经 toJSON 输出字符串，无精度损失 */
+  id?: string;
+  nickname?: string;
+  /** 未舍入的真实标识，作键优先用它 */
+  idStr?: string;
+}
+
 /** PK 实时分数消息。字段按实际消费方裁剪：common.createTime + userScores。 */
 export interface LinkMicMethodMessage {
   common: Common & { method: "WebcastLinkMicMethod" };
   userScores: UserScore[];
   /** 单场 PK 的唯一标识（proto 字段 104）。实测 84/84 下发，值恒等于 BattleSettings.battleId。 */
   battleId?: string;
+  /**
+   * 连线用户档案（proto 字段 45）。**是否下发尚未取证**，见 {@link LinkedUser}。
+   * 若下发，它就是「中途进入且没等到 PK 结束」时唯一的本地昵称来源。
+   */
+  linkedUsers?: LinkedUser[];
 }
 
 export type Message =
