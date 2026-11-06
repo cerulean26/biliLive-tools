@@ -16,6 +16,20 @@ describe("buildBattleKey", () => {
     const keys = ["A", "B", "C"].map((battleId) => buildBattleKey({ battleId }));
     expect(new Set(keys).size).toBe(3);
   });
+
+  it('battleId 为 "0" 或空串时返回 null（uint64 缺省值不能当键，否则并成一场）', () => {
+    expect(buildBattleKey({ battleId: "0" })).toBeNull();
+    expect(buildBattleKey({ battleId: "" })).toBeNull();
+  });
+
+  it("19 位 battleId 保持字符串精度（改走 number 会让相邻场次撞键）", () => {
+    const a = "7704696342085850131";
+    const b = "7704696342085850132";
+    expect(buildBattleKey({ battleId: a })).toBe(`b:${a}`);
+    expect(buildBattleKey({ battleId: b })).toBe(`b:${b}`);
+    // 护栏的前提：这两个 ID 若经 number 会塌成同一个值，字符串承载是唯一性的必要条件
+    expect(Number(a)).toBe(Number(b));
+  });
 });
 
 describe("createPkChannelTracker", () => {

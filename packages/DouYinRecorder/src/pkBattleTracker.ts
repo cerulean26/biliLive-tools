@@ -11,24 +11,38 @@
  */
 
 /**
- * 场次键：`battleId` —— 单场 PK 的唯一标识；取不到时返回 `null`（**不做去重**）。
+ * 场次键：`b:${battleId}` —— 单场 PK 的唯一标识。
  *
- * **为什么不用 `channelId`**（2026-10-14 实测）：它只表示「同一次开播」。样本：
- * 桃子🍑 一次录制含 3 场 PK（battleId 各异），channelId 全程恒为
- * 7696377304752362496 —— 拿它作键会把第 2、3 场判为「已处理过」而漏写 `<pkb>`。
+ * **唯一性来自服务端**：`battleId` 是抖音为**单场 PK** 分配的 19 位 uint64
+ * （`BattleSettings.battle_id`，字段 2）。它与 `channelId` 的层级不同——后者标识
+ * 「开播场次」，一次开播内连打几场 PK 都是同一个 `channelId`，而 `battleId` 每场一个。
  *
- * **为什么不用 uid 集合兜底**（同日实测）：同一份样本里 3 场 PK 的选手**完全相同**
- * （连续的对手就是同一批人），uid 集合也完全相同 ⇒ 同样会误合并。
- * 「连打同一对手」是常态，所以这个兜底不可靠。
+ * **两侧能取到同一个值**（去重成立的前提）：开始与结束消息各带一份
+ * `battle_settings`（`LinkMicBattle` / `LinkMicBattleFinish` 均为字段 2），调用方
+ * 都走 `buildBattleKey(msg.battleSettings)`；`LinkMicMethod.battle_id`(104) 实测
+ * 84/84 下发，取值与 `BattleSettings.battleId` 相等 —— 同一场的 ID 会在多条不同
+ * 类型的消息里重复出现，这才是按它去重有意义的原因。
  *
- * **判不了就不去重**：重复写一条 `<pkb>` / `<pkf>` 无害，而错误去重会
- * **静默丢掉整场档案**。故取不到 battleId 时返回 `null`，由调用方直接放行。
+ * ⚠️ **必须以字符串承载**：19 位 uint64 超出 `Number.MAX_SAFE_INTEGER`，
+ * `Number("7704696342085850131")` 与 `Number("7704696342085850132")` 相等 ——
+ * 一旦改成 number，相邻场次会被截断成同一个键、静默合并，且不报错。
  *
- * @returns 场次键；无 `battleId` 时为 `null`
+ * **`"0"` 与空值都不算有效键**：`battle_id` 是 uint64，字段缺省时 pbjs 解出 `"0"`
+ * （truthy）。直接当键会生成 `b:0`，把所有「未带 ID」的消息并成一场；故与缺失同样
+ * 返回 `null`。
+ *
+ * **判不了就不去重**：重复写一条 `<pkb>` / `<pkf>` 无害，而错误去重会**静默丢掉整场
+ * 档案**。故返回 `null` 时由调用方直接放行。
+ *
+ * 已排除的替代方案（实测样本见 `docs/features/douyin-pk.md` 的「场次键」一节）：
+ * `channelId` 是开播场次级的（同一次开播多场恒定）、选手 uid 集合也不行（连打同一
+ * 对手是常态，几场的选手可以完全相同）——两者都会把不同场次误判成同一场。
+ *
+ * @returns 场次键；无有效 `battleId` 时为 `null`
  */
 export function buildBattleKey(battleSettings: { battleId?: string } | undefined): string | null {
   const battleId = battleSettings?.battleId;
-  return battleId ? `b:${battleId}` : null;
+  return battleId && battleId !== "0" ? `b:${battleId}` : null;
 }
 
 /**

@@ -235,19 +235,21 @@ export interface ScreenChatMessage {
 }
 
 /**
- * PK 场次信息。用于判断「开始消息」与「结束消息」是否属于同一场 PK
- * （见 pkBattleTracker.ts 的 `buildBattleKey`）：
- * - **battleId 相同 => 同一场**（它是单场 PK 的唯一标识）
- * - 取不到 battleId => **不去重**（重复写一条 `<pkb>`/`<pkf>` 无害，误合并会静默丢掉整场档案）
- * - 未收到开始消息 => 中途接入 => 该场档案由结束消息就地写入；两条消息都没收到时，
- *   由 XML 闭合后的接口后补 `<pk_users>` 兜底
+ * PK 场次信息。
  *
- * ⚠️ `channelId` **不参与判定**：它是开播场次级标识，一次开播内的多场 PK 共用它。
- * 实测样本：桃子🍑 一次录制 3 场 PK，channelId 恒为 7696377304752362496；
- * 三斤 roomId=7694659564742266000 的两场 PK channelId 均为 7694666908159841000。
+ * 场次判定只看 `battleId`（单场唯一、字符串承载；`"0"` 与缺失视为无效 ⇒ 不去重）。
+ * 键构造与取舍理由见 `pkBattleTracker.ts` 的 `buildBattleKey`，实测样本见
+ * `docs/features/douyin-pk.md` 的「场次键」一节。
+ *
+ * ⚠️ `channelId` 是开播场次级标识，一次开播内的多场 PK 共用它，**不参与场次判定**。
+ *
+ * 另外：未收到开始消息（中途接入）时，该场档案由结束消息就地写入；两条消息都没收到
+ * 时，由 XML 闭合后的接口后补 `<pk_users>` 兜底。
  */
 export interface BattleSettings {
+  /** 单场 PK 唯一标识（`battle_id`，字段 2）。必须是字符串，精度与 `"0"` 的处理见 `buildBattleKey` */
   battleId?: string;
+  /** 开播场次级标识。同一次开播内多场 PK 共用，**不用于场次判定** */
   channelId?: string;
   /**
    * PK 开始时刻（`uint64`，toJSON 后为十进制字符串）。
