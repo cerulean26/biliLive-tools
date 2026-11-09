@@ -66,19 +66,28 @@ pnpm run install:bin
 如果二进制依赖安装失败或不支持你的平台，请参考 `scripts\install-bin.js` 文件中进行下载
 
 `install-bin.js` **默认直连 GitHub**。这些二进制会随应用分发，而脚本不做 hash 校验，
-所以默认不经过任何第三方中转。国内网络确实需要加速时，用环境变量显式指定代理：
+所以默认不经过任何第三方中转。国内网络确实需要加速时，用环境变量显式指定代理。
+
+**自动选最快的**：把变量设为 `auto`，脚本会并发探测 gh-proxy.org 的几个镜像入口
+（各取前 4 MB），按实测速率取前两名依次尝试，都失败再回退直连。
 
 ```bash
-BILILIVE_TOOLS_GITHUB_PROXY=https://v6.gh-proxy.org/ pnpm run install:bin
+BILILIVE_TOOLS_GITHUB_PROXY=auto pnpm run install:bin
 ```
-
-Windows PowerShell：
 
 ```powershell
-$env:BILILIVE_TOOLS_GITHUB_PROXY = "https://v6.gh-proxy.org/"; pnpm run install:bin
+$env:BILILIVE_TOOLS_GITHUB_PROXY = "auto"; pnpm run install:bin
 ```
 
-使用代理时脚本会在开头打印一行提示。注意代理能看到并篡改下载内容，只在你信任它时使用。
+**固定某一个**（跳过测速，直接用它）：
+
+```powershell
+$env:BILILIVE_TOOLS_GITHUB_PROXY = "https://v4.gh-proxy.org/"; pnpm run install:bin
+```
+
+下载时某个源失败、或停滞超过 30 秒（socket 空闲超时）会自动换下一个源重试，最后回退直连。
+
+使用代理时脚本会在开头打印提示。注意代理能看到并篡改下载内容，只在你信任它时使用。
 
 创建 `packages\app\resources\bin` 目录，放入以下文件：
 

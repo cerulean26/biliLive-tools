@@ -6,6 +6,7 @@ import { SingleBar } from "cli-progress";
 import JSZip from "jszip";
 
 import { safeJoin } from "./safeJoin.js";
+import { PROXY_CANDIDATES, joinProxyUrl, rankProxies } from "./proxySpeedtest.js";
 
 // GitHub 加速代理，默认不用。
 //
@@ -13,13 +14,21 @@ import { safeJoin } from "./safeJoin.js";
 // 走第三方中转等于把「最终跑在用户机器上的二进制」交给一个不相干的服务器，
 // 它能读、也能改。因此默认直连（与上游一致），需要加速时显式开启：
 //
-//   BILILIVE_TOOLS_GITHUB_PROXY=https://v6.gh-proxy.org/ pnpm run install:bin
-const GITHUB_PROXY = process.env.BILILIVE_TOOLS_GITHUB_PROXY ?? "";
+//   BILILIVE_TOOLS_GITHUB_PROXY=https://v4.gh-proxy.org/ pnpm run install:bin   固定一个
+//   BILILIVE_TOOLS_GITHUB_PROXY=auto pnpm run install:bin                       现测候选，选最快的
+//
+// `auto` 会并发探测 proxySpeedtest.js 里的全部候选（各取前 4 MB），按实测速率取前两名
+// 依次尝试。测速本身只读不写，但同样会连到这些第三方服务器。
+const PROXY_SETTING = process.env.BILILIVE_TOOLS_GITHUB_PROXY ?? "";
+const AUTO_PROXY = PROXY_SETTING === "auto";
 
-function proxyUrl(url) {
-  if (!GITHUB_PROXY) return url;
-  return GITHUB_PROXY + url;
-}
+// 下载时按这个顺序尝试，最后一项 "" 是直连兜底
+let proxyChain = PROXY_SETTING && !AUTO_PROXY ? [PROXY_SETTING] : [];
+
+// got@8 的 socket 超时是**空闲**超时（有数据流动就重新计时），不是总时长 ——
+// 正好用来识别「连上了但卡住」：实测代理会出现 376 KB/s 甚至完全停滞的情况。
+const STALL_TIMEOUT_MS = 30000;
+const CONNECT_TIMEOUT_MS = 15000;
 
 async function unzip(zipFile, destination) {
   const zip = new JSZip();
@@ -43,7 +52,10 @@ async function unzip(zipFile, destination) {
 }
 
 async function downloadFile(url, desc, options = {}) {
-  const downloader = download(url, desc, options);
+  const downloader = download(url, desc, {
+    timeout: { socket: STALL_TIMEOUT_MS, connect: CONNECT_TIMEOUT_MS },
+    ...options,
+  });
   const progressBar = new SingleBar({
     format: "下载进度 |{bar}| {percentage}% | ETA: {eta}s",
     barCompleteChar: "\u2588",
@@ -55,14 +67,76 @@ async function downloadFile(url, desc, options = {}) {
   downloader.on("downloadProgress", (progress) => {
     progressBar.update(progress.percent * 100);
   });
-  downloader.on("error", (err) => {
-    console.error(err);
-  });
-  downloader.on("end", () => {
+  // 只挂个空监听：真正的失败由下面的 await 抛出，这里是为了避免 stream 的
+  // 'error' 事件因为没有监听器而变成未捕获异常
+  downloader.on("error", () => {});
+
+  try {
+    await downloader;
     console.log("\n下载成功");
-  });
-  await downloader;
-  progressBar.stop();
+  } finally {
+    progressBar.stop();
+  }
+}
+
+/**
+ * 按 proxyChain 依次尝试，任何一源失败（含停滞超时）就换下一个，最后直连兜底。
+ *
+ * 第一个参数是**未加代理的原始 URL**：加前缀这件事只在这里做，避免各处各拼一遍。
+ */
+async function downloadWithFallback(rawUrl, desc, options = {}) {
+  const chain = [...new Set([...proxyChain, ""])];
+  const name = path.basename(new URL(rawUrl).pathname);
+  const showSource = chain.length > 1;
+  let lastError;
+
+  for (const [index, proxy] of chain.entries()) {
+    const label = proxy || "直连";
+    const where = showSource ? `（${index + 1}/${chain.length}：${label}）` : "";
+    console.log(`\n[install-bin] ${name}${where}`);
+    try {
+      await downloadFile(joinProxyUrl(proxy, rawUrl), desc, options);
+      return;
+    } catch (err) {
+      lastError = err;
+      const hasNext = index < chain.length - 1;
+      console.warn(
+        `[install-bin] ${label} 下载 ${name} 失败：${err?.message ?? err}` +
+          (hasNext ? "，换下一个源重试" : ""),
+      );
+    }
+  }
+
+  throw lastError;
+}
+
+/**
+ * 并发测速全部候选，取前两名作为尝试顺序。
+ *
+ * 只留两个：尾部风险靠「换源重试」兜，排第三第四的候选平均要等到一次超时才轮到，
+ * 不如直接回直连。
+ */
+async function chooseProxyBySpeed(probeUrl) {
+  console.log(`[install-bin] 正在测速选择代理（${PROXY_CANDIDATES.length} 个候选，各取前 4 MB）…`);
+  const { ranked, failed } = await rankProxies(probeUrl);
+
+  for (const item of ranked) {
+    console.log(
+      `[install-bin]   ${(item.bytesPerSecond / 1024 / 1024).toFixed(2)} MB/s  ${item.proxy}`,
+    );
+  }
+  for (const item of failed) {
+    console.warn(`[install-bin]   不可用        ${item.proxy}（${item.error}）`);
+  }
+
+  if (ranked.length === 0) {
+    console.warn("[install-bin] 没有可用代理，改为直连");
+    proxyChain = [];
+    return;
+  }
+
+  proxyChain = ranked.slice(0, 2).map((item) => item.proxy);
+  console.log(`[install-bin] 选用：${proxyChain.join(" → ")}（失败时回退到下一个，最后直连）`);
 }
 
 /**
@@ -85,10 +159,8 @@ async function downloadMesio() {
     throw new Error(`mesio ${version} 暂不支持平台: ${target}`);
   }
 
-  const mesioUrl = proxyUrl(
-    `https://github.com/hua0512/rust-srec/releases/download/${version}/${assetName}`,
-  );
-  await downloadFile(mesioUrl, "packages/app/resources/bin", {
+  const mesioUrl = `https://github.com/hua0512/rust-srec/releases/download/${version}/${assetName}`;
+  await downloadWithFallback(mesioUrl, "packages/app/resources/bin", {
     filename: process.platform === "win32" ? "mesio.exe" : "mesio",
   });
   // 添加执行权限
@@ -109,11 +181,9 @@ async function downloadBililiveRecorder() {
   const platform = platforms[process.platform] ?? process.platform;
   const arch = process.arch;
   const filename = `BililiveRecorder-CLI-${platform}-${arch}.zip`;
-  let url = proxyUrl(
-    `https://github.com/renmu123/BililiveRecorder/releases/download/v3.4.0/${filename}`,
-  );
+  const url = `https://github.com/renmu123/BililiveRecorder/releases/download/v3.4.0/${filename}`;
 
-  await downloadFile(url, ".");
+  await downloadWithFallback(url, ".");
   await unzip(filename, "packages/app/resources/bin");
 
   // 添加执行权限
@@ -140,12 +210,10 @@ async function downloadAudioWaveform() {
   const platform = platforms[process.platform] ?? process.platform;
   const arch = archs[process.arch] ?? process.arch;
   const baseUrl = `https://github.com/bbc/audiowaveform/releases/download/${version}`;
-  let audioWaveformUrl = "";
 
   if (platform === "win64") {
     const filename = `audiowaveform-${version}-${platform}.zip`;
-    audioWaveformUrl = proxyUrl(`${baseUrl}/${filename}`);
-    await downloadFile(audioWaveformUrl, ".");
+    await downloadWithFallback(`${baseUrl}/${filename}`, ".");
     await unzip(filename, "packages/app/resources/bin");
   } else if (platform === "macos") {
     console.error("macOS 平台暂不支持 audiowaveform 下载，请手动安装");
@@ -153,8 +221,7 @@ async function downloadAudioWaveform() {
   } else if (platform === "linux") {
     console.warn("下载的是debian12版本");
     const filename = `audiowaveform_${version}-1-12_${arch}`;
-    audioWaveformUrl = proxyUrl(`${baseUrl}/${filename}.deb`);
-    await downloadFile(audioWaveformUrl, "packages/app/resources/bin", {
+    await downloadWithFallback(`${baseUrl}/${filename}.deb`, "packages/app/resources/bin", {
       filename: "audiowaveform.deb",
     });
     fs.chmodSync("packages/app/resources/bin/audiowaveform.deb", 0o755);
@@ -180,11 +247,9 @@ async function downloadDanmakuFactory() {
   };
   const platform = platforms[process.platform] ?? process.platform;
   const filename = `DanmakuFactory-${platform}-${arch}-CLI.zip`;
-  let url = proxyUrl(
-    `https://github.com/renmu123/DanmakuFactory/releases/download/v2.1.2/${filename}`,
-  );
+  const url = `https://github.com/renmu123/DanmakuFactory/releases/download/v2.1.2/${filename}`;
 
-  await downloadFile(url, ".");
+  await downloadWithFallback(url, ".");
   await unzip(filename, "packages/app/resources/bin");
 
   // 添加执行权限
@@ -194,27 +259,35 @@ async function downloadDanmakuFactory() {
 }
 
 /**
+ * 基础二进制包的地址：体积最大（约 91 MB，占总量六成），测速也拿它当探针
+ */
+function baseBinaryUrl() {
+  const filename = `${process.platform}-${process.arch}-2.5.0.zip`;
+  return `https://github.com/renmu123/biliLive-tools/releases/download/0.2.1/${filename}`;
+}
+
+/**
  * 下载基础二进制文件
  */
 async function downloadBaseBinary() {
-  const filename = `${process.platform}-${process.arch}-2.5.0.zip`;
-  const downloadUrl = proxyUrl(
-    `https://github.com/renmu123/biliLive-tools/releases/download/0.2.1/${filename}`,
-  );
-  console.log(`下载 ${downloadUrl}`);
-
-  await downloadFile(downloadUrl, ".");
-  await unzip(filename, "packages/app/resources");
+  const downloadUrl = baseBinaryUrl();
+  await downloadWithFallback(downloadUrl, ".");
+  await unzip(path.basename(new URL(downloadUrl).pathname), "packages/app/resources");
 }
 
 async function downloadBin() {
   // 用了代理就要说出来：这是安全相关行为，不该静默发生
-  if (GITHUB_PROXY) {
-    console.warn(`[install-bin] 正在经第三方代理下载：${GITHUB_PROXY}`);
+  if (AUTO_PROXY) {
+    await chooseProxyBySpeed(baseBinaryUrl());
+  }
+
+  if (proxyChain.length > 0) {
+    console.warn(`[install-bin] 正在经第三方代理下载：${proxyChain[0]}`);
     console.warn(
       "[install-bin] 代理可读取并篡改下载内容，本脚本不做 hash 校验；仅在信任该代理时使用",
     );
   }
+
   await downloadBaseBinary();
   await downloadMesio();
   await downloadBililiveRecorder();
