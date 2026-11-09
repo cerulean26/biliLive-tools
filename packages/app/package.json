@@ -12,6 +12,9 @@
     "directory": "packages/app"
   },
   "type": "module",
+  "config": {
+    "electron_mirror": "https://npmmirror.com/mirrors/electron/"
+  },
   "scripts": {
     "dev": "electron-vite dev",
     "devMain": "electron-vite dev --watch",
