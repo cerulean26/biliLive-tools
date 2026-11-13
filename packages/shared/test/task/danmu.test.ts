@@ -496,7 +496,9 @@ describe("parseXmlExtras", () => {
 <room ts="1.5" online="5712"></room>
 <rank ts="0"><u uid="u1" nick="A"></u></rank>
 <rank_users><user uid="u1" nick="A" a="100x100/x"></user></rank_users>
+<pkb ts="1" battle_id="B1" start="1792161250000" dur="300"><player uid="u1" nick="开赛名" a="a.png"></player></pkb>
 <pk ts="3" battle_id="B1"><player uid="u1" score="10" rank="1"></player></pk>
+<pkf ts="5" battle_id="B1" end="1792161550000"><player uid="u1" result="1" score="99"></player></pkf>
 <pk_users><user uid="u1" nick="甲"></user></pk_users>
 </i>`;
 
@@ -512,6 +514,21 @@ describe("parseXmlExtras", () => {
     expect(extras.pkUsers).toHaveLength(1);
     expect(extras.styleTag).toBe("RecorderXmlStyle");
     expect(extras.style).toContain("z:stylesheet");
+    // PK 开赛/收尾是顶层独立节点，同样要把内嵌 <player> 统一成数组
+    expect(extras.pkb).toHaveLength(1);
+    expect(extras.pkf).toHaveLength(1);
+    expect(Array.isArray(extras.pkb[0].player)).toBe(true);
+    expect(extras.pkb[0].player[0]).toMatchObject({ "@_uid": "u1", "@_nick": "开赛名" });
+    expect(extras.pkf[0].player[0]).toMatchObject({ "@_result": "1", "@_score": "99" });
+  });
+
+  it("重建 XML 时 <pkb>/<pkf> 不丢（过滤/转换路径用的是同一个纯函数）", async () => {
+    const { extras } = await parseXmlObj(xml, true);
+    const rebuilt = generateMergedXmlContent([], [], [], [], null, extras);
+    expect(rebuilt).toContain("<pkb");
+    expect(rebuilt).toContain("<pkf");
+    expect(rebuilt).toContain('nick="开赛名"');
+    expect(rebuilt).toContain('result="1"');
   });
 
   it("没有内嵌样式表时 style 为 null，调用方回退内置旧版", async () => {
@@ -587,5 +604,151 @@ describe("mergeXml 保留抖音新增节点", () => {
       readVideoMeta.mockRestore();
       await fs.remove(directory);
     }
+  });
+});
+
+describe("mergeXml 映射表键与 PK 开赛/收尾", () => {
+  const style = `<z:stylesheet version="1.0" id="s"><z:template match="/"/></z:stylesheet>`;
+  const wrap = (body: string) => `<i>
+<metadata><user_name>主播</user_name><room_id>1</room_id></metadata>
+<RecorderXmlStyle>${style}</RecorderXmlStyle>
+${body}
+</i>`;
+
+  /** 合并两份 XML 并回读根节点；键的口径与浏览器 XSL 的 concat(@i,'|',@n) 一致。 */
+  const mergeTwo = async (a: string, b: string) => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "bililive-merge-keys-"));
+    const readVideoMeta = vi.spyOn(video, "readVideoMeta").mockResolvedValue({
+      format: { duration: 10 },
+    } as Awaited<ReturnType<typeof video.readVideoMeta>>);
+    try {
+      const aPath = join(directory, "a.xml");
+      const bPath = join(directory, "b.xml");
+      const output = join(directory, "merged.xml");
+      await fs.writeFile(aPath, wrap(a));
+      await fs.writeFile(bPath, wrap(b));
+      await mergeXml(
+        [
+          { videoPath: join(directory, "a.mp4"), danmakuPath: aPath },
+          { videoPath: join(directory, "b.mp4"), danmakuPath: bPath },
+        ],
+        { output, saveMeta: true },
+      );
+      const raw = await fs.readFile(output, "utf8");
+      return new XMLParser({
+        ignoreAttributes: false,
+        parseTagValue: false,
+        isArray: (name) =>
+          ["gi", "gift", "rank_users", "pk_users", "user", "pk", "pkb", "pkf", "player"].includes(
+            name,
+          ),
+      }).parse(raw).i;
+    } finally {
+      readVideoMeta.mockRestore();
+      await fs.remove(directory);
+    }
+  };
+
+  const giKeys = (root: any): string[] =>
+    (root.gi ?? []).map((item: any) => `${item["@_i"] ?? ""}|${item["@_n"] ?? ""}`);
+
+  it("同一 giftId 的不同礼物名各留一行，每条礼物都能查回图标", async () => {
+    const root = await mergeTwo(
+      `<gi i="685" n="粉丝团灯牌" u="a.png"></gi>
+<gi i="685" n="点点星光" u="b.png"></gi>
+<gi i="6937" n="点亮粉丝团" u="c.png"></gi>
+<gift ts="1.0" giftname="点点星光" giftid="685"></gift>
+<rank_users><user uid="111111" nick="神秘人A" a="x.png"></user></rank_users>
+<pk_users><user uid="u1" nick="甲"></user></pk_users>`,
+      `<gi i="685" n="粉丝团灯牌" u="a.png"></gi>
+<gi i="685" n="闪烁星河" u="d.png"></gi>
+<gi i="6938" n="点亮粉丝团" u="e.png"></gi>
+<gift ts="1.0" giftname="闪烁星河" giftid="685"></gift>
+<rank_users><user uid="111111" nick="神秘人B" a="y.png"></user></rank_users>
+<pk_users><user uid="u1" nick="乙"></user></pk_users>`,
+    );
+
+    // 完全重复的 (i,n) 合并成 1 条；同 id 不同名、同名不同 id 都必须保留
+    expect(giKeys(root).sort()).toEqual(
+      [
+        "685|粉丝团灯牌",
+        "685|点点星光",
+        "685|闪烁星河",
+        "6937|点亮粉丝团",
+        "6938|点亮粉丝团",
+      ].sort(),
+    );
+    // XSL 用 key('giById',concat(@giftid,'|',@giftname)) 取 @u：每条礼物都要命中声明行
+    const giftKeys = (root.gift ?? []).map(
+      (g: any) => `${g["@_giftid"] ?? ""}|${g["@_giftname"] ?? ""}`,
+    );
+    for (const key of giftKeys) expect(giKeys(root)).toContain(key);
+
+    // rankUser 同样是 (uid,nick) 复合键：匿名 uid 下两个昵称不能串成一个人
+    const rankUsers = root.rank_users[0].user;
+    expect(rankUsers).toHaveLength(2);
+    expect(rankUsers.map((u: any) => `${u["@_uid"]}|${u["@_nick"]}`).sort()).toEqual(
+      ["111111|神秘人A", "111111|神秘人B"].sort(),
+    );
+    expect(rankUsers.map((u: any) => u["@_a"]).sort()).toEqual(["x.png", "y.png"].sort());
+
+    // pk_users 在 XSL 里按 uid 线性查找，仍按 uid 去重、保留首见
+    expect(root.pk_users[0].user).toHaveLength(1);
+    expect(root.pk_users[0].user[0]["@_nick"]).toBe("甲");
+  });
+
+  it("giftId 缺失时按「空串|礼物名」去重，不误删不同礼物名", async () => {
+    const root = await mergeTwo(
+      `<gi i="" n="小心心" u="f.png"></gi>
+<gi i="" n="小心心" u="f.png"></gi>`,
+      `<gi i="" n="小心心" u="f.png"></gi>
+<gi i="" n="棒棒糖" u="g.png"></gi>`,
+    );
+    expect(giKeys(root).sort()).toEqual(["|小心心", "|棒棒糖"].sort());
+  });
+
+  it("合并保留 <pkb>/<pkf>：@ts 按分段偏移，绝对时间与就地档案不动", async () => {
+    const root = await mergeTwo(
+      `<pkb ts="1.000" battle_id="B1" start="1792161250000" dur="300"><player uid="u1" nick="甲开赛" a="a.png"></player></pkb>
+<pk ts="2.000" battle_id="B1"><player uid="u1" score="10"></player></pk>
+<pkf ts="9.000" battle_id="B1" end="1792161550000"><player uid="u1" result="1" score="99"></player></pkf>`,
+      `<pkb ts="0.500" battle_id="B2" start="1792161350000" dur="300"><player uid="u2" nick="乙开赛" a="b.png"></player></pkb>
+<pk ts="1.500" battle_id="B2"><player uid="u2" score="20"></player></pk>
+<pkf ts="8.000" battle_id="B2" end="1792161650000"><player uid="u2" result="2" score="88"></player></pkf>`,
+    );
+
+    // XSL 的 pkByBattle / pkbByBattle / pkfByBattle 都按 battle_id 反查：三类节点必须同在
+    expect(root.pkb).toHaveLength(2);
+    expect(root.pk).toHaveLength(2);
+    expect(root.pkf).toHaveLength(2);
+    const battleIds = root.pk.map((item: any) => item["@_battle_id"]);
+    expect(battleIds).toEqual(["B1", "B2"]);
+    for (const bid of battleIds) {
+      expect(root.pkb.map((item: any) => item["@_battle_id"])).toContain(bid);
+      expect(root.pkf.map((item: any) => item["@_battle_id"])).toContain(bid);
+    }
+
+    // @ts 是相对秒：第二段整体 +10（第一段视频 10s）；@start / @end 是绝对毫秒，不能动
+    expect(root.pkb.map((item: any) => item["@_ts"])).toEqual(["1.000", "10.500"]);
+    expect(root.pk.map((item: any) => item["@_ts"])).toEqual(["2.000", "11.500"]);
+    expect(root.pkf.map((item: any) => item["@_ts"])).toEqual(["9.000", "18.000"]);
+    expect(root.pkb.map((item: any) => item["@_start"])).toEqual([
+      "1792161250000",
+      "1792161350000",
+    ]);
+    expect(root.pkf.map((item: any) => item["@_end"])).toEqual(["1792161550000", "1792161650000"]);
+    expect(root.pkb.map((item: any) => item["@_dur"])).toEqual(["300", "300"]);
+
+    // 就地档案：单条 <player> 也必须是数组，昵称/头像/胜负/终局分数不能丢
+    expect(root.pkb[0].player[0]).toMatchObject({
+      "@_uid": "u1",
+      "@_nick": "甲开赛",
+      "@_a": "a.png",
+    });
+    expect(root.pkf[1].player[0]).toMatchObject({
+      "@_uid": "u2",
+      "@_result": "2",
+      "@_score": "88",
+    });
   });
 });

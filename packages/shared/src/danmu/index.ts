@@ -69,6 +69,9 @@ export interface XmlExtras {
   rank: any[];
   rankUsers: any[];
   pk: any[];
+  /** PK 开局/收尾：与 <pk> 同为顶层节点，XSL 按 battle_id 反查（pkbByBattle / pkfByBattle）。 */
+  pkb: any[];
+  pkf: any[];
   pkUsers: any[];
 }
 
@@ -97,6 +100,10 @@ export function parseXmlExtras(jObj: any): XmlExtras {
     rank: toArray(root.rank).map((item: any) => ({ ...item, u: toArray(item?.u) })),
     rankUsers: toArray(root.rank_users).flatMap((item: any) => toArray(item?.user)),
     pk: toArray(root.pk).map((item: any) => ({ ...item, player: toArray(item?.player) })),
+    // <pkb> / <pkf> 同样内嵌 <player>：单条时解析成对象，统一成数组，
+    // 否则重建 XML 会把昵称/头像/胜负这些就地属性错位写到兄弟节点上。
+    pkb: toArray(root.pkb).map((item: any) => ({ ...item, player: toArray(item?.player) })),
+    pkf: toArray(root.pkf).map((item: any) => ({ ...item, player: toArray(item?.player) })),
     pkUsers: toArray(root.pk_users).flatMap((item: any) => toArray(item?.user)),
   };
 }

@@ -552,7 +552,12 @@ export function generateMergedXmlContent(
       guard: mergedGuard,
       ...(extras?.room?.length ? { room: extras.room } : {}),
       ...(extras?.rank?.length ? { rank: extras.rank } : {}),
+      // PK 三类节点按阶段连续输出：录制器为了「流式就地写」按场次穿插成 pkb → pk… → pkf，
+      // 但 XSL 全靠 key('…ByBattle', battle_id) 反查，不依赖文档顺序；合并是一次性生成，
+      // 按键名分组即可，同类节点集中反而更好读。
+      ...(extras?.pkb?.length ? { pkb: extras.pkb } : {}),
       ...(extras?.pk?.length ? { pk: extras.pk } : {}),
+      ...(extras?.pkf?.length ? { pkf: extras.pkf } : {}),
       ...(extras?.rankUsers?.length ? { rank_users: { user: extras.rankUsers } } : {}),
       ...(extras?.pkUsers?.length ? { pk_users: { user: extras.pkUsers } } : {}),
     },
@@ -654,6 +659,8 @@ export const mergeXml = async (
     rank: [],
     rankUsers: [],
     pk: [],
+    pkb: [],
+    pkf: [],
     pkUsers: [],
   };
 
@@ -677,7 +684,11 @@ export const mergeXml = async (
     mergedExtras.rank.push(
       ...processDanmuOffset(extras.rank, data.videoDuration, data.startOffset),
     );
+    // PK 三类节点的 @ts 都是相对秒，按分段起点偏移；@timestamp / pkb@start / pkf@end
+    // 是绝对毫秒，processDanmuOffset 只改 @_ts，天然保持原值。
+    mergedExtras.pkb.push(...processDanmuOffset(extras.pkb, data.videoDuration, data.startOffset));
     mergedExtras.pk.push(...processDanmuOffset(extras.pk, data.videoDuration, data.startOffset));
+    mergedExtras.pkf.push(...processDanmuOffset(extras.pkf, data.videoDuration, data.startOffset));
     mergedExtras.gi.push(...extras.gi);
     mergedExtras.rankUsers.push(...extras.rankUsers);
     mergedExtras.pkUsers.push(...extras.pkUsers);
@@ -689,9 +700,19 @@ export const mergeXml = async (
     }
   }
 
-  // 映射表去重：同一礼物/用户在多个分段里会重复出现
-  mergedExtras.gi = dedupeByKey(mergedExtras.gi, (item) => item?.["@_i"]);
-  mergedExtras.rankUsers = dedupeByKey(mergedExtras.rankUsers, (item) => item?.["@_uid"]);
+  // 映射表去重：同一礼物/用户在多个分段里会重复出现。
+  // ⚠️ 去重键必须与 XSL 侧的 <z:key> 逐字对齐，否则被丢掉的那一行在预览里查不到、静默消失：
+  // - <gi>：写入侧键是 (giftId, 礼物名)、XSL giById 用 concat(@i,'|',@n)；同一 giftId
+  //   可以有多个礼物名（实测 685 = 粉丝团灯牌 / 点点星光 / 闪烁星河），只按 @_i 会丢行；
+  // - <rank_users><user>：XSL rankUser 用 concat(@uid,'|',@nick)，匿名 uid 会被多昵称共用；
+  // - <pk_users><user>：XSL 按 @uid 线性查找（/i/pk_users/user[@uid=$uid]），单键即可。
+  // 属性缺失时按空串参与拼接，与 XPath concat 对不存在属性取空串的行为一致。
+  const mappingKey = (item: any, ...attrs: string[]) =>
+    attrs.map((name) => String(item?.[name] ?? "")).join("|");
+  mergedExtras.gi = dedupeByKey(mergedExtras.gi, (item) => mappingKey(item, "@_i", "@_n"));
+  mergedExtras.rankUsers = dedupeByKey(mergedExtras.rankUsers, (item) =>
+    mappingKey(item, "@_uid", "@_nick"),
+  );
   mergedExtras.pkUsers = dedupeByKey(mergedExtras.pkUsers, (item) => item?.["@_uid"]);
 
   // 生成XML内容
