@@ -459,10 +459,10 @@ async function getRoomInfoByWeb(
       },
     };
   }
-  // 失败消息会进 `main.log` 与录制时间线，所以只带 cookie 指纹，不带 cookie 本身。
+  // 失败消息会进 `main.log` 与录制时间线，只保留 cookie 前 30 字符，避免整串凭证落日志。
   assert(
     res.data.status_code === 0,
-    `Unexpected resp, code ${res.data.status_code}, msg ${JSON.stringify(res.data.data)}, id ${webRoomId}, ${describeCookie(cookies)}`,
+    `Unexpected resp, code ${res.data.status_code}, msg ${JSON.stringify(res.data.data)}, id ${webRoomId}, cookies: ${cookies.slice(0, 30)}`,
   );
 
   const data = res.data.data;
