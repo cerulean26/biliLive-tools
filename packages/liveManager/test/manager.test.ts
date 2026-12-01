@@ -10,6 +10,7 @@ type RecorderEvents = {
   RecordSegment: RecordHandle;
   videoFileCreated: { filename: string };
   videoFileCompleted: { filename: string };
+  xmlFileCompleted: { filename: string };
   progress: { time: string | null };
   RecordStop: { recordHandle: RecordHandle; reason?: string };
   Updated: void;
@@ -439,6 +440,28 @@ describe("RecorderManager", () => {
   });
 
   describe("事件系统", () => {
+    it("应该转发录制器的 XML 完成事件", () => {
+      const recorder = manager.addRecorder({
+        id: "xml-completed-recorder",
+        providerId: "test",
+        channelId: "test-channel",
+        quality: "highest",
+        streamPriorities: [],
+        sourcePriorities: [],
+      });
+      const handler = vi.fn();
+      manager.on("xmlFileCompleted", handler);
+      const payload = { filename: "test.xml" };
+
+      recorder.emit("xmlFileCompleted", payload);
+
+      expect(handler).toHaveBeenCalledWith({
+        recorder: recorder.toJSON(),
+        filename: payload.filename,
+        stats: undefined,
+      });
+    });
+
     it("应该能够触发和监听事件", () => {
       const recorder = manager.addRecorder({
         id: "test-recorder",

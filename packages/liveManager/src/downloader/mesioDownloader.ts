@@ -3,7 +3,8 @@ import EventEmitter from "node:events";
 import { spawn, ChildProcess } from "node:child_process";
 
 import { DEFAULT_USER_AGENT } from "./index.js";
-import { StreamManager, getMesioPath } from "../index.js";
+import { getMesioPath } from "../index.js";
+import { StreamManager } from "./streamManager.js";
 import { IDownloader, MesioRecorderOptions, Segment } from "./IDownloader.js";
 
 class MesioCommand extends EventEmitter {
@@ -177,6 +178,9 @@ export class mesioDownloader extends EventEmitter implements IDownloader {
     });
     this.streamManager.on("videoFileCompleted", (data) => {
       this.emit("videoFileCompleted", data);
+    });
+    this.streamManager.on("xmlFileCompleted", (data) => {
+      this.emit("xmlFileCompleted", data);
     });
     this.streamManager.on("DebugLog", (data) => {
       this.emit("DebugLog", data);

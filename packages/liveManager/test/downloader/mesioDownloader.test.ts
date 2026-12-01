@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mesioDownloader } from "../../src/downloader/mesioDownloader.js";
-import { StreamManager } from "../../src/downloader/streamManager.js";
+import * as streamManagerModule from "../../src/downloader/streamManager.js";
 import type { MesioRecorderOptions, Segment } from "../../src/downloader/IDownloader.js";
 
 // Mock dependencies
@@ -17,10 +17,6 @@ vi.mock("node:child_process", () => ({
     on: vi.fn(),
     kill: vi.fn(),
   })),
-}));
-
-vi.mock("../../src/downloader/streamManager.js", () => ({
-  StreamManager: vi.fn(),
 }));
 
 describe("mesioDownloader", () => {
@@ -42,9 +38,9 @@ describe("mesioDownloader", () => {
       getExtraDataController: vi.fn(),
     };
 
-    (StreamManager as any).mockImplementation(function () {
+    vi.spyOn(streamManagerModule, "StreamManager").mockImplementation(function () {
       return mockStreamManager;
-    });
+    } as any);
 
     defaultOptions = {
       url: "https://example.com/stream.flv",
@@ -86,7 +82,7 @@ describe("mesioDownloader", () => {
       } as unknown as MesioRecorderOptions;
       new mesioDownloader(m3u8Options, mockOnEnd, mockOnUpdateLiveInfo);
 
-      expect(StreamManager).toHaveBeenCalledWith(
+      expect(streamManagerModule.StreamManager).toHaveBeenCalledWith(
         expect.any(Function),
         true,
         false,
@@ -101,7 +97,7 @@ describe("mesioDownloader", () => {
       const fmp4Options = { ...defaultOptions, formatName: "fmp4" as const };
       new mesioDownloader(fmp4Options, mockOnEnd, mockOnUpdateLiveInfo);
 
-      expect(StreamManager).toHaveBeenCalledWith(
+      expect(streamManagerModule.StreamManager).toHaveBeenCalledWith(
         expect.any(Function),
         true,
         false,
@@ -117,6 +113,7 @@ describe("mesioDownloader", () => {
 
       expect(mockStreamManager.on).toHaveBeenCalledWith("videoFileCreated", expect.any(Function));
       expect(mockStreamManager.on).toHaveBeenCalledWith("videoFileCompleted", expect.any(Function));
+      expect(mockStreamManager.on).toHaveBeenCalledWith("xmlFileCompleted", expect.any(Function));
       expect(mockStreamManager.on).toHaveBeenCalledWith("DebugLog", expect.any(Function));
     });
   });
@@ -271,6 +268,20 @@ describe("mesioDownloader", () => {
       videoFileCompletedCallback(eventData);
 
       expect(emitSpy).toHaveBeenCalledWith("videoFileCompleted", eventData);
+    });
+
+    it("should forward xmlFileCompleted event", () => {
+      const downloader = new mesioDownloader(defaultOptions, mockOnEnd, mockOnUpdateLiveInfo);
+      const emitSpy = vi.spyOn(downloader, "emit");
+
+      const eventData = { filename: "test.xml" };
+      const xmlFileCompletedCallback = mockStreamManager.on.mock.calls.find(
+        (call: [string, (...args: any[]) => void]) => call[0] === "xmlFileCompleted",
+      )[1];
+
+      xmlFileCompletedCallback(eventData);
+
+      expect(emitSpy).toHaveBeenCalledWith("xmlFileCompleted", eventData);
     });
 
     it("should forward DebugLog event", () => {

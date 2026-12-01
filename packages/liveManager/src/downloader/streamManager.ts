@@ -29,6 +29,12 @@ export interface VideoFileCompletedPayload {
   stats?: XmlStreamStats;
 }
 
+export interface XmlFileCompletedPayload {
+  /** XML 文件路径，不是视频文件路径；仅在 XML 成功闭合后发送 */
+  filename: string;
+  stats?: XmlStreamStats;
+}
+
 export class Segment extends EventEmitter {
   extraDataController: ReturnType<typeof createRecordExtraDataController> | null = null;
   init = true;
@@ -64,6 +70,15 @@ export class Segment extends EventEmitter {
     };
   }
 
+  private async flushExtraData() {
+    if (!this.extraDataController) return;
+    await this.extraDataController.flush();
+    this.emit("xmlFileCompleted", {
+      filename: `${this.outputVideoFilePath}.xml`,
+      stats: this.extraDataController.getStats(),
+    });
+  }
+
   async handleSegmentEnd() {
     if (!this.outputVideoFilePath) {
       this.emit("DebugLog", {
@@ -81,7 +96,7 @@ export class Segment extends EventEmitter {
       });
       await Promise.all([
         retry(() => fs.rename(this.rawRecordingVideoPath, this.outputFilePath), 20, 1000),
-        this.extraDataController?.flush(),
+        this.flushExtraData(),
       ]);
       this.emit("videoFileCompleted", data);
     } catch (err) {
@@ -228,6 +243,9 @@ export class StreamManager extends EventEmitter {
       this.segment.on("videoFileCompleted", (data) => {
         this.emit("videoFileCompleted", data);
       });
+      this.segment.on("xmlFileCompleted", (data) => {
+        this.emit("xmlFileCompleted", data);
+      });
     } else {
       const extraDataSavePath = `${recordSavePath}.xml`;
 
@@ -273,11 +291,17 @@ export class StreamManager extends EventEmitter {
       } else {
         const stats = this.extraDataController?.getStats();
         const extraDataController = this.getExtraDataController();
-        // 收尾（flush 写 `</i>` 与 pk_users）不能挂在 recordStartTime 上：弹幕可能先于
+        // 收尾（flush 写 `</i>` 与待补清单）不能挂在 recordStartTime 上：弹幕可能先于
         // ffmpeg 启动到达（controller 在构造函数就已创建、header 已落盘），若 ffmpeg 一直
         // 没输出启动行，原判断会整段跳过 flush，留下一份没有闭合标签的 XML ——
         // 浏览器解析失败、预览完全打不开（实测 Chrome 渲染该文件输出 0 字节）。
         await extraDataController?.flush();
+        if (extraDataController) {
+          this.emit("xmlFileCompleted", {
+            filename: `${this.recordSavePath}.xml`,
+            stats: extraDataController.getStats(),
+          });
+        }
         if (this.recordStartTime) {
           this.emit("videoFileCompleted", {
             filename: this.videoFilePath,

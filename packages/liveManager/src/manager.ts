@@ -188,6 +188,11 @@ export interface RecorderManager<
       filename: string;
       stats?: XmlStreamStats;
     };
+    xmlFileCompleted: {
+      recorder: SerializedRecorder<E>;
+      filename: string;
+      stats?: XmlStreamStats;
+    };
     RecorderProgress: { recorder: SerializedRecorder<E>; progress: Progress };
     RecoderLiveStart: { recorder: Recorder<E> };
     // 检测到充电直播(付费/DRM 加密直播)
@@ -456,6 +461,9 @@ export function createRecorderManager<
           text: `视频文件创建完成：${filename}`,
         });
         this.emit("videoFileCompleted", { recorder: recorder.toJSON(), filename, stats });
+      });
+      recorder.on("xmlFileCompleted", ({ filename, stats }) => {
+        this.emit("xmlFileCompleted", { recorder: recorder.toJSON(), filename, stats });
       });
       recorder.on("Message", (message) =>
         this.emit("Message", { recorder: recorder.toJSON(), message }),

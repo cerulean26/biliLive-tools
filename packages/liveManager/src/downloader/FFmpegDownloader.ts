@@ -96,6 +96,9 @@ export class FFmpegDownloader extends EventEmitter implements IDownloader {
     this.streamManager.on("videoFileCompleted", (data) => {
       this.emit("videoFileCompleted", data);
     });
+    this.streamManager.on("xmlFileCompleted", (data) => {
+      this.emit("xmlFileCompleted", data);
+    });
     this.streamManager.on("DebugLog", (data) => {
       this.emit("DebugLog", data);
     });

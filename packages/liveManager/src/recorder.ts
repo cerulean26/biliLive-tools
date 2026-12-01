@@ -213,6 +213,7 @@ export interface Recorder<E extends AnyObject = UnknownObject>
         msg?: string;
       };
       videoFileCompleted: { filename: string; stats?: XmlStreamStats };
+      xmlFileCompleted: { filename: string; stats?: XmlStreamStats };
       progress: Progress;
       RecordStop: { recordHandle: RecordHandle; reason?: string };
       Updated: (string | keyof Recorder)[];

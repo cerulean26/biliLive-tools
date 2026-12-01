@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import type { VideoFormat } from "../index.js";
 import type { FormatName } from "./index.js";
 import type { XmlSection, XmlStreamController } from "../xml_stream_controller.js";
-import type { VideoFileCompletedPayload } from "./streamManager.js";
+import type { VideoFileCompletedPayload, XmlFileCompletedPayload } from "./streamManager.js";
 
 export type Segment = number | string | undefined;
 
@@ -64,12 +64,14 @@ export interface IDownloader extends EventEmitter {
   // 事件类型定义
   on(event: "videoFileCreated", listener: (data: VideoFileCreatedPayload) => void): this;
   on(event: "videoFileCompleted", listener: (data: VideoFileCompletedPayload) => void): this;
+  on(event: "xmlFileCompleted", listener: (data: XmlFileCompletedPayload) => void): this;
   on(event: "DebugLog", listener: (data: { type: string; text: string }) => void): this;
   on(event: "progress", listener: (info: any) => void): this;
   on(event: string, listener: (...args: any[]) => void): this;
 
   emit(event: "videoFileCreated", data: VideoFileCreatedPayload): boolean;
   emit(event: "videoFileCompleted", data: VideoFileCompletedPayload): boolean;
+  emit(event: "xmlFileCompleted", data: XmlFileCompletedPayload): boolean;
   emit(event: "DebugLog", data: { type: string; text: string }): boolean;
   emit(event: "progress", info: any): boolean;
   emit(event: string, ...args: any[]): boolean;

@@ -26,6 +26,7 @@ export {
   PK_PENDING_MARK,
 } from "./pk_nickname_xml.js";
 export type { VideoFileCreatedPayload } from "./downloader/IDownloader.js";
+export type { XmlFileCompletedPayload } from "./downloader/streamManager.js";
 export { checkTitleKeywordsWhileRecording, checkTitleKeywordsBeforeRecord } from "./utils.js";
 export { utils };
 

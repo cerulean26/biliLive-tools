@@ -1,34 +1,32 @@
 import fs from "fs/promises";
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { StreamManager, Segment } from "../../src/downloader/streamManager";
+import { StreamManager, Segment } from "../../src/downloader/streamManager.js";
+import * as xmlStreamController from "../../src/xml_stream_controller.js";
 
-vi.mock("../../src/xml_stream_controller", () => ({
-  createRecordExtraDataController: () => ({
-    data: {
-      meta: {
-        recordStartTimestamp: Date.now(),
-      },
-      pendingMessages: [],
+const createMockExtraDataController = () => ({
+  data: {
+    meta: {
+      recordStartTimestamp: Date.now(),
     },
-    addMessage: vi.fn(),
-    setMeta: vi.fn(),
-    flush: vi.fn(),
-    getStats: vi.fn().mockReturnValue({
-      danmaNum: 3,
-      uniqMember: 2,
-      scNum: 1,
-      guardNum: 0,
-      danmaStats: {
-        danmaTimeline: {
-          interval: 5,
-          data: [2, 1],
-        },
+    pendingMessages: [],
+  },
+  addMessage: vi.fn(),
+  setMeta: vi.fn(),
+  flush: vi.fn().mockResolvedValue(undefined),
+  getStats: vi.fn().mockReturnValue({
+    danmaNum: 3,
+    uniqMember: 2,
+    scNum: 1,
+    guardNum: 0,
+    danmaStats: {
+      danmaTimeline: {
+        interval: 5,
+        data: [2, 1],
       },
-    }),
+    },
   }),
-}));
-// vi.mock("../src/utils");
+});
 
 describe("StreamManager", () => {
   let getSavePathMock: any;
@@ -36,6 +34,9 @@ describe("StreamManager", () => {
   let dateNowSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    vi.spyOn(xmlStreamController, "createRecordExtraDataController").mockImplementation(
+      createMockExtraDataController as any,
+    );
     getSavePathMock = vi.fn().mockReturnValue("mocked/path");
     streamManager = new StreamManager(getSavePathMock, true, false, "ffmpeg", "ts");
     vi.spyOn(streamManager, "emit");
@@ -43,7 +44,7 @@ describe("StreamManager", () => {
   });
 
   afterEach(() => {
-    dateNowSpy.mockRestore();
+    vi.restoreAllMocks();
   });
 
   it("should initialize StreamManager with Segment", () => {
@@ -108,6 +109,10 @@ describe("StreamManager", () => {
         },
       },
     });
+    expect(streamManager.emit).toHaveBeenCalledWith("xmlFileCompleted", {
+      filename: "mocked/path.xml",
+      stats: expect.objectContaining({ danmaNum: 3 }),
+    });
   });
 
   // 收尾不能挂在 recordStartTime 上：弹幕可能先于 ffmpeg 启动到达（controller 在构造函数
@@ -122,8 +127,50 @@ describe("StreamManager", () => {
     await streamManager.handleVideoCompleted();
 
     expect(controller.flush).toHaveBeenCalledTimes(1);
-    // 视频没真正开始录，就不该对外声称「文件已完成」
+    expect(streamManager.emit).toHaveBeenCalledWith("xmlFileCompleted", {
+      filename: "mocked/path.xml",
+      stats: expect.objectContaining({ danmaNum: 3 }),
+    });
+    // 视频没真正开始录，就不该对外声称「文件已完成」，但 XML 已独立闭合
     expect(streamManager.emit).not.toHaveBeenCalledWith("videoFileCompleted", expect.anything());
+  });
+
+  it("ffmpeg 正常启动结束时同时发送 XML 与视频完成事件", async () => {
+    streamManager = new StreamManager(getSavePathMock, false, false, "ffmpeg", "ts");
+    vi.spyOn(streamManager, "emit");
+
+    await streamManager.handleVideoStarted("frame=200  fps=100");
+    await streamManager.handleVideoCompleted();
+
+    expect(streamManager.emit).toHaveBeenCalledWith("xmlFileCompleted", {
+      filename: "mocked/path.xml",
+      stats: expect.objectContaining({ danmaNum: 3 }),
+    });
+    expect(streamManager.emit).toHaveBeenCalledWith("videoFileCompleted", {
+      filename: "mocked/path.ts",
+      stats: expect.objectContaining({ danmaNum: 3 }),
+    });
+  });
+
+  it("关闭弹幕录制时不发送 XML 完成事件", async () => {
+    streamManager = new StreamManager(getSavePathMock, false, true, "ffmpeg", "ts");
+    vi.spyOn(streamManager, "emit");
+
+    await streamManager.handleVideoCompleted();
+
+    expect(streamManager.getExtraDataController()).toBeNull();
+    expect(streamManager.emit).not.toHaveBeenCalledWith("xmlFileCompleted", expect.anything());
+  });
+
+  it("XML flush 失败时不发送完成事件", async () => {
+    streamManager = new StreamManager(getSavePathMock, false, false, "ffmpeg", "ts");
+    vi.spyOn(streamManager, "emit");
+    vi.mocked(streamManager.getExtraDataController()!.flush).mockRejectedValueOnce(
+      new Error("flush failed"),
+    );
+
+    await expect(streamManager.handleVideoCompleted()).rejects.toThrow("flush failed");
+    expect(streamManager.emit).not.toHaveBeenCalledWith("xmlFileCompleted", expect.anything());
   });
 
   it("should handle video started without segment", async () => {
@@ -153,15 +200,19 @@ describe("Segment", () => {
   let dateNowSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    vi.spyOn(xmlStreamController, "createRecordExtraDataController").mockImplementation(
+      createMockExtraDataController as any,
+    );
     getSavePathMock = vi.fn().mockReturnValue("mocked/path");
 
     segmentManager = new Segment(getSavePathMock, false, "ts");
     vi.spyOn(segmentManager, "emit");
+    vi.spyOn(fs, "rename").mockResolvedValue();
     dateNowSpy = vi.spyOn(Date, "now");
   });
 
   afterEach(() => {
-    dateNowSpy.mockRestore();
+    vi.restoreAllMocks();
   });
 
   it("should initialize Segment", () => {

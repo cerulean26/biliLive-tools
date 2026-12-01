@@ -9,7 +9,6 @@ import {
   createDownloader,
   pickXmlSections,
   enqueuePkNicknameBackfill,
-  resolveXmlPathFromVideoPath,
 } from "@bililive-tools/manager";
 import type {
   Recorder,
@@ -368,11 +367,15 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   downloader.on("videoFileCreated", handleVideoCreated);
   downloader.on("videoFileCompleted", (data) => {
     this.emit("videoFileCompleted", data);
-    // A1：按场次判定缺就地档案的 uid，由文件闭合后的接口反查补齐昵称与头像（统一走
+  });
+  downloader.on("xmlFileCompleted", (data) => {
+    this.emit("xmlFileCompleted", data);
+    // A1：按场次判定缺就地档案的 uid，由 XML 闭合后的接口反查补齐昵称与头像（统一走
     // API、不复用别的场次已落盘的数据）。flush 已 await 完，查询不占录制收尾关键路径，
     // 也不会丢等待窗口内的消息。分段录制每段触发一次；没有清单的段是空操作。
+    // XML 完成不依赖 ffmpeg 是否输出过启动行，因此视频未启动时已落盘的 XML 也能后补。
     if (this.savePk !== false && typeof data?.filename === "string") {
-      void enqueuePkNicknameBackfill(resolveXmlPathFromVideoPath(data.filename), {
+      void enqueuePkNicknameBackfill(data.filename, {
         query: queryPkProfileForBackfill,
         // 日志进 DebugLog 通道（与上游一致：该通道无级别，落盘一律 info）
         onLog: (text) => this.emit("DebugLog", { type: "common", text }),
