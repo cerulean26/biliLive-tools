@@ -45,7 +45,7 @@ export default defineConfig({
   lastUpdated: true,
   ignoreDeadLinks: true,
   lang: "zh-CN",
-  head: [["link", { rel: "icon", href: "/logo.png" }]],
+  head: [["link", { rel: "icon", href: "/biliLive-tools/logo.png" }]],
   themeConfig: {
     logo: "/logo.png",
     // https://vitepress.dev/reference/default-theme-config

@@ -30,10 +30,11 @@
 ::: tip 怎么确认「分发接口」是否真的被调用
 把该直播间的「调试模式」设为「基础」或「详细」后，检查日志里会出现下面几条之一：
 
-- `distribution 探针：uid=...` + `distribution 探针结果：live=...`：确实调用了轻量接口；
-- `distribution 探针跳过：缺少数字 uid，回落 web`：没有数字 uid，本轮走的是 web；
-- `distribution 判定在播，回落 web 获取房间信息`：探针已调用，且在播，需要 web 补全标题与流地址；
-- `distribution 探针失败：...`：探针请求异常，本轮检查会失败。
+- `distribution 探针：uid=...`：确实调用了轻量接口；
+- `distribution 判定在播：liveStatus=... roomId=...，回落 web 取流`：探针确认在播，需要 web 补全标题与流地址；
+- `distribution 判定未开播，跳过 web 请求`：只有明确未开播才跳过 web；
+- `distribution 判定未知（...），回落 web`：探针结果未知或请求异常，本轮继续走 web，不会中断检测；
+- `distribution 探针跳过：缺少数字 uid，回落 web`：没有数字 uid，本轮走的是 web。
   :::
 
 ## Cookie模式
@@ -45,6 +46,10 @@
 - 仅弹幕：Cookie 仅用于弹幕连接。
 
 mobile 接口在直播状态检测和取流时仍不会应用 Cookie。
+
+## XML 附加字段
+
+抖音弹幕 `<d>` 与礼物 `<gift>` 会写入 `level` / `club_level`，分别对应用户等级与粉丝团等级；缺失时显示 `0`。网页预览的弹幕表和礼物表也会显示「等级」「粉丝团」两列。
 
 ## 画质
 

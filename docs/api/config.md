@@ -326,6 +326,11 @@
     disableProvideCommentsWhenRecording: false, // 录制时是否禁用弹幕
     segment: "90", // 分段时长 (分钟)
     saveGiftDanma: false, // 是否保存礼物弹幕
+    savePk: true, // 保存 PK 分数（仅抖音，写入 <pk>/<pkb>/<pkf>/<pk_users>）
+    saveRoomStats: true, // 保存在线人数（仅抖音，写入 <room>）
+    saveRoomRank: true, // 保存贡献榜前 3（仅抖音，写入 <rank>/<rank_users>）
+    saveGiftIcon: true, // 保存礼物图标（仅抖音，写入 <gi> 表）
+    saveGiftAvatar: true, // 保存送礼用户头像（仅抖音，写入 <gift @a>）
     saveSCDanma: true, // 是否保存 SuperChat 弹幕
     saveCover: false, // 是否保存直播封面
     uid: undefined, // 默认用户 UID

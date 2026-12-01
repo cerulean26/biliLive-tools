@@ -100,6 +100,11 @@
 | noGlobalFollowFields                | array   | 否   | 不跟随全局配置的字段                                                                                               |
 | disableProvideCommentsWhenRecording | boolean | 否   | 禁用弹幕                                                                                                           |
 | saveGiftDanma                       | boolean | 否   | 保存礼物弹幕                                                                                                       |
+| savePk                              | boolean | 否   | 保存 PK 分数，仅抖音，默认 true                                                                                    |
+| saveRoomStats                       | boolean | 否   | 保存在线人数，仅抖音，默认 true                                                                                    |
+| saveRoomRank                        | boolean | 否   | 保存贡献榜前 3，仅抖音，默认 true                                                                                  |
+| saveGiftIcon                        | boolean | 否   | 保存礼物图标，仅抖音，默认 true                                                                                    |
+| saveGiftAvatar                      | boolean | 否   | 保存送礼用户头像，仅抖音，默认 true                                                                                |
 | saveSCDanma                         | boolean | 否   | 保存SC弹幕                                                                                                         |
 | segment                             | object  | 否   | 0为不分段，默认为时间分段，单位分钟。<br/>如果以B,KB,MB,GB结尾，会尝试使用文件大小分段，ffmpeg引擎中使用会强制中断 |
 | sendToWebhook                       | boolean | 否   | 发送到Webhook                                                                                                      |
@@ -122,6 +127,8 @@
 | useServerTimestamp                  | boolean | 否   | 使用服务器时间戳                                                                                                   |
 | handleTime                          | object  | 否   | 监听时间                                                                                                           |
 | debugLevel                          | string  | 否   | 调试等级：`none` 关闭、`basic` 写 `.recorder.log`、`verbose` 另开底层日志（见[排障与调试](/features/debug)）       |
+
+`savePk`、`saveRoomStats`、`saveRoomRank`、`saveGiftIcon`、`saveGiftAvatar` 仅抖音生效，可通过 `noGlobalFollowFields` 按房间覆盖。
 
 ## 更新录制
 
