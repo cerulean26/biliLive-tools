@@ -1,5 +1,10 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createRecordExtraDataController, XmlStreamController } from "../src/xml_stream_controller";
+import {
+  buildXmlHeader,
+  createRecordExtraDataController,
+  XmlStreamController,
+} from "../src/xml_stream_controller";
 import { parsePkPendingComment } from "../src/pk_nickname_xml";
 import type { PkBattle, PkFinish, PkScore } from "../src/common";
 import * as fs from "fs-extra";
@@ -278,6 +283,281 @@ describe("xml_stream_controller:: PK 团队字段空属性处理", () => {
   });
 });
 
+const xsltEngine =
+  process.platform === "win32" &&
+  spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], {
+    windowsHide: true,
+  }).status === 0
+    ? "powershell"
+    : spawnSync("xsltproc", ["--version"], { windowsHide: true }).status === 0
+      ? "xsltproc"
+      : null;
+
+/**
+ * 真实执行内嵌 XSLT，而不是只断言模板字符串。
+ *
+ * Windows 用系统自带的 .NET XslCompiledTransform；其它平台装有 xsltproc 时用它。
+ * 两者都是 XSLT 1.0 处理器，与浏览器对本模板使用的版本一致。无处理器时跳过，
+ * 不引入新的 npm 依赖，也不把「静态断言通过」冒充成「渲染正确」。
+ */
+describe.skipIf(!xsltEngine)("xml_stream_controller:: PK 空值 XSLT 真实渲染", () => {
+  let dir: string;
+  const renderIt = (name: string, fn: () => Promise<void>) => it(name, fn, 15000);
+
+  beforeEach(async () => {
+    dir = path.join(os.tmpdir(), `pk-xslt-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    await fs.ensureDir(dir);
+  });
+
+  afterEach(async () => {
+    await fs.remove(dir).catch(() => {});
+  });
+
+  async function renderPkHtml(body: string): Promise<string> {
+    const header = buildXmlHeader(["pk"]);
+    const styleStart = header.indexOf("<z:stylesheet");
+    const styleEnd = header.indexOf("</z:stylesheet>") + "</z:stylesheet>".length;
+    const xslPath = path.join(dir, "style.xsl");
+    const xmlPath = path.join(dir, "fixture.xml");
+    await fs.writeFile(
+      xslPath,
+      `<?xml version="1.0" encoding="utf-8"?>\n${header.slice(styleStart, styleEnd)}`,
+      "utf8",
+    );
+    await fs.writeFile(xmlPath, `<?xml version="1.0" encoding="utf-8"?><i>${body}</i>`, "utf8");
+
+    let html: string;
+    if (xsltEngine === "powershell") {
+      const quote = (value: string) => `'${value.replace(/'/g, "''")}'`;
+      const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+        "$transform = New-Object System.Xml.Xsl.XslCompiledTransform",
+        `$transform.Load(${quote(xslPath)})`,
+        "$settings = New-Object System.Xml.XmlWriterSettings",
+        "$settings.OmitXmlDeclaration = $true",
+        "$settings.Encoding = [System.Text.Encoding]::UTF8",
+        "$builder = New-Object System.Text.StringBuilder",
+        "$writer = [System.Xml.XmlWriter]::Create($builder, $settings)",
+        `$transform.Transform(${quote(xmlPath)}, $null, $writer)`,
+        "$writer.Dispose()",
+        "[Console]::Write($builder.ToString())",
+      ].join("; ");
+      html = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: 10 * 1024 * 1024,
+      });
+    } else {
+      html = execFileSync("xsltproc", ["--nonet", xslPath, xmlPath], {
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: 10 * 1024 * 1024,
+      });
+    }
+
+    return html;
+  }
+
+  async function renderPkRows(body: string): Promise<string[][]> {
+    const html = await renderPkHtml(body);
+    const pkAt = html.indexOf('<h2 id="pk">');
+    expect(pkAt).toBeGreaterThan(-1);
+    const tableAt = html.indexOf("<table>", pkAt);
+    const tableEnd = html.indexOf("</table>", tableAt);
+    expect(tableAt).toBeGreaterThan(-1);
+    expect(tableEnd).toBeGreaterThan(tableAt);
+    const table = html.slice(tableAt, tableEnd);
+    return [...table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)]
+      .map((row) =>
+        [...row[1].matchAll(/<td\s*\/>|<td>([\s\S]*?)<\/td>/g)].map((cell) =>
+          cell[1] === undefined ? "" : cell[1].replace(/<[^>]*>/g, "").trim(),
+        ),
+      )
+      .filter((cells) => cells.length > 0 && cells[0] !== "PK时间");
+  }
+
+  renderIt("PK 表缺就地昵称时回退显示 uid", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1">
+        <player uid="2207447596678911" score="10" rank="1"/>
+      </pk>
+    `);
+    expect(rows).toHaveLength(1);
+    expect(rows[0][1]).toBe("2207447596678911");
+  });
+
+  renderIt("快照缺个人分显示 0；整帧排名完整时缺团队分按同队求和", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1">
+        <player uid="a" rank="1" team_rank="1"/>
+        <player uid="b" score="5" rank="2" team_rank="1"/>
+        <player uid="c" score="2" rank="3" team_rank="2" team_score="2"/>
+      </pk>
+    `);
+    expect(rows).toHaveLength(3);
+    expect(rows[0][3]).toBe("0");
+    expect(rows[0][5]).toBe("5");
+    expect(rows[1][3]).toBe("5");
+    expect(rows[1][5]).toBe("5");
+    expect(rows[2][5]).toBe("2");
+  });
+
+  renderIt("快照有人缺 team_rank 时不敢按排名分组，缺团队分显示 —", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1">
+        <player uid="a" score="3" rank="1" team_rank="1"/>
+        <player uid="b" score="4" rank="2"/>
+      </pk>
+    `);
+    expect(rows).toHaveLength(2);
+    expect(rows[0][5]).toBe("—");
+    expect(rows[1][5]).toBe("—");
+  });
+
+  renderIt("快照缺 team_rank 时，终局队伍映射证明两队同分才显示 同分", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1">
+        <player uid="a" score="5" rank="1" team_score="5"/>
+        <player uid="b" score="5" rank="2" team_score="5"/>
+      </pk>
+      <pkf battle_id="b-1">
+        <player uid="a" team="1" team_score="5"/>
+        <player uid="b" team="2" team_score="5"/>
+      </pkf>
+    `);
+    expect(rows).toHaveLength(4);
+    expect(rows[0][6]).toBe("同分");
+    expect(rows[1][6]).toBe("同分");
+    expect(rows[2][6]).toBe("同分");
+    expect(rows[3][6]).toBe("同分");
+  });
+
+  renderIt("快照缺 team_rank 但没有终局队伍映射时不猜同分，显示 —", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1">
+        <player uid="a" score="5" rank="1" team_score="5"/>
+        <player uid="b" score="5" rank="2" team_score="5"/>
+      </pk>
+    `);
+    expect(rows).toHaveLength(2);
+    expect(rows[0][6]).toBe("—");
+    expect(rows[1][6]).toBe("—");
+  });
+
+  renderIt("终局多人缺分但团队残差为 0 时全部推导为 0", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1"><player uid="a" score="6" rank="1" team_score="6" team_rank="1"/></pk>
+      <pkf battle_id="b-1">
+        <player uid="a" team="1" score="6" team_score="6" team_rank="1"/>
+        <player uid="b" team="1" team_score="6" team_rank="1"/>
+        <player uid="c" team="2" score="1" team_score="1" team_rank="2"/>
+        <player uid="d" team="2" team_score="1" team_rank="2"/>
+      </pkf>
+    `);
+    expect(rows).toHaveLength(5);
+    expect(rows.slice(1).map((row) => row[3])).toEqual(["6", "0", "1", "0"]);
+  });
+
+  renderIt("终局全队仅一人缺分时显示团队残差", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1"><player uid="a" score="6" rank="1" team_score="10" team_rank="1"/></pk>
+      <pkf battle_id="b-1">
+        <player uid="a" team="1" score="6" team_score="10" team_rank="1"/>
+        <player uid="b" team="1" team_score="10" team_rank="1"/>
+      </pkf>
+    `);
+    expect(rows).toHaveLength(3);
+    expect(rows[2][3]).toBe("4");
+  });
+
+  renderIt("终局多人缺分且残差大于 0 时不能分摊，显示 —", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1"><player uid="a" score="6" rank="1" team_score="10" team_rank="1"/></pk>
+      <pkf battle_id="b-1">
+        <player uid="a" team="1" score="6" team_score="10" team_rank="1"/>
+        <player uid="b" team="1" team_score="10" team_rank="1"/>
+        <player uid="c" team="1" team_score="10" team_rank="1"/>
+      </pkf>
+    `);
+    expect(rows).toHaveLength(4);
+    expect(rows[2][3]).toBe("—");
+    expect(rows[3][3]).toBe("—");
+  });
+
+  renderIt("终局缺团队分且全队个人分完整时按 @team 求和", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1"><player uid="a" score="6" rank="1"/></pk>
+      <pkf battle_id="b-1">
+        <player uid="a" team="1" score="6" team_rank="1"/>
+        <player uid="b" team="1" score="4" team_rank="1"/>
+        <player uid="c" team="2" score="1" team_score="1" team_rank="2"/>
+      </pkf>
+    `);
+    expect(rows).toHaveLength(4);
+    expect(rows[1][5]).toBe("10");
+    expect(rows[2][5]).toBe("10");
+    expect(rows[3][5]).toBe("1");
+  });
+
+  renderIt("只有终局带团队字段也出团队列，并渲染可推导的结束行", async () => {
+    const rows = await renderPkRows(`
+      <pk battle_id="b-1" ts="1"><player uid="a" score="0" rank="1"/></pk>
+      <pkf battle_id="b-1"><player uid="a" team="1" team_score="0"/></pkf>
+    `);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((row) => row.length === 7)).toBe(true);
+    expect(rows[0][5]).toBe("—");
+    expect(rows[1][3]).toBe("0");
+    expect(rows[1][5]).toBe("0");
+    expect(rows[1][6]).toBe("—");
+  });
+
+  renderIt("正常结束不显示结果摘要，标题与分数表保持不变", async () => {
+    const html = await renderPkHtml(`
+      <pkb battle_id="b-1" ts="1" dur="300"/>
+      <pk battle_id="b-1" ts="1"><player uid="a" score="12345" rank="1"/><player uid="b" score="6789" rank="2"/></pk>
+      <pkf battle_id="b-1">
+        <player uid="a" nick="甲" score="12345" result="1"/>
+        <player uid="b" nick="乙" score="6789" result="2"/>
+      </pkf>
+    `);
+    const details = html.match(/<details>([\s\S]*?)<\/details>/)?.[1];
+    if (details === undefined) throw new Error("PK details not rendered");
+    const summary = details.match(/<summary[^>]*>([\s\S]*?)<\/summary>/)?.[1];
+    if (summary === undefined) throw new Error("PK summary not rendered");
+    expect(summary.replace(/<[^>]*>/g, "").trim()).toBe(
+      "PK 场次 1 · 开始 00:00:01.000 · 时长 300 秒",
+    );
+    expect(details).not.toContain("<p>结果：");
+    expect(details).not.toContain("甲 12,345 分 vs");
+    expect(details).toContain("<table>");
+    expect(details).toContain("12345");
+  });
+
+  renderIt("异常结束不显示结果摘要，标题与分数表保持不变", async () => {
+    const html = await renderPkHtml(`
+      <pkb battle_id="b-1" ts="1" dur="300"/>
+      <pk battle_id="b-1" ts="1"><player uid="a" score="6" rank="1"/><player uid="b" score="1" rank="2"/></pk>
+      <pkf battle_id="b-1" reason="1">
+        <player uid="a" nick="甲" score="6" result="1"/>
+        <player uid="b" nick="乙" score="1" result="2"/>
+      </pkf>
+    `);
+    const details = html.match(/<details>([\s\S]*?)<\/details>/)?.[1];
+    if (details === undefined) throw new Error("PK details not rendered");
+    const summary = details.match(/<summary[^>]*>([\s\S]*?)<\/summary>/)?.[1];
+    if (summary === undefined) throw new Error("PK summary not rendered");
+    expect(summary.replace(/<[^>]*>/g, "").trim()).toBe(
+      "PK 场次 1 · 开始 00:00:01.000 · 时长 300 秒",
+    );
+    expect(details).not.toContain("<p>结果：");
+    expect(details).not.toContain("甲 6 分 vs");
+    expect(details).toContain("<table>");
+    expect(details).toContain("结束");
+  });
+});
+
 describe("xml_stream_controller:: 收尾只写闭合标签", () => {
   let ctrl: XmlStreamController;
   let dir: string;
@@ -364,9 +644,8 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
   });
 
   /**
-   * 样式表护栏：分组渲染发生在 XSL 层（本仓库无 XSLT 处理器可用，无法执行验证），
-   * 所以这里断言**产出的样式表里确实带着分组定义**。
-   * 局限：只能证明分组未被删掉，不能证明渲染结果正确 —— 后者靠浏览器手动核对。
+   * 样式表护栏：分组渲染发生在 XSL 层，这里先断言**产出的样式表里确实带着分组定义**。
+   * 真实渲染结果由下方「PK 空值 XSLT 真实渲染」用系统 XSLT 处理器执行验证。
    */
   it("产出的样式表含按 battle_id 分组的定义（防误删）", async () => {
     ctrl.addMessage({ ...pkMessage(Date.now(), ["111"]), battleId: "b-1" });
@@ -387,7 +666,9 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
     // 接口偶发缺字段时表头 5 列而数据行 7 个 td，整表右移。
     expect(style).not.toContain('test="player/@team_rank"');
     expect(style).not.toContain('test="../player/@team_rank"');
-    expect(style).toContain('select="$pkRows/player/@team_rank"');
+    expect(style).toContain(
+      'select="$pkRows/player/@team_rank | $pkRows/player/@team_score | $pkFin/player/@team | $pkFin/player/@team_rank | $pkFin/player/@team_score"',
+    );
     // 三处都读同一个组级变量：表头 th、快照行 td、结算行 td（2026-11-05 新增）。
     // 结算行必须共用 `$hasTeam` 而不是自己判断 `$pkFin/player/@team_rank`：
     // 两者不同源时，快照行 5 列而结算行 7 个 td，整表右移。
@@ -447,60 +728,45 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
   });
 
   /**
-   * 摘要**不得**展示结束原因，也**不得**用 `@reason` 的具体取值做判断。
+   * PK 预览不展示结果摘要，也不解读 `@reason` 的具体取值。
    *
-   * `end_reason` 在 proto 里只是 `int32`、没有枚举，权威 proto 也没有注释说明取值 ——
-   * 实测只见过 1/4/13，无法排除还有别的值。把已知的几个翻成中文、未知的兜底成
-   * 「结束原因 N」，等于对外宣称「这就是全部取值」，比不展示更糟。
-   *
-   * 但「属性是否存在」是可靠二值：`pkf` 只在非缺省结束时写 `@reason`（proto3 省略 0）。
-   * 产品口径：非正常结束（提前裁决 / 作废 / 补发）时胜负由服务端裁决，可能与分数高低相反，
-   * 胜负关系不重要 ⇒ 只在**正常结算**的场次显示胜负摘要。
-   *
-   * `<pkf @reason>`、`player/@result` 与表尾「结束」分数行仍照旧写入/渲染，只隐去胜负摘要。
+   * `end_reason` 在 proto 里只是 `int32`、没有枚举，实测只见过 1/4/13，无法排除还有
+   * 其它值。`<pkf @reason>` 与 `player/@result` 仍原样写入 XML，供保真与排查，但样式表
+   * 不再包含结果模板或结果段落；正常结束与异常结束都只渲染场次信息和分数表。
    */
-  it("场次摘要只在正常结算时显示胜负，不比较 @reason 的值、不出现结束原因文案", async () => {
+  it("异常结束的 reason 与 result 原样写盘，但样式表不渲染结果", async () => {
     ctrl.addMessage(pkFinishMessage({ battleId: "b-noreason", endReason: 4 }));
     await ctrl.flush();
     const content = await fs.readFile(file, "utf-8");
     const style = content.slice(content.indexOf("<RecorderXmlStyle>"));
 
-    // 门控必须是「属性不存在」+ 仍有结果，且胜负输出被它包住
-    const gate = "not($pkFin/@reason) and $pkFin/player[@result]";
-    expect(style).toContain(gate);
-    expect(style.indexOf(gate)).toBeLessThan(style.indexOf("<z:text> 胜</z:text>"));
-    // 反向断言：任何一处把 reason 当数值比较、或翻译取值，都会让这条变红
+    expect(style).not.toContain("pkResult");
+    expect(style).not.toContain("<p>结果：");
+    expect(style).not.toContain("@result");
     expect(style).not.toMatch(/@reason\s*=\s*\d/);
     expect(style).not.toContain("提前结束");
     expect(style).not.toContain("结算后补发");
     expect(style).not.toContain("结束原因");
     expect(style).not.toContain("作废");
 
-    // 数据保真：属性照写，只是不参与渲染
     expect(content).toContain('reason="4"');
+    expect(content).toContain('result="1"');
+    expect(content).toContain('result="2"');
   });
 
-  it("正常结算（无 @reason）仍显示胜负：输出被门控包住且 result 映射保留", async () => {
+  it("正常结算仍保留 result 数据，但预览不渲染结果", async () => {
     ctrl.addMessage(pkFinishMessage({ endReason: undefined }));
     await ctrl.flush();
     const content = await fs.readFile(file, "utf-8");
     const style = content.slice(content.indexOf("<RecorderXmlStyle>"));
 
     expect(content).not.toContain("reason=");
-    const gate = "not($pkFin/@reason) and $pkFin/player[@result]";
-    const gateAt = style.indexOf(gate);
-    const winAt = style.indexOf("<z:text> 胜</z:text>");
-    expect(gateAt).toBeGreaterThan(-1);
-    expect(winAt).toBeGreaterThan(gateAt);
-    expect(style).toContain('<z:when test="@result = 1">');
-    expect(style).toContain('<z:when test="@result = 2">');
-    // 门控起点到胜负 for-each 闭合之间必须真的包含胜/负/平三分支
-    const seg = style.slice(gateAt, style.indexOf("</z:for-each>", winAt));
-    expect(seg).toContain("<z:text> 胜</z:text>");
-    expect(seg).toContain("<z:text> 负</z:text>");
-    expect(seg).toContain("<z:text> 平</z:text>");
+    expect(content).toContain('result="1"');
+    expect(content).toContain('result="2"');
+    expect(style).not.toContain("pkResult");
+    expect(style).not.toContain("<p>结果：");
+    expect(style).not.toContain("@result");
   });
-
   /**
    * 文档顺序护栏：PK 三类节点必须按 `pkb → pk… → pkf` 穿插。
    *
