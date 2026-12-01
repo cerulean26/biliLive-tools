@@ -1,10 +1,44 @@
 import { defineConfig } from "vitepress";
+import type { DefaultTheme } from "vitepress/theme";
 import llmstxt from "vitepress-plugin-llms";
+
+const flattenSidebarForLlm = (
+  sidebar: DefaultTheme.Sidebar | undefined,
+): DefaultTheme.Sidebar | undefined => {
+  if (!sidebar) return sidebar;
+
+  const flattenItems = (items: DefaultTheme.SidebarItem[]): DefaultTheme.SidebarItem[] =>
+    items.flatMap((item) => [
+      ...(item.link ? [{ text: item.text, link: item.link }] : []),
+      ...(item.items ? flattenItems(item.items) : []),
+    ]);
+
+  const flattenSections = (sections: DefaultTheme.SidebarItem[]): DefaultTheme.SidebarItem[] =>
+    sections.map((section) => ({
+      ...section,
+      items: flattenItems(section.items ?? []),
+    }));
+
+  if (Array.isArray(sidebar)) return flattenSections(sidebar);
+
+  return Object.fromEntries(
+    Object.entries(sidebar).map(([path, items]) => [
+      path,
+      Array.isArray(items) ? flattenSections(items) : items,
+    ]),
+  );
+};
 
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
+  base: "/biliLive-tools/",
   vite: {
-    plugins: [llmstxt({ domain: "https://docs.irenmu.com" })],
+    plugins: [
+      llmstxt({
+        domain: "https://cerulean26.github.io",
+        sidebar: flattenSidebarForLlm,
+      }),
+    ],
   },
   title: "biliLive-tools",
   description: "biliLive-tools,一站式直播录制与处理工具,xml弹幕处理,斗鱼,虎牙,B站,抖音,录播姬",
@@ -35,7 +69,7 @@ export default defineConfig({
             { text: "视频解析", link: "/api/video" },
             // { text: "任务", link: "/api/task" },
             // { text: "预设", link: "/api/preset" },
-            { text: "其他", link: "/api/other" },
+            { text: "配置", link: "/api/config" },
           ],
         },
       ],
@@ -75,7 +109,7 @@ export default defineConfig({
             { text: "文件同步", link: "/features/file-sync" },
             { text: "虚拟录制", link: "/features/virtual-record" },
             { text: "通知", link: "/features/notification" },
-            { text: "下载订阅", link: "/features/download" },
+            { text: "视频解析与下载", link: "/api/download" },
             { text: "AI功能", link: "/features/ai" },
           ],
         },
