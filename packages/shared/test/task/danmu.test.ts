@@ -166,45 +166,6 @@ describe("generateMergedXmlContent", () => {
     expect(result).toContain("</i>");
   });
 
-  it("应在根元素后重建去重后的 pk_pending 注释", () => {
-    const extras = {
-      style: null,
-      styleTag: null,
-      gi: [],
-      room: [],
-      rank: [],
-      rankUsers: [],
-      pk: [],
-      pkb: [],
-      pkf: [],
-      pkUsers: [],
-      pkPending: ["123", "456", "123"],
-    };
-    const result = generateMergedXmlContent([], [], [], [], null, extras);
-
-    expect(XMLValidator.validate(result)).toBe(true);
-    expect(result).toMatch(/<\/i>\s*<!--pk_pending 123,456-->\s*$/);
-  });
-
-  it("pk_pending 为空时不输出注释", () => {
-    const extras = {
-      style: null,
-      styleTag: null,
-      gi: [],
-      room: [],
-      rank: [],
-      rankUsers: [],
-      pk: [],
-      pkb: [],
-      pkf: [],
-      pkUsers: [],
-      pkPending: [],
-    };
-    const result = generateMergedXmlContent([], [], [], [], null, extras);
-
-    expect(result).not.toContain("pk_pending");
-  });
-
   it.each([
     { name: "未传 metadata", metadata: undefined, styleTag: "RecorderXmlStyle" },
     { name: "metadata 为 null", metadata: null, styleTag: "RecorderXmlStyle" },
@@ -561,14 +522,9 @@ describe("parseXmlExtras", () => {
     expect(extras.pkf[0].player[0]).toMatchObject({ "@_result": "1", "@_score": "99" });
   });
 
-  it("应提取根元素后的 pk_pending 注释并去重", async () => {
+  it("忽略旧产物根元素后的 pk_pending 注释", async () => {
     const { extras } = await parseXmlObj(`${xml}\n<!--pk_pending 123,456,123-->`, true);
-    expect(extras.pkPending).toEqual(["123", "456"]);
-  });
-
-  it("没有 pk_pending 注释时清单为空", async () => {
-    const { extras } = await parseXmlObj(xml, true);
-    expect(extras.pkPending).toEqual([]);
+    expect(extras).not.toHaveProperty("pkPending");
   });
 
   it("重建 XML 时 <pkb>/<pkf> 不丢（过滤/转换路径用的是同一个纯函数）", async () => {
@@ -593,7 +549,12 @@ describe("mergeXml 保留抖音新增节点", () => {
   const styleMarker = "MERGED-STYLE-MARKER";
   const style = `<z:stylesheet version="1.0" id="s"><z:output method="html"/><z:template match="/"><html><h1>${styleMarker}</h1></html></z:template></z:stylesheet>`;
 
-  const buildXml = (battleId: string, ts: string, online: string, pkPending: string[] = []) => `<i>
+  const buildXml = (
+    battleId: string,
+    ts: string,
+    online: string,
+    legacyPending: string[] = [],
+  ) => `<i>
 <metadata><user_name>主播</user_name><room_id>1</room_id></metadata>
 <RecorderXmlStyle>${style}</RecorderXmlStyle>
 <gi i="6937" n="点亮粉丝团" u="a.png"></gi>
@@ -602,7 +563,7 @@ describe("mergeXml 保留抖音新增节点", () => {
 <rank_users><user uid="u1" nick="A" a="100x100/x"></user></rank_users>
 <pk timestamp="1000" ts="${ts}" battle_id="${battleId}"><player uid="u1" score="10" rank="1"></player></pk>
 <pk_users><user uid="u1" nick="甲"></user></pk_users>
-</i>${pkPending.length ? `\n<!--pk_pending ${pkPending.join(",")}-->` : ""}`;
+</i>${legacyPending.length ? `\n<!--pk_pending ${legacyPending.join(",")}-->` : ""}`;
 
   it("两份输入：节点相加、ts 偏移、映射表去重、样式表沿用源文件", async () => {
     const directory = await fs.mkdtemp(join(tmpdir(), "bililive-merge-extras-"));
@@ -655,8 +616,8 @@ describe("mergeXml 保留抖音新增节点", () => {
     }
   });
 
-  it("多段合并后 pk_pending 取并集且只保留一个注释", async () => {
-    const directory = await fs.mkdtemp(join(tmpdir(), "bililive-merge-pk-pending-"));
+  it("合并旧产物时不保留已废弃的 pk_pending 注释", async () => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "bililive-merge-legacy-pk-pending-"));
     const readVideoMeta = vi.spyOn(video, "readVideoMeta").mockResolvedValue({
       format: { duration: 10 },
     } as Awaited<ReturnType<typeof video.readVideoMeta>>);
@@ -677,8 +638,7 @@ describe("mergeXml 保留抖音新增节点", () => {
 
       const raw = await fs.readFile(output, "utf8");
       expect(XMLValidator.validate(raw)).toBe(true);
-      expect(raw.match(/<!--\s*pk_pending\s+[\w,]+\s*-->/g)).toHaveLength(1);
-      expect(raw).toMatch(/<\/i>\s*<!--pk_pending 123,456,789-->\s*$/);
+      expect(raw).not.toContain("pk_pending");
     } finally {
       readVideoMeta.mockRestore();
       await fs.remove(directory);

@@ -11,16 +11,17 @@ import {
   waitForPkNicknameBackfillIdle,
 } from "../src/index.js";
 import {
-  buildPkPendingComment,
   buildPkUserMapXml,
-  parsePkPendingComment,
+  collectPkUids,
+  mergePkUserProfiles,
+  parsePkUserMapXml,
 } from "../src/pk_nickname_xml.js";
 
 /**
- * PK 昵称后处理：从 `<!--pk_pending ...-->` 读待补 uid，查完把结果插回 `</i>` 之前。
+ * PK 昵称后处理：flush 先写本地 <pk_users>，文件闭合后只查仍缺真实昵称的 uid。
  *
  * 这里必须用**真实文件**：整个模块的价值就在「文件已闭合后如何安全重写」，
- * 用 mock 的 fs 测不到 rename 原子性、`</i>` 偏移计算、多字节字符边界。
+ * 用 mock 的 fs 测不到 rename 原子性、多字节字符边界与旧映射块合并。
  */
 
 let dir: string;
@@ -34,23 +35,45 @@ afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true });
 });
 
-/** 造一份「已闭合、带/不带待补清单」的 XML；`filler` 用于把文件撑大以跨过回扫块边界 */
+/** 造一份已闭合 XML；`filler` 用于把文件撑大，覆盖大文件与中文边界。 */
 function buildXml(opts: {
-  users?: Array<[string, string]>;
-  pending?: string[];
+  users?: Array<[string, string, string?]>;
+  pkUids?: string[];
+  pkb?: Array<[string, string, string?]>;
+  pkf?: Array<[string, string, string?]>;
+  legacyPending?: string[];
   filler?: string;
+  close?: boolean;
 }): string {
   const users = (opts.users ?? [])
-    .map(([uid, nick]) => `<user uid="${uid}" nick="${nick}"></user>`)
+    .map(([uid, nick, avatar]) => {
+      const attrs = [
+        `uid="${uid}"`,
+        ...(nick ? [`nick="${nick}"`] : []),
+        ...(avatar ? [`a="${avatar}"`] : []),
+      ];
+      return `<user ${attrs.join(" ")}></user>`;
+    })
     .join("");
+  const pk = opts.pkUids?.length
+    ? `<pk battle_id="b1">${opts.pkUids.map((uid) => `<player uid="${uid}" score="10" rank="1"></player>`).join("")}</pk>`
+    : "";
+  const pkb = opts.pkb?.length
+    ? `<pkb battle_id="b1">${opts.pkb.map(([uid, nick, avatar]) => `<player uid="${uid}"${nick ? ` nick="${nick}"` : ""}${avatar ? ` a="${avatar}"` : ""}></player>`).join("")}</pkb>`
+    : "";
+  const pkf = opts.pkf?.length
+    ? `<pkf battle_id="b1">${opts.pkf.map(([uid, nick, avatar]) => `<player uid="${uid}"${nick ? ` nick="${nick}"` : ""}${avatar ? ` a="${avatar}"` : ""}></player>`).join("")}</pkf>`
+    : "";
   const body = opts.filler ?? "<d>弹幕</d>";
-  const pending = opts.pending?.length ? buildPkPendingComment(opts.pending) : "";
+  const legacy = opts.legacyPending?.length
+    ? `<!--pk_pending ${opts.legacyPending.join(",")}-->`
+    : "";
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<i>\n${body}\n` +
-    (users ? `<pk_users>${users}</pk_users>\n` : "") +
-    `</i>` +
-    pending
+    `<i>\n${body}\n${pk}${pkb}${pkf}` +
+    (opts.users ? `<pk_users>${users}</pk_users>\n` : "") +
+    (opts.close === false ? "" : "</i>") +
+    legacy
   );
 }
 
@@ -65,32 +88,35 @@ function assertParsable(content: string): void {
   expect(() => new XMLParser().parse(content)).not.toThrow();
 }
 
-describe("待补清单的编码（注释而不是元素）", () => {
-  it("去重并过滤含 `-` 的 uid（注释里不能出现 `--`）", () => {
-    expect(buildPkPendingComment(["1", "2", "2", "a-b", ""])).toBe("<!--pk_pending 1,2-->");
+function parsedUsers(content: string): any[] {
+  const parsed = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@@" }).parse(
+    content,
+  );
+  const users = parsed.i.pk_users?.user ?? [];
+  return Array.isArray(users) ? users : [users];
+}
+
+describe("PK 映射表纯函数", () => {
+  it("合并档案时保留已有真实昵称，只用后续消息补缺失头像", () => {
+    const profiles = new Map([["1", { nickname: "甲" }]]);
+    mergePkUserProfiles(profiles, [
+      ["1", { nickname: "", avatarUri: "aweme-avatar/a" }],
+      ["2", { nickname: "乙" }],
+    ]);
+    expect(profiles.get("1")).toEqual({ nickname: "甲", avatarUri: "aweme-avatar/a" });
+    expect(profiles.get("2")).toEqual({ nickname: "乙" });
   });
 
-  it("空输入返回空串（调用方直接 append 无副作用）", () => {
-    expect(buildPkPendingComment([])).toBe("");
-  });
-
-  it("能解析出注释里的 uid，没有标记时返回 null", () => {
-    expect(parsePkPendingComment("<!--pk_pending 11,22-->")).toEqual(["11", "22"]);
-    expect(parsePkPendingComment("</i>")).toBeNull();
-  });
-});
-
-describe("buildPkUserMapXml", () => {
-  it("有头像才写 @a；昵称与 uri 都转义；查不到的条目不写占位", () => {
+  it("buildPkUserMapXml 支持纯头像条目，昵称/头像都转义，uid 占位不写成昵称", () => {
     const xml = buildPkUserMapXml(
       new Map([
         ["1", { nickname: 'A&B"<C>', avatarUri: "aweme-avatar/a&b" }],
-        ["2", { nickname: "乙" }],
-        ["3", { nickname: "3" }], // nick === uid 视为没查到
+        ["2", { nickname: "", avatarUri: "aweme-avatar/only-avatar" }],
+        ["3", { nickname: "3", avatarUri: "aweme-avatar/placeholder" }],
+        ["4", { nickname: "" }],
       ]),
     );
 
-    // 外部数据必须走 XMLBuilder 转义，漏一处整份 XML 就解析失败
     expect(xml).toContain("&amp;");
     expect(xml).toContain("&quot;");
     expect(xml).toContain("&lt;");
@@ -99,73 +125,106 @@ describe("buildPkUserMapXml", () => {
     const users = Array.isArray(parsed.pk_users.user)
       ? parsed.pk_users.user
       : [parsed.pk_users.user];
-    expect(users).toHaveLength(2);
+    expect(users).toHaveLength(3);
     expect(users.find((u) => String(u["@@uid"]) === "1")).toMatchObject({
       "@@nick": 'A&B"<C>',
       "@@a": "aweme-avatar/a&b",
     });
-    // 缺头像的账号只写昵称，@a 这个属性根本不存在
-    expect(users.find((u) => String(u["@@uid"]) === "2")?.["@@a"]).toBeUndefined();
-    expect(xml).not.toContain('uid="3"');
+    expect(users.find((u) => String(u["@@uid"]) === "2")?.["@@nick"]).toBeUndefined();
+    expect(users.find((u) => String(u["@@uid"]) === "3")?.["@@nick"]).toBeUndefined();
+    expect(xml).not.toContain('uid="4"');
+  });
+
+  it("parsePkUserMapXml 合并多个旧映射块，collectPkUids 只收集 PK 节点", () => {
+    const xml =
+      `<i><pk_users><user uid="1" nick="甲"></user></pk_users>` +
+      `<pk><player uid="1"></player><player uid="2"></player></pk>` +
+      `<pkb><player uid="3" nick="丙"></player></pkb>` +
+      `<pkf><player uid="2"></player></pkf>` +
+      `<pk_users><user uid="1" a="aweme-avatar/a"></user><user uid="4" nick="丁"></user></pk_users></i>`;
+    const profiles = parsePkUserMapXml(xml);
+    expect(profiles.get("1")).toEqual({ nickname: "甲", avatarUri: "aweme-avatar/a" });
+    expect(profiles.get("4")).toEqual({ nickname: "丁" });
+    expect(collectPkUids(xml)).toEqual(["1", "2", "3"]);
   });
 });
 
 describe("backfillPkNicknames", () => {
-  it("没有待补清单时直接返回 no-pending，且不发起任何查询", async () => {
-    const file = await writeXml("a.xml", buildXml({ users: [["1", "甲"]] }));
+  it("没有缺失昵称时返回 no-missing，且不发起任何查询", async () => {
+    const original = buildXml({ users: [["1", "甲"]], pkUids: ["1"] });
+    const file = await writeXml("a.xml", original);
     const query = vi.fn(async () => ({ nickname: "新昵称" }));
 
     const result = await backfillPkNicknames(file, { query });
 
-    expect(result).toEqual({ status: "no-pending", total: 0, resolved: 0, remaining: 0 });
+    expect(result).toEqual({ status: "no-missing", total: 0, resolved: 0, remaining: 0 });
     expect(query).not.toHaveBeenCalled();
-    expect(await fs.readFile(file, "utf8")).toBe(buildXml({ users: [["1", "甲"]] }));
+    expect(await fs.readFile(file, "utf8")).toBe(original);
   });
 
-  it("文件不存在时按 no-pending 处理（不抛错）", async () => {
+  it("文件不存在时按 no-missing 处理（不抛错）", async () => {
     const result = await backfillPkNicknames(path.join(dir, "nope.xml"), {
       query: async () => ({ nickname: "x" }),
     });
-    expect(result.status).toBe("no-pending");
+    expect(result.status).toBe("no-missing");
   });
 
-  it("全部补到：结果插入 </i> 之前、清单被移除、文件仍可解析", async () => {
-    const file = await writeXml("b.xml", buildXml({ users: [["1", "甲"]], pending: ["2", "3"] }));
+  it("只查缺失 uid，结果合并进已有映射表并保持单张 <pk_users>", async () => {
+    const file = await writeXml(
+      "b.xml",
+      buildXml({ users: [["1", "甲", "aweme-avatar/local"]], pkUids: ["1", "2", "3"] }),
+    );
+    const query = vi.fn(async (uid: string) => ({ nickname: uid === "2" ? "乙" : "丙" }));
 
-    const result = await backfillPkNicknames(file, {
-      query: async (uid) => ({ nickname: uid === "2" ? "乙" : "丙" }),
-    });
+    const result = await backfillPkNicknames(file, { query });
 
     expect(result).toEqual({ status: "resolved", total: 2, resolved: 2, remaining: 0 });
+    expect(query.mock.calls.map(([uid]) => uid)).toEqual(["2", "3"]);
     const content = await fs.readFile(file, "utf8");
-    expect(content).not.toContain("pk_pending");
-    expect(content).toContain('nick="乙"');
-    expect(content).toContain('nick="丙"');
-    // 原有映射表保留（不能被新结果顶掉）
-    expect(content).toContain('nick="甲"');
-    // 新的一段仍在根元素内，且闭合标签只出现一次、没有被切坏（`<<` 是常见的 off-by-one 迹像）
+    expect(content.match(/<pk_users\b/g)).toHaveLength(1);
+    expect(parsedUsers(content)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ "@@uid": "1", "@@nick": "甲", "@@a": "aweme-avatar/local" }),
+        expect.objectContaining({ "@@uid": "2", "@@nick": "乙" }),
+        expect.objectContaining({ "@@uid": "3", "@@nick": "丙" }),
+      ]),
+    );
     expect(content.endsWith("</i>")).toBe(true);
-    expect(content.split("</i>").length).toBe(2);
-    expect(content).not.toContain("<<");
     assertParsable(content);
   });
 
-  it("部分补到：剩余 uid 写回清单，状态 partial", async () => {
-    const file = await writeXml("c.xml", buildXml({ pending: ["2", "3"] }));
+  it("部分补到：本地映射保留，重跑只查剩余 uid", async () => {
+    const file = await writeXml(
+      "c.xml",
+      buildXml({ users: [["1", "甲"]], pkUids: ["1", "2", "3"] }),
+    );
 
-    const result = await backfillPkNicknames(file, {
+    const first = await backfillPkNicknames(file, {
       query: async (uid) => (uid === "2" ? { nickname: "乙" } : null),
     });
+    expect(first).toEqual({ status: "partial", total: 2, resolved: 1, remaining: 1 });
+    const afterFirst = await fs.readFile(file, "utf8");
+    expect(parsedUsers(afterFirst).map((u) => u["@@uid"])).toEqual(["1", "2"]);
 
-    expect(result).toEqual({ status: "partial", total: 2, resolved: 1, remaining: 1 });
-    const content = await fs.readFile(file, "utf8");
-    expect(content).toContain('nick="乙"');
-    expect(content).toContain("<!--pk_pending 3-->");
-    assertParsable(content);
+    const query = vi.fn(async () => ({ nickname: "丙" }));
+    const second = await backfillPkNicknames(file, { query });
+    expect(second.status).toBe("resolved");
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith("3");
+    const afterSecond = await fs.readFile(file, "utf8");
+    expect(afterSecond).toContain('nick="甲"');
+    expect(afterSecond).toContain('nick="乙"');
+    expect(afterSecond).toContain('nick="丙"');
+
+    const third = await backfillPkNicknames(file, {
+      query: async () => ({ nickname: "不该被调用" }),
+    });
+    expect(third.status).toBe("no-missing");
+    expect(await fs.readFile(file, "utf8")).toBe(afterSecond);
   });
 
-  it("一个都没补到：文件字节完全不变（保留清单等下次）", async () => {
-    const original = buildXml({ pending: ["2"] });
+  it("一个都没补到：文件字节完全不变，本地映射仍保留", async () => {
+    const original = buildXml({ users: [["1", "甲"]], pkUids: ["1", "2"] });
     const file = await writeXml("d.xml", original);
 
     const result = await backfillPkNicknames(file, { query: async () => null });
@@ -175,7 +234,7 @@ describe("backfillPkNicknames", () => {
   });
 
   it("query 抛错只影响该 uid（其余照常补），不中断整批", async () => {
-    const file = await writeXml("e.xml", buildXml({ pending: ["2", "3"] }));
+    const file = await writeXml("e.xml", buildXml({ pkUids: ["2", "3"] }));
 
     const result = await backfillPkNicknames(file, {
       query: async (uid) => {
@@ -188,8 +247,34 @@ describe("backfillPkNicknames", () => {
     expect(await fs.readFile(file, "utf8")).toContain('nick="丙"');
   });
 
-  it("幂等：连续补两次，第二次是 no-pending，文件不再变化", async () => {
-    const file = await writeXml("f.xml", buildXml({ pending: ["2"] }));
+  it("昵称等于 uid 不算补齐，文件保持不变", async () => {
+    const original = buildXml({ pkUids: ["2"] });
+    const file = await writeXml("uid-placeholder.xml", original);
+
+    const result = await backfillPkNicknames(file, { query: async () => ({ nickname: "2" }) });
+
+    expect(result.status).toBe("unresolved");
+    expect(await fs.readFile(file, "utf8")).toBe(original);
+  });
+
+  it("纯头像本地条目仍会补查昵称，接口缺头像时保留本地头像", async () => {
+    const file = await writeXml(
+      "avatar-only.xml",
+      buildXml({ users: [["1", "", "aweme-avatar/local"]], pkUids: ["1"] }),
+    );
+
+    const result = await backfillPkNicknames(file, { query: async () => ({ nickname: "甲" }) });
+
+    expect(result.status).toBe("resolved");
+    expect(parsedUsers(await fs.readFile(file, "utf8"))[0]).toMatchObject({
+      "@@uid": "1",
+      "@@nick": "甲",
+      "@@a": "aweme-avatar/local",
+    });
+  });
+
+  it("幂等：连续补两次，第二次是 no-missing，文件不再变化", async () => {
+    const file = await writeXml("f.xml", buildXml({ pkUids: ["2"] }));
     const opts = { query: async () => ({ nickname: "乙" }) };
 
     const first = await backfillPkNicknames(file, opts);
@@ -197,17 +282,13 @@ describe("backfillPkNicknames", () => {
     const second = await backfillPkNicknames(file, opts);
 
     expect(first.status).toBe("resolved");
-    expect(second.status).toBe("no-pending");
+    expect(second.status).toBe("no-missing");
     expect(await fs.readFile(file, "utf8")).toBe(afterFirst);
   });
 
-  it("超过回扫块大小（>64KB）的文件也能找对 </i>，且中文不被切坏", async () => {
-    // 多字节字符 + 跨块边界：按「解码后字符串长度」算偏移会错位，这里正是护栏。
+  it("大文件也能正确合并映射，中文内容原样保留", async () => {
     const filler = `<d>${"中文弹幕内容".repeat(20000)}</d>`;
-    const file = await writeXml(
-      "g.xml",
-      buildXml({ users: [["1", "甲"]], pending: ["2"], filler }),
-    );
+    const file = await writeXml("g.xml", buildXml({ users: [["1", "甲"]], pkUids: ["2"], filler }));
     expect((await fs.stat(file)).size).toBeGreaterThan(128 * 1024);
 
     const result = await backfillPkNicknames(file, { query: async () => ({ nickname: "乙" }) });
@@ -216,36 +297,60 @@ describe("backfillPkNicknames", () => {
     const content = await fs.readFile(file, "utf8");
     assertParsable(content);
     expect(content).toContain('nick="乙"');
-    expect(content).not.toContain("pk_pending");
-    // 填充内容必须原样保留（重写只用流复制，不做字符级处理）
     expect(content).toContain("中文弹幕内容".repeat(3));
   });
 
-  it("没有 </i> 的破损文件：返回 aborted，原文件不动", async () => {
-    const broken = `<i><d>截断`;
-    const file = await writeXml("h.xml", `${broken}<!--pk_pending 2-->`);
+  it("没有 </i> 的破损文件：返回 aborted，原文件不动且不查接口", async () => {
+    const broken = buildXml({ pkUids: ["2"], close: false });
+    const file = await writeXml("h.xml", broken);
+    let queried = false;
 
-    const result = await backfillPkNicknames(file, { query: async () => ({ nickname: "乙" }) });
+    const result = await backfillPkNicknames(file, {
+      query: async () => {
+        queried = true;
+        return { nickname: "乙" };
+      },
+    });
 
     expect(result.status).toBe("aborted");
-    expect(await fs.readFile(file, "utf8")).toBe(`${broken}<!--pk_pending 2-->`);
+    expect(queried).toBe(false);
+    expect(await fs.readFile(file, "utf8")).toBe(broken);
   });
 
   it("临时文件不会残留（成功路径）", async () => {
-    const file = await writeXml("i.xml", buildXml({ pending: ["2"] }));
+    const file = await writeXml("i.xml", buildXml({ pkUids: ["2"] }));
     await backfillPkNicknames(file, { query: async () => ({ nickname: "乙" }) });
     const entries = await fs.readdir(dir);
     expect(entries.some((name) => name.includes(".pkbackfill.tmp"))).toBe(false);
   });
+
+  it("合并多个旧映射块，并清理旧产物留下的 pk_pending 注释", async () => {
+    const file = await writeXml(
+      "legacy.xml",
+      `<i><pk><player uid="1"></player><player uid="2"></player><player uid="3"></player></pk>` +
+        `<pk_users><user uid="1" nick="甲"></user></pk_users>` +
+        `<pk_users><user uid="1" a="aweme-avatar/a"></user><user uid="2" nick="乙"></user></pk_users>` +
+        `</i><!--pk_pending 3,4-->`,
+    );
+
+    const result = await backfillPkNicknames(file, { query: async () => ({ nickname: "丙" }) });
+
+    expect(result.status).toBe("resolved");
+    const content = await fs.readFile(file, "utf8");
+    expect(content.match(/<pk_users\b/g)).toHaveLength(1);
+    expect(content).not.toContain("pk_pending");
+    expect(parsedUsers(content)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ "@@uid": "1", "@@nick": "甲", "@@a": "aweme-avatar/a" }),
+        expect.objectContaining({ "@@uid": "2", "@@nick": "乙" }),
+        expect.objectContaining({ "@@uid": "3", "@@nick": "丙" }),
+      ]),
+    );
+    assertParsable(content);
+  });
 });
 
-/**
- * 录制器侧是 `void enqueuePkNicknameBackfill(...)`，返回值被丢弃 ⇒ 日志是**唯一**能看出
- * 「补全到底有没有生效」的地方。所以每种非 `no-pending` 结果都必须留痕，而常态的
- * `no-pending` 必须安静（分段录制下每段都会走一次，打了就是刷屏）。
- */
 describe("补全结果的日志留痕", () => {
-  /** 只收文案：`DebugLog` 通道没有级别概念，区分结果靠文案本身 */
   function collect() {
     const entries: string[] = [];
     return {
@@ -255,7 +360,7 @@ describe("补全结果的日志留痕", () => {
   }
 
   it("全部补到：一条日志，含条数与文件名", async () => {
-    const file = await writeXml("log-ok.xml", buildXml({ pending: ["2", "3"] }));
+    const file = await writeXml("log-ok.xml", buildXml({ pkUids: ["2", "3"] }));
     const { entries, onLog } = collect();
 
     await backfillPkNicknames(file, { query: async () => ({ nickname: "乙" }), onLog });
@@ -265,8 +370,8 @@ describe("补全结果的日志留痕", () => {
     expect(entries[0]).toContain("log-ok.xml");
   });
 
-  it("部分补到：日志带上剩余数量（下次还要补）", async () => {
-    const file = await writeXml("log-part.xml", buildXml({ pending: ["2", "3"] }));
+  it("部分补到：日志带上剩余数量", async () => {
+    const file = await writeXml("log-part.xml", buildXml({ pkUids: ["2", "3"] }));
     const { entries, onLog } = collect();
 
     await backfillPkNicknames(file, {
@@ -276,21 +381,22 @@ describe("补全结果的日志留痕", () => {
 
     expect(entries).toHaveLength(1);
     expect(entries[0]).toContain("1/2 已写入");
-    expect(entries[0]).toContain("1 个留待下次");
+    expect(entries[0]).toContain("1 个仍缺昵称");
   });
 
-  it("一个都没补到：也要留痕（否则等同于静默失败）", async () => {
-    const file = await writeXml("log-none.xml", buildXml({ pending: ["2"] }));
+  it("一个都没补到：也要留痕，并说明保留本地映射", async () => {
+    const file = await writeXml("log-none.xml", buildXml({ pkUids: ["2"] }));
     const { entries, onLog } = collect();
 
     await backfillPkNicknames(file, { query: async () => null, onLog });
 
     expect(entries).toHaveLength(1);
     expect(entries[0]).toContain("1 个全部未取到");
+    expect(entries[0]).toContain("保留本地映射");
   });
 
-  it("没有待补清单时不打日志（绝大多数分段都是这个结果，打了就是每段刷一条）", async () => {
-    const file = await writeXml("log-idle.xml", buildXml({ users: [["1", "甲"]] }));
+  it("没有缺失时不打日志（绝大多数分段都是这个结果）", async () => {
+    const file = await writeXml("log-idle.xml", buildXml({ users: [["1", "甲"]], pkUids: ["1"] }));
     const { entries, onLog } = collect();
 
     await backfillPkNicknames(file, { query: async () => ({ nickname: "乙" }), onLog });
@@ -301,7 +407,7 @@ describe("补全结果的日志留痕", () => {
 
 describe("enqueuePkNicknameBackfill", () => {
   it("同一文件重复入队只跑一次", async () => {
-    const file = await writeXml("j.xml", buildXml({ pending: ["2"] }));
+    const file = await writeXml("j.xml", buildXml({ pkUids: ["2"] }));
     const query = vi.fn(async () => ({ nickname: "乙" }));
 
     const first = enqueuePkNicknameBackfill(file, { query });
@@ -309,13 +415,13 @@ describe("enqueuePkNicknameBackfill", () => {
     await Promise.all([first, second]);
     await waitForPkNicknameBackfillIdle();
 
-    expect(await second).toBeNull(); // 第二次被去重
+    expect(await second).toBeNull();
     expect(query).toHaveBeenCalledTimes(1);
   });
 
   it("任务异常不会打断队列后续任务", async () => {
-    const bad = path.join(dir, "k.xml"); // 不存在 → no-pending，不抛
-    const good = await writeXml("l.xml", buildXml({ pending: ["2"] }));
+    const bad = path.join(dir, "k.xml");
+    const good = await writeXml("l.xml", buildXml({ pkUids: ["2"] }));
 
     enqueuePkNicknameBackfill(bad, {
       query: async () => {
@@ -332,10 +438,9 @@ describe("enqueuePkNicknameBackfill", () => {
 
 describe("resolveXmlPathFromVideoPath", () => {
   it("把视频扩展名换成 .xml（分段与不分段都按同基名推导）", () => {
-    // 用 path.join 造期望值：Windows 上分隔符是 `\`，写死 `/` 会假失败
     const base = path.join(dir, "a");
     expect(resolveXmlPathFromVideoPath(`${base}.flv`)).toBe(`${base}.xml`);
     const part = path.join(dir, "a-PART001");
-    expect(resolveXmlPathFromVideoPath(`${part}.ts`)).toBe(`${part}.xml`);
+    expect(resolveXmlPathFromVideoPath(`${part}.ts`)).toBe(`${base}-PART001.xml`);
   });
 });

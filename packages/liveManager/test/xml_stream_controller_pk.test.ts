@@ -5,7 +5,6 @@ import {
   createRecordExtraDataController,
   XmlStreamController,
 } from "../src/xml_stream_controller";
-import { parsePkPendingComment } from "../src/pk_nickname_xml";
 import type { PkBattle, PkFinish, PkScore } from "../src/common";
 import * as fs from "fs-extra";
 import * as os from "os";
@@ -146,18 +145,17 @@ describe("xml_stream_controller:: PK 开局 <pkb> 与收尾 <pkf>", () => {
     expect(content).toContain("&apos;");
   });
 
-  it("flush 不写映射表；本场没有 battle 昵称的 uid 写成待补清单", async () => {
+  it("flush 把 battle 中的本地档案写进映射表，不再生成待补清单", async () => {
     ctrl.addMessage(pkMessage(Date.now(), ["u1"]));
     ctrl.addMessage(pkBattleMessage());
     await ctrl.flush();
 
     const content = await fs.readFile(savePath, "utf-8");
-    // `<pk_users>` 由文件闭合后的后处理写，flush 阶段永远不写
-    expect(content).not.toContain("<pk_users>");
-    // 清单在 `</i>` 之后（根元素外），只有 u1 需要补 —— pkb 里两位选手已有昵称
-    const tail = content.slice(content.lastIndexOf("</i>"));
-    expect(content.indexOf("<!--pk_pending")).toBeGreaterThan(content.indexOf("</i>"));
-    expect(parsePkPendingComment(tail)).toEqual(["u1"]);
+    expect(content).toContain("<pk_users>");
+    expect(content.indexOf("<pk_users>")).toBeLessThan(content.indexOf("</i>"));
+    expect(content).toContain('nick="迪士尼在逃公主👸"');
+    expect(content).toContain('nick="李青青🌻"');
+    expect(content).not.toContain("pk_pending");
   });
 
   it("分数快照的 <player> 仍然不带昵称（昵称只在 pkb/pkf 里各存一份）", async () => {
@@ -579,9 +577,9 @@ describe("xml_stream_controller:: 收尾只写闭合标签", () => {
     await ctrl.flush();
 
     const content = await fs.readFile(file, "utf-8");
-    // A1：flush 会在 `</i>` 之后追加 `<!--pk_pending-->` 清单，末尾不再是 `</i>`；
-    // 关键是闭合标签存在、根元素完整闭合
+    // 本地映射表（若有）写在 `</i>` 之前；末尾仍是闭合标签，根元素完整闭合
     expect(content).toContain("</i>");
+    expect(content.trimEnd().endsWith("</i>")).toBe(true);
     // 只有一对根标签
     expect(content.match(/<\/i>/g) ?? []).toHaveLength(1);
   });

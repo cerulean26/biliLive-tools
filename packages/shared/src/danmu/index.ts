@@ -59,31 +59,6 @@ const toArray = <T>(value: T | T[] | null | undefined): T[] => {
   return Array.isArray(value) ? value : [value];
 };
 
-/**
- * 从 XML 原文提取 `<!--pk_pending ...-->` 中的 uid。
- *
- * 待补清单位于 `</i>` 之后，fast-xml-parser 默认丢弃注释，因此必须在解析对象树前
- * 单独扫描原文。多个分段合并时由调用方取并集，最终只重建一个注释。
- */
-export function parsePkPendingUids(xml: string): string[] {
-  const uids: string[] = [];
-  for (const match of xml.matchAll(/<!--\s*pk_pending\s+([\w,]+)\s*-->/g)) {
-    uids.push(
-      ...match[1]
-        .split(",")
-        .map((uid) => uid.trim())
-        .filter(Boolean),
-    );
-  }
-  return [...new Set(uids)];
-}
-
-/** 构建合并后唯一的 `pk_pending` 注释；空清单不输出。 */
-export function buildPkPendingComment(uids: string[]): string {
-  const clean = [...new Set(uids)].filter((uid) => uid && !uid.includes("-"));
-  return clean.length > 0 ? `<!--pk_pending ${clean.join(",")}-->` : "";
-}
-
 /** 抖音新增节点（PK / 在线人数 / 贡献榜 / 礼物图标）的原始形态。 */
 export interface XmlExtras {
   /** 内嵌样式表原文；源文件没有时是 `null`（调用方回退到内置旧版）。 */
@@ -98,8 +73,6 @@ export interface XmlExtras {
   pkb: any[];
   pkf: any[];
   pkUsers: any[];
-  /** 文件闭合后仍缺昵称的 uid；合并时取并集并重建尾部注释。 */
-  pkPending: string[];
 }
 
 /**
@@ -108,7 +81,7 @@ export interface XmlExtras {
  * 只从 `<i>` 直接取，不复用 `traversalObject`：那会递归进 `<rank>`/`<pk>`，
  * 把子节点里的 `u`/`user` 也当成顶层结果，造成映射表串味。
  */
-export function parseXmlExtras(jObj: any, xmlData = ""): XmlExtras {
+export function parseXmlExtras(jObj: any): XmlExtras {
   const root = jObj?.i ?? jObj ?? {};
   const hasRecorder = root.RecorderXmlStyle != null;
   const hasBili = root.BililiveRecorderXmlStyle != null;
@@ -132,7 +105,6 @@ export function parseXmlExtras(jObj: any, xmlData = ""): XmlExtras {
     pkb: toArray(root.pkb).map((item: any) => ({ ...item, player: toArray(item?.player) })),
     pkf: toArray(root.pkf).map((item: any) => ({ ...item, player: toArray(item?.player) })),
     pkUsers: toArray(root.pk_users).flatMap((item: any) => toArray(item?.user)),
-    pkPending: parsePkPendingUids(xmlData),
   };
 }
 
@@ -169,7 +141,7 @@ export const parseXmlObj = async (XMLdata: string, parseRaw: boolean = false) =>
     }
   });
 
-  return { jObj, danmuku, sc, guard, gift, extras: parseXmlExtras(jObj, XMLdata) };
+  return { jObj, danmuku, sc, guard, gift, extras: parseXmlExtras(jObj) };
 };
 
 export const parseMetadata = async (input: string) => {

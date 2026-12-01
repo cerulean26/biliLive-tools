@@ -7,7 +7,7 @@ import { XMLBuilder } from "fast-xml-parser";
 import { pick } from "lodash-es";
 
 import { Message } from "./common.js";
-import { buildPkPendingComment } from "./pk_nickname_xml.js";
+import { buildPkUserMapXml, mergePkUserProfiles, type PkUserProfile } from "./pk_nickname_xml.js";
 
 const METADATA_PLACEHOLDER = "<!--METADATA_PLACEHOLDER-->";
 // 礼物表 5 个 <img> 与贡献榜首列头像共用的属性（贡献榜复用它，保持表内图标等高）。
@@ -69,7 +69,7 @@ const GIFT_IMG_ATTRS = `height="24" loading="lazy" decoding="async" onerror="thi
 // ⚠️ 结算行取 `pkf` 的 battle_scores（可能晚于最后一条快照，实测差 0.6~1.4 s）；无分数时整段不输出。
 // ⚠️ `pkPlayer` 的昵称（$n1/$n2/$n3）与头像（$p1/@a、$p2/@a、$a3）都按
 // pkb → pkf → pk_users → uid 逐级兜底：前两级就地写（中途接入时可能只到达其一，
-// 实测 3 段录制里所有场次至少有一个）；第三级是收尾后接口反查写入的全局表，
+// 实测 3 段录制里所有场次至少有一个）；第三级是收尾前先写入、闭合后再补缺口的全局表，
 // 专补「整场只有快照」的场次，且排在就地数据之后 ⇒ 不会盖掉录制期档案。
 // API 的 `avatar_thumb.uri` 不带 `100x100/` 前缀，走 `starts-with` 分支；就地 `@a` 带前缀
 // 走 `otherwise` 分支 —— 两者拼出的 URL 逐字相同，故 URL 拼接逻辑不用改。
@@ -143,7 +143,7 @@ const XML_PK_PLAYER = `<z:template name="pkPlayer"><z:param name="bid"/><z:param
  */
 const XML_PK_SCORE = `<z:template name="pkScore"><z:param name="row"/><z:param name="fin"/><z:choose><z:when test="string($row/@score)"><z:value-of select="$row/@score"/></z:when><z:when test="$row/parent::pkf"><z:variable name="team" select="$fin/player[@team = string($row/@team)]"/><z:variable name="total" select="$team[1]/@team_score"/><z:choose><z:when test="string($row/@team) and count($team) &gt; 0 and count($team[not(@team_score)]) = 0 and count($team[@team_score != $total]) = 0"><z:variable name="missing" select="count($team[not(@score)])"/><z:variable name="residual" select="number($total) - sum($team/@score)"/><z:choose><z:when test="$residual = 0"><z:text>0</z:text></z:when><z:when test="$missing = 1 and $residual &gt; 0"><z:value-of select="format-number($residual,'0')"/></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:when><z:otherwise><z:text>0</z:text></z:otherwise></z:choose></z:template>`;
 const XML_PK_TEAM_SCORE = `<z:template name="pkTeamScore"><z:param name="row"/><z:param name="fin"/><z:choose><z:when test="string($row/@team_score)"><z:value-of select="$row/@team_score"/></z:when><z:when test="$row/parent::pkf"><z:variable name="team" select="$fin/player[@team = string($row/@team)]"/><z:choose><z:when test="string($row/@team) and count($team) &gt; 0 and count($team[not(@score)]) = 0"><z:value-of select="format-number(sum($team/@score),'0')"/></z:when><z:otherwise><z:variable name="rank" select="string($row/@team_rank)"/><z:variable name="rankTeam" select="$fin/player[@team_rank = $rank]"/><z:choose><z:when test="string($rank) and count($fin/player[not(@team_rank)]) = 0 and count($rankTeam[not(@score)]) = 0"><z:value-of select="format-number(sum($rankTeam/@score),'0')"/></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:otherwise></z:choose></z:when><z:otherwise><z:variable name="frame" select="$row/parent::pk"/><z:variable name="rank" select="string($row/@team_rank)"/><z:choose><z:when test="string($rank) and count($frame/player[not(@team_rank)]) = 0"><z:variable name="team" select="$frame/player[@team_rank = $rank]"/><z:value-of select="format-number(sum($team/@score),'0')"/></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:otherwise></z:choose></z:template>`;
-const XML_PK_TEAM_RANK = `<z:template name="pkTeamRank"><z:param name="row"/><z:param name="fin"/><z:choose><z:when test="string($row/@team_rank)"><z:value-of select="$row/@team_rank"/></z:when><z:when test="$row/parent::pkf"><z:variable name="teams" select="$fin/player[@team][not(@team = preceding-sibling::player[@team]/@team)]"/><z:choose><z:when test="count($teams) &gt;= 2 and count($fin/player[not(@team)]) = 0 and count($fin/player[not(@team_score)]) = 0 and count($fin/player[@team_score != $fin/player[1]/@team_score]) = 0"><z:text>同分</z:text></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:when><z:otherwise><z:variable name="frame" select="$row/parent::pk"/><z:variable name="teams" select="$fin/player[@team][@uid = $frame/player/@uid][not(@team = preceding-sibling::player[@team][@uid = $frame/player/@uid]/@team)]"/><z:choose><z:when test="count($teams) &gt;= 2 and count($frame/player[not(@team_score)]) = 0 and count($frame/player[@team_score != $frame/player[1]/@team_score]) = 0"><z:text>同分</z:text></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:otherwise></z:choose></z:template>`;/** 具名模板 rankNick */
+const XML_PK_TEAM_RANK = `<z:template name="pkTeamRank"><z:param name="row"/><z:param name="fin"/><z:choose><z:when test="string($row/@team_rank)"><z:value-of select="$row/@team_rank"/></z:when><z:when test="$row/parent::pkf"><z:variable name="teams" select="$fin/player[@team][not(@team = preceding-sibling::player[@team]/@team)]"/><z:choose><z:when test="count($teams) &gt;= 2 and count($fin/player[not(@team)]) = 0 and count($fin/player[not(@team_score)]) = 0 and count($fin/player[@team_score != $fin/player[1]/@team_score]) = 0"><z:text>同分</z:text></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:when><z:otherwise><z:variable name="frame" select="$row/parent::pk"/><z:variable name="teams" select="$fin/player[@team][@uid = $frame/player/@uid][not(@team = preceding-sibling::player[@team][@uid = $frame/player/@uid]/@team)]"/><z:choose><z:when test="count($teams) &gt;= 2 and count($frame/player[not(@team_score)]) = 0 and count($frame/player[@team_score != $frame/player[1]/@team_score]) = 0"><z:text>同分</z:text></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:otherwise></z:choose></z:template>`; /** 具名模板 rankNick */
 const XML_RANK_NICK = `<z:template name="rankNick"><z:param name="uid"/><z:param name="nick"/><z:variable name="n" select="key('rankUser',concat($uid,'|',$nick))/@nick"/><z:choose><z:when test="string($n)"><z:value-of select="$n"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
 /**
  * 样式表与 `<RecorderXmlStyle>` 收尾。
@@ -375,27 +375,23 @@ export function createRecordExtraDataController(
   const interactedUsers = new Set<string>();
   const danmaBucketCountMap = new Map<number, number>();
   /**
-   * 按场次登记 PK 选手，供 flush 逐场算「缺就地昵称」的 uid。
+   * 录制期已掌握的 PK 选手档案，flush 时统一写成 `<pk_users>`。
    *
-   * ⚠️ 不能像早期那样用**全局**差集 `所有 uid − 已有昵称的 uid`：XSL 的就地昵称走
-   * `key('pkbByBattle', $bid)` / `key('pkfByBattle', $bid)`，**按 battle_id 索引**。
-   * 同一 uid 在 A 场的 `<pkb>` 里有昵称、B 场整场只有快照时，全局差集会认为「它已有
-   * 昵称」而不写清单，但 B 场查不到 A 场的节点 ⇒ 预览仍退 uid。flush 逐场算
-   * `all − named`，再按全局 uid 去重写成 `<!--pk_pending-->`（`<pk_users>` 本身是全局表）。
-   *
-   * 缺省 battleId 归入 `""` 组：XSL 对缺 `battle_id` 的快照取的 `$pkBid` 也是空串，
-   * `key('pkbByBattle','')` 同样命中全部缺属性的 pkb ⇒ 两边口径一致。
+   * 这是全局表：同一 uid 在 A 场有昵称、B 场只有快照时，B 场可以直接借用本地档案，
+   * 不必再查接口。已有真实昵称优先，后续消息只补缺失的头像，避免空昵称覆盖已知值。
    */
-  type PkBattleNickState = { all: Set<string>; named: Set<string> };
-  const pkNicknamesByBattle = new Map<string, PkBattleNickState>();
-  const pkBattleNickState = (battleId?: string): PkBattleNickState => {
-    const key = battleId ?? "";
-    let state = pkNicknamesByBattle.get(key);
-    if (!state) {
-      state = { all: new Set(), named: new Set() };
-      pkNicknamesByBattle.set(key, state);
-    }
-    return state;
+  const pkUserProfiles = new Map<string, PkUserProfile>();
+  const rememberPkProfile = (player: { uid: string; nick: string; avatarUri?: string }) => {
+    if (!player?.uid) return;
+    mergePkUserProfiles(pkUserProfiles, [
+      [
+        player.uid,
+        {
+          nickname: player.nick ?? "",
+          ...(player.avatarUri ? { avatarUri: player.avatarUri } : {}),
+        },
+      ],
+    ]);
   };
 
   const getDanmaStats = (): DanmaStatsPayload => {
@@ -580,21 +576,10 @@ export function createRecordExtraDataController(
     } else if (message.type === "guard") {
       guardNum += 1;
     }
-    // PK 昵称随 `<pkb>` / `<pkf>` 就地写入（消息自带昵称），这里只按场次登记
-    // 「谁出现过、谁在本场已有昵称」。`<pk>` 快照只带 uid，不带昵称。
-    if (message.type === "pk_score") {
-      const state = pkBattleNickState(message.battleId);
-      for (const player of message.players ?? []) {
-        if (player?.uid) state.all.add(player.uid);
-      }
-    } else if (message.type === "pk_battle" || message.type === "pk_finish") {
-      const state = pkBattleNickState(message.battleId);
-      for (const player of message.players ?? []) {
-        if (!player?.uid) continue;
-        state.all.add(player.uid);
-        // `nick` 可能是空串（battle 未下发 nickName），此时该场仍需后补
-        if (player.nick) state.named.add(player.uid);
-      }
+    // `<pkb>` / `<pkf>` 自带昵称与头像：除了就地写，还汇总到全局 `<pk_users>`，
+    // 让只有快照的场次也能复用本地档案。`<pk>` 本身只带 uid，不产生档案。
+    if (message.type === "pk_battle" || message.type === "pk_finish") {
+      for (const player of message.players ?? []) rememberPkProfile(player);
     }
     trackInteractedUser(message);
     data.pendingMessages.push(message);
@@ -623,7 +608,7 @@ export function createRecordExtraDataController(
     // 末尾的 `pendingMessages = []`，这批消息既不落盘、也不再重试，而 XML 闭合完整、没有任何
     // 迹象 —— 事后只能发现「少了几条弹幕」。这里重试一次，仍失败则明确记录条数。
     // 必须在写 `</i>` 之前：这些消息属于根节点内部。
-    // `<pk_users>` 不在这里写：它由文件闭合后的后处理插入 `</i>` 前，缺口清单写在 `</i>` 后。
+    // `<pk_users>` 必须在 `</i>` 前写入：先落本地档案，文件闭合后的后补只查真正缺失的 uid。
     if (data.pendingMessages.length > 0) {
       try {
         await writeToFile(true);
@@ -635,20 +620,14 @@ export function createRecordExtraDataController(
       }
     }
 
-    // A1：逐场算「出现过但本场没有就地昵称」的 uid，全局去重后写成待补清单，
-    // 由文件闭合后的后处理反查接口补齐（统一走 API，不复用别的场次已落盘的昵称）。
-    // ⚠️ 不在这里同步查网络：`flush` 期间 `addMessage` 首行 `if (hasCompleted) return`
-    //    会丢消息，且分段录制每段都要付一次（历史教训 c1e37f9d）。
-    // ⚠️ 必须在下面清空集合之前算出来；pk 段被裁（savePk=false）时不写，后处理也不会跑。
-    const pendingNicknameUids: string[] = [];
+    // 先写本地映射：即使进程在随后的接口补查前退出，已掌握的昵称/头像也已经落盘。
+    // 这里不做网络查询 —— `flush` 期间 `addMessage` 会丢弃消息，不能把耗时 IO 放进关键路径。
     if (sections.includes("pk")) {
-      const seen = new Set<string>();
-      for (const state of pkNicknamesByBattle.values()) {
-        for (const uid of state.all) {
-          if (state.named.has(uid) || seen.has(uid)) continue;
-          seen.add(uid);
-          pendingNicknameUids.push(uid);
-        }
+      try {
+        const pkUsersXml = buildPkUserMapXml(pkUserProfiles);
+        if (pkUsersXml) await appendToXmlFile(savePath, pkUsersXml);
+      } catch (error) {
+        console.error("PK 选手映射表写入失败:", error);
       }
     }
 
@@ -658,21 +637,10 @@ export function createRecordExtraDataController(
       console.error("XML 闭合标签写入失败:", error);
     }
 
-    // 清单必须写在 `</i>` **之后**：注释节点不会被 XSLT 内建模板输出（换成元素节点会把
-    // uid 原样渲染到页面上），且根元素后允许注释（XML Misc）⇒ 文件仍是合法 XML。
-    // 放末尾也让后处理只读尾部 8KB 就能判断「这份文件还有没有活要干」。
-    if (pendingNicknameUids.length > 0) {
-      try {
-        await appendToXmlFile(savePath, buildPkPendingComment(pendingNicknameUids));
-      } catch (error) {
-        console.error("PK 昵称待补清单写入失败:", error);
-      }
-    }
-
     // 清理内存
     data.pendingMessages = [];
     interactedUsers.clear();
-    pkNicknamesByBattle.clear();
+    pkUserProfiles.clear();
     giftIcons.clear();
     userAvatars.clear();
     // 同类首见表，与上面两张一起清。漏掉本身没有后果（`hasCompleted` 已置位、controller
@@ -964,8 +932,8 @@ function generateXmlContent(
         ...(ele.battleId ? { "@@battle_id": ele.battleId } : {}),
         // 刻意不输出昵称：PK 分数消息本身不带昵称，`@nick` 只会是 uid 占位。
         // 昵称与头像由开赛/收尾消息的 <pkb> / <pkf> 就地承载：XSL 用 battle_id 定位
-        // 对应节点、再按 uid 取 @nick/@a（pkb 优先，见 pkPlayer 模板）。按场次判定缺
-        // 就地档案的 uid，由文件闭合后的后处理统一查接口写进 <pk_users>，作为
+        // 对应节点、再按 uid 取 @nick/@a（pkb 优先，见 pkPlayer 模板）。录制期已掌握的
+        // 档案会在 flush 时汇总进 <pk_users>；文件闭合后只查其中仍缺昵称的 uid，作为
         // $n3/$a3 第三级兜底。
         player: ele.players.map((p) => ({
           "@@uid": String(p.uid),

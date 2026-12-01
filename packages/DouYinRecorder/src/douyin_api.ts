@@ -1167,7 +1167,7 @@ const BASE_PARAMS: Record<string, string> = {
  * - `unavailable`：本次未取到（ttwid 拿不到 / 超时 / HTTP 错误 / 响应体无法识别）
  *
  * ⚠️ `not_found` 与 `unavailable` **语义不同、当前后果一致**：调用方对两者都记作
- * 「本次未取到」，待补清单保留，下次触发仍会再查该 uid。只有 `not_found` 是
+ * 「本次未取到」，已有本地映射保持不变，下次触发仍会再查该 uid。只有 `not_found` 是
  * "该 uid 不存在"的强结论，故只认实测过的白名单码，避免把 uid 误判成永久缺失。
  */
 export type GetUserNicknameResult =
@@ -1214,7 +1214,7 @@ export function classifyProfileResponse(data: unknown): GetUserNicknameResult {
  * 把昵称查询结果转成 PK 后补档案（纯函数，便于护栏）。
  *
  * 录制器侧的 query 回调必须把**头像一起**带过去，否则 `<pk_users>` 只写昵称、预览缺头像；
- * 内联在回调里没有单测能覆盖到，故单独导出。返回 `null` 表示本次没拿到，清单保留待重试。
+ * 内联在回调里没有单测能覆盖到，故单独导出。返回 `null` 表示本次没拿到，重跑时会再次补查。
  */
 export function toPkUserProfile(
   result: GetUserNicknameResult,
@@ -1240,9 +1240,8 @@ export function toPkUserProfile(
  * 而封 IP 是不可逆的。
  *
  * 常规 PK 场次的昵称由 `<pkb>` / `<pkf>` 就地写入（来源是 battle 消息的 `user_infos`），
- * 不发请求。2026-11-05 起恢复用于 A1 后补：控制器**按场次**算「缺就地昵称」的 uid 写进
- * `<!--pk_pending-->` 清单（同一 uid 在别场有昵称、本场只有快照时仍要查，不复用别场昵称），
- * 由 `pk_nickname_backfill` 在**文件闭合之后**按 uid 调用本函数，结果写进 `<pk_users>`。
+ * 不发请求。控制器在 flush 时先把这些本地档案汇总成 `<pk_users>`；`pk_nickname_backfill`
+ * 在**文件闭合之后**扫描仍缺真实昵称的 uid，按需调用本函数，结果合并回同一张 `<pk_users>`。
  * 录制流程里仍然没有等待接口的路径。结果同时带 `nickname` 与可选的 `avatarUri`
  * （`user.avatar_thumb.uri`），写进 `<pk_users>` 的 `nick` / `a` 供 XSL 第三级兜底渲染。
  *

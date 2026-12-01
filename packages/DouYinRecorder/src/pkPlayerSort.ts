@@ -2,8 +2,8 @@
  * PK 选手的确定性排序（产出 `pk_score` 消息时用）。
  *
  * 本文件只做排序，不缓存任何选手档案：昵称与头像在录制期随 `<pkb>` / `<pkf>` 就地写进
- * XML（来自 battle / battleFinish 的 `user_infos`）；整场只有分数快照、拿不到就地档案的
- * uid，由文件闭合后的 `pk_nickname_backfill` 按场次差集查接口补进 `<pk_users>`。
+ * XML（来自 battle / battleFinish 的 `user_infos`），并在 flush 时汇总成 `<pk_users>`；
+ * 文件闭合后只对映射表里仍缺昵称的 uid 查接口补查。
  *
  * ⚠️ 与 `pkBattleTracker.ts` 分工不同：那边是 `user_infos` 键归一化 + 场次去重追踪器，
  * 与排序无关。

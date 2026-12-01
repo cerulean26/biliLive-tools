@@ -5,8 +5,8 @@
  * `tests/pkBattleTracker.test.ts` 直接 import 生产代码做护栏（不手抄实现）。
  *
  * ⚠️ 本模块**不缓存选手档案**：昵称与头像在录制期由 battle / battleFinish 的
- * `user_infos` 就地写进 `<pkb>` / `<pkf>`；整场只有分数快照、拿不到就地档案的 uid，
- * 由 XML 闭合后的 `pk_nickname_backfill` 按场次差集查接口补进 `<pk_users>`。
+ * `user_infos` 就地写进 `<pkb>` / `<pkf>`，并在 flush 时汇总成 `<pk_users>`；
+ * 文件闭合后只对映射表里仍缺昵称的 uid 查接口补查。
  * 这里只回答「这条消息属于哪一场、这一场是否已处理过」。
  */
 

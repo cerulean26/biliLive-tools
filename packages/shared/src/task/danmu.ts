@@ -16,7 +16,7 @@ import { DanmakuFactory } from "../danmu/danmakuFactory.js";
 import { generateDanmakuImage } from "../danmu/hotProgress.js";
 import { DanmuTask, taskQueue } from "./task.js";
 import { convertImage2Video, readVideoMeta, getBinPath, parseMeta } from "./video.js";
-import { buildPkPendingComment, parseXmlFile, type XmlExtras } from "../danmu/index.js";
+import { parseXmlFile, type XmlExtras } from "../danmu/index.js";
 import { XMLBuilder } from "fast-xml-parser";
 
 import type { DanmuConfig, DanmaOptions, HotProgressOptions } from "@biliLive-tools/types";
@@ -563,8 +563,7 @@ export function generateMergedXmlContent(
     },
   });
 
-  const pkPendingComment = buildPkPendingComment(extras?.pkPending ?? []);
-  return `<?xml version="1.0" encoding="utf-8"?>\n<?xml-stylesheet type="text/xsl" href="#s"?>\n${xmlContent}${pkPendingComment ? `\n${pkPendingComment}` : ""}`;
+  return `<?xml version="1.0" encoding="utf-8"?>\n<?xml-stylesheet type="text/xsl" href="#s"?>\n${xmlContent}`;
 }
 
 /** 映射表按主键去重：合并多个分段时同一个礼物/用户会重复出现。 */
@@ -663,7 +662,6 @@ export const mergeXml = async (
     pkb: [],
     pkf: [],
     pkUsers: [],
-    pkPending: [],
   };
 
   const metadata = options.saveMeta ? videoData[0]?.meta : null;
@@ -694,7 +692,6 @@ export const mergeXml = async (
     mergedExtras.gi.push(...extras.gi);
     mergedExtras.rankUsers.push(...extras.rankUsers);
     mergedExtras.pkUsers.push(...extras.pkUsers);
-    mergedExtras.pkPending.push(...extras.pkPending);
 
     // 样式表取第一份有内嵌样式表的源文件
     if (!mergedExtras.style && extras.style) {

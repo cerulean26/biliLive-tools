@@ -339,8 +339,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   );
 
   /**
-   * A1 后处理的查询适配：昵称与头像 URI 都来自**同一次** profile 响应，不额外打接口。
-   * 返回 `null` 表示本次没拿到，后处理把该 uid 留在待补清单里等下次。
+   * XML 闭合后的查询适配：昵称与头像 URI 都来自**同一次** profile 响应，不额外打接口。
+   * 返回 `null` 表示本次没拿到，后处理保留本地映射，重跑时会再次补查该 uid。
    */
   const queryPkProfileForBackfill = async (uid: string) =>
     toPkUserProfile(await getUserNickname(uid));
@@ -370,10 +370,10 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   });
   downloader.on("xmlFileCompleted", (data) => {
     this.emit("xmlFileCompleted", data);
-    // A1：按场次判定缺就地档案的 uid，由 XML 闭合后的接口反查补齐昵称与头像（统一走
-    // API、不复用别的场次已落盘的数据）。flush 已 await 完，查询不占录制收尾关键路径，
-    // 也不会丢等待窗口内的消息。分段录制每段触发一次；没有清单的段是空操作。
-    // XML 完成不依赖 ffmpeg 是否输出过启动行，因此视频未启动时已落盘的 XML 也能后补。
+    // flush 已先把本地昵称/头像写进 <pk_users>；XML 闭合后只扫描仍缺真实昵称的 uid，
+    // 按需查接口并合并回同一张表。查询不占录制收尾关键路径，也不会丢等待窗口内的消息。
+    // 分段录制每段触发一次；没有缺口的段是空操作。XML 完成不依赖 ffmpeg 是否输出过启动行，
+    // 因此视频未启动时已落盘的 XML 也能后补。
     if (this.savePk !== false && typeof data?.filename === "string") {
       void enqueuePkNicknameBackfill(data.filename, {
         query: queryPkProfileForBackfill,
@@ -402,8 +402,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   >();
 
   // 录制期间不查昵称接口：PK 昵称与头像由 battle / battleFinish 的 `user_infos`
-  // 随 `<pkb>` / `<pkf>` 就地写进 XML。整场只有分数快照、拿不到就地档案的 uid，
-  // 由文件闭合后的 `pk_nickname_backfill` 按场次差集查接口补进 `<pk_users>`。
+  // 随 `<pkb>` / `<pkf>` 就地写进 XML，并在 flush 时汇总成 `<pk_users>`。
+  // 文件闭合后只对映射表里仍缺昵称的 uid 调接口补查。
 
   // 礼物延迟处理时间(毫秒),可根据实际情况调整
   const GIFT_DELAY = 5000;
