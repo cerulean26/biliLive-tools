@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -229,38 +229,26 @@ describe("回执通道（注入的 reporter）", () => {
   });
 });
 
-/**
- * 体积上限：产物不落日志目录、不随视频删除、也不自动清理，没有上限时
- * 长时间开着（尤其礼物一路）会把磁盘吃满。上限必须真的截断，且只告警一次。
- */
-describe("体积上限", () => {
+/** 原始报文不再设体积上限：超过旧 50 MB 阈值的消息也必须完整落盘。 */
+describe("不限量写入", () => {
   const readLines = async (p: string) =>
     (await readFile(p, "utf-8")).trim().split("\n").filter(Boolean);
 
-  it("超过上限后停止写入，并只告警一次", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "rawlog-limit-"));
-    const reports: string[] = [];
-    const limit = 400;
-    const append = createPkRawLogger(true, (t) => reports.push(t), limit);
+  it("超过 50 MB 的单条消息仍写入", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rawlog-unlimited-"));
+    const append = createPkRawLogger(true, () => {});
     const videoPath = join(dir, "v");
+    const pad = "x".repeat(50 * 1024 * 1024 + 1);
 
-    for (let i = 0; i < 50; i++) {
-      await append(videoPath, "pk", { n: i, pad: "x".repeat(40) });
+    try {
+      await append(videoPath, "pk", { pad });
+      expect((await stat(`${videoPath}_pk_raw.jsonl`)).size).toBeGreaterThan(50 * 1024 * 1024);
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
-
-    const lines = await readLines(`${videoPath}_pk_raw.jsonl`);
-    expect(lines.length).toBeGreaterThan(0);
-    expect(lines.length).toBeLessThan(50);
-    // 落盘内容不超上限
-    expect((await readFile(`${videoPath}_pk_raw.jsonl`)).byteLength).toBeLessThanOrEqual(limit);
-
-    const warns = reports.filter((l) => l.includes("体积上限"));
-    expect(warns.length).toBe(1);
-
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
   });
 
-  it("上限不影响正常小文件写入", async () => {
+  it("正常小文件写入不受影响", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rawlog-limit-ok-"));
     const append = createPkRawLogger(true, () => {});
     const videoPath = join(dir, "v");
@@ -271,20 +259,20 @@ describe("体积上限", () => {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   });
 
-  it("到达上限后换到新文件仍能正常写入（复位逻辑没被提前 return 绕过）", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "rawlog-limit-reset-"));
-    const append = createPkRawLogger(true, () => {}, 300);
+  it("切换目标文件时仍正常覆盖写入", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rawlog-target-reset-"));
+    const append = createPkRawLogger(true, () => {});
     const a = join(dir, "A");
     const b = join(dir, "B");
 
-    for (let i = 0; i < 30; i++) await append(a, "pk", { n: i, pad: "x".repeat(40) });
-    expect((await readLines(`${a}_pk_raw.jsonl`)).length).toBeLessThan(30);
-
-    // 换目标必须重新计数：若把 limitReached 判断提到 isNewTarget 之前，这里会写不进去
-    await append(b, "pk", { n: 1 });
-    expect((await readLines(`${b}_pk_raw.jsonl`)).length).toBe(1);
-
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    try {
+      await append(a, "pk", { n: 1 });
+      await append(b, "pk", { n: 2 });
+      expect(await readLines(`${a}_pk_raw.jsonl`)).toHaveLength(1);
+      expect(await readLines(`${b}_pk_raw.jsonl`)).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
   });
 });
 

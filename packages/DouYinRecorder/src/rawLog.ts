@@ -36,14 +36,6 @@ export type RawLogKind = keyof typeof RAW_LOG_ENV_KEYS;
 export type RawLogReporter = (text: string) => void;
 
 /**
- * 单路转储的单文件体积上限（默认 50 MB）。
- *
- * 产物落在视频目录、不随视频删除、也不会自动清理，所以必须有兜底：礼物一路
- * 单行约 2 KB、单场可达数 MB，长时间开着不限量会把磁盘吃满。
- */
-export const RAW_LOG_MAX_BYTES = 50 * 1024 * 1024;
-
-/**
  * 去掉 ffmpeg / mesio 分段模板里的占位符。
  *
  * 分段录制时 `downloader.videoFilePath` 是**未展开的模板**（ffmpeg `-PART%03d`、mesio `-PART%i`）：
@@ -135,15 +127,12 @@ export function resolveRawLogSwitches(
  * @param enabled 关闭时返回空操作（连文件都不创建）
  * @param report 回执输出通道。录制会话注入 `DebugLog` 转成 `RecorderDebugLog` 写进
  *   main.log；打包版没有控制台，只用 `console.log` 时这些回执谁也看不到。
- * @param maxBytes 单文件体积上限（`<=0` 视为不限制）。产物落视频目录且不自动清理，
- *   礼物一路单场可达数 MB，没有上限时长时间开着的磁盘代价无法预估。
  */
 function createJsonlRawLogger(
   suffix: string,
   label: string,
   enabled: boolean,
   report?: RawLogReporter,
-  maxBytes: number = RAW_LOG_MAX_BYTES,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
   if (!enabled) return async () => {};
 
@@ -156,8 +145,6 @@ function createJsonlRawLogger(
 
   let path: string | null = null;
   let ready: Promise<void> | null = null;
-  let writtenBytes = 0;
-  let limitReached = false;
 
   return async (videoPath, tag, payload) => {
     if (!videoPath) return;
@@ -169,8 +156,6 @@ function createJsonlRawLogger(
         path = target;
         // 覆盖写：同一场录制若重跑，不保留上次的旧数据
         ready = fs.promises.writeFile(target, "", "utf-8");
-        writtenBytes = 0;
-        limitReached = false;
       }
       await ready;
       // 只在**创建成功**后才报「已启用」：光看开关状态没意义，用户要的是
@@ -184,23 +169,9 @@ function createJsonlRawLogger(
       warn(`[${label}] 创建失败: ${(err as Error)?.message ?? err}`);
       return;
     }
-    // 到达上限后不再序列化（礼物单条 payload 约 2 KB，连击时这些 CPU 全是白费）。
-    // 必须放在上面的 isNewTarget 分支之后：复位逻辑在那里，提前到函数开头会导致
-    // 换到新文件后标志永不复位、后续会话全部静默丢弃。
-    if (limitReached) return;
     try {
       const line = JSON.stringify({ tag, at: Date.now(), payload }, longSafeReplacer) + "\n";
-      const lineBytes = Buffer.byteLength(line, "utf-8");
-      if (maxBytes > 0 && writtenBytes + lineBytes > maxBytes) {
-        // 只告警一次：到上限后每来一条都报警会把日志刷满，反而淹没其它信息
-        limitReached = true;
-        warn(
-          `[${label}] 已达到体积上限 ${(maxBytes / 1024 / 1024).toFixed(1)} MB，停止写入 → ${target}`,
-        );
-        return;
-      }
       await fs.promises.appendFile(target, line, "utf-8");
-      writtenBytes += lineBytes;
     } catch (err) {
       warn(`[${label}] 写入失败: ${(err as Error)?.message ?? err}`);
     }
@@ -236,9 +207,8 @@ function createJsonlRawLogger(
 export function createPkRawLogger(
   enabled: boolean = isRawLogEnabled("pk"),
   report?: RawLogReporter,
-  maxBytes?: number,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("pk", "pkRawLog", enabled, report, maxBytes);
+  return createJsonlRawLogger("pk", "pkRawLog", enabled, report);
 }
 
 /**
@@ -258,9 +228,8 @@ export function createPkRawLogger(
 export function createRoomRawLogger(
   enabled: boolean = isRawLogEnabled("room"),
   report?: RawLogReporter,
-  maxBytes?: number,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("room", "roomRawLog", enabled, report, maxBytes);
+  return createJsonlRawLogger("room", "roomRawLog", enabled, report);
 }
 
 /**
@@ -290,9 +259,8 @@ export function createRoomRawLogger(
 export function createRankRawLogger(
   enabled: boolean = isRawLogEnabled("rank"),
   report?: RawLogReporter,
-  maxBytes?: number,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("rank", "rankRawLog", enabled, report, maxBytes);
+  return createJsonlRawLogger("rank", "rankRawLog", enabled, report);
 }
 
 /**
@@ -313,9 +281,8 @@ export function createRankRawLogger(
 export function createGiftRawLogger(
   enabled: boolean = isRawLogEnabled("gift"),
   report?: RawLogReporter,
-  maxBytes?: number,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
-  return createJsonlRawLogger("gift", "giftRawLog", enabled, report, maxBytes);
+  return createJsonlRawLogger("gift", "giftRawLog", enabled, report);
 }
 
 /**
