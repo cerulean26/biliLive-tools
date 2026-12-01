@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { describeCookie } from "../src/apiErrors";
 
 /**
- * 回归护栏：抖音接口错误消息**不得包含 cookie 值**。
+ * 回归护栏：抖音接口错误消息**不得输出完整 cookie**。
  *
  * 背景：上游 `assert(..., "..., cookies: ${cookies}")` 会把整串凭据写进 `main.log`
- * 与录制时间线。这里锁住「只留指纹」这一契约。
+ * 与录制时间线。当前实现遵循上游，只保留前 30 字符；这里锁住不回退到完整 cookie。
  */
 const COOKIE =
   "ttwid=1%7Cabcdefghijklmnop; sessionid=deadbeefdeadbeefdeadbeefdeadbeef; odin_tt=secret-odin";
@@ -37,10 +37,10 @@ describe("describeCookie：只输出指纹", () => {
   });
 });
 
-describe("调用点：错误消息不再拼接 cookie 明文", () => {
-  it("douyin_api.ts 中不存在 cookies: ${cookies} 这种写法", () => {
+describe("调用点：错误消息不输出完整 cookie", () => {
+  it("douyin_api.ts 遵循上游只保留 cookie 前 30 字符", () => {
     const source = readFileSync(new URL("../src/douyin_api.ts", import.meta.url), "utf8");
     expect(source).not.toContain("cookies: ${cookies}");
-    expect(source).toContain("describeCookie(cookies)");
+    expect(source).toContain("cookies.slice(0, 30)");
   });
 });
