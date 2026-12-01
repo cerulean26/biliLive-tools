@@ -1,8 +1,6 @@
 import path from "node:path";
 import fs from "fs-extra";
 import { replaceExtName } from "@biliLive-tools/shared/utils/index.js";
-import log from "@biliLive-tools/shared/utils/log.js";
-import { FOLDER_STRUCTURE_VARS, findUnknownTemplateVars } from "@biliLive-tools/shared/nameRule.js";
 
 /**
  * 路径解析器 - 处理各种文件路径相关的逻辑
@@ -146,13 +144,6 @@ export class PathResolver {
     let result = template;
     for (const [key, value] of Object.entries(formatParams)) {
       result = result.replace(new RegExp(`{{${key}}}`, "g"), String(value));
-    }
-
-    // 只替换已知键 ⇒ 拼错的 `{{xxx}}` 会原样留在目录名里，这里补一条日志留痕
-    // （用户可见的提示在设置页的「目录结构」输入框）。
-    const unknown = findUnknownTemplateVars(template, FOLDER_STRUCTURE_VARS, "double-brace");
-    if (unknown.length > 0) {
-      log.warn(`目录结构里有未知变量：${unknown.join("、")}（原文：${template}）`);
     }
 
     return result;

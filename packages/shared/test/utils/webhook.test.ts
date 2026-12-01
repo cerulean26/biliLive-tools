@@ -238,7 +238,7 @@ describe("toTrimmedText", () => {
   });
 });
 
-describe("模板里的未知变量会留痕", () => {
+describe("模板里的未知变量保持原样且不告警", () => {
   const options = {
     title: "直播标题",
     username: "主播A",
@@ -247,24 +247,24 @@ describe("模板里的未知变量会留痕", () => {
     filename: "2026-11-03 录像",
   };
 
-  it("标题模板拼错时输出一条日志", () => {
+  it("标题模板拼错时保留原样且不输出警告", () => {
     const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
     try {
       const out = formatTitle(options, "【{{user}}】{{titel}}");
 
       expect(out).toContain("{{titel}}");
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("未知变量"));
+      expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
     }
   });
 
-  it("简介模板里不支持 mediaTitle 时也会提示", () => {
+  it("简介模板里的未知变量保留原样且不告警", () => {
     const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
     try {
-      formatDesc(options, "{{mediaTitle}}");
+      expect(formatDesc(options, "{{mediaTitle}}")).toBe("{{mediaTitle}}");
 
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("mediaTitle"));
+      expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
     }

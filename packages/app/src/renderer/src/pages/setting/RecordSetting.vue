@@ -1203,14 +1203,6 @@ const douyinLogin = async () => {
   display: flex;
 }
 
-.name-rule-tip {
-  display: block;
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--error-color, #d03050);
-}
-
 .title-var {
   display: inline-block;
   margin-top: 4px;
