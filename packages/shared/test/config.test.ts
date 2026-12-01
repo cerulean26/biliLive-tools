@@ -4,13 +4,6 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/utils/log.js", () => ({
-  default: {
-    error: vi.fn(),
-    warn: vi.fn(),
-  },
-}));
-
 import Config, { AppConfig } from "../src/config.js";
 import log from "../src/utils/log.js";
 
@@ -19,11 +12,15 @@ describe("Config", () => {
   let configPath: string;
 
   beforeEach(() => {
+    // 当前 Vitest 下模块级 vi.mock() 不稳定；直接替换生产代码持有的日志对象方法。
+    vi.spyOn(log, "error").mockImplementation(() => undefined);
+    vi.spyOn(log, "warn").mockImplementation(() => undefined);
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "shared-config-test-"));
     configPath = path.join(tempDir, "config.json");
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
