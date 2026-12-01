@@ -55,7 +55,7 @@ export function buildRoomStatsMessage(
   };
 }
 
-/** 落库的榜上人数上限：字段 3 实测 9 名，只留前 3（XSL 表也只有 3 列）。 */
+/** 落库的榜上人数上限：字段 3 的已采集样本中实测 9 名，只留前 3（XSL 表也只有 3 列）。 */
 export const RANK_TOP_N = 3;
 
 /** 两种来源（字段 2 / 字段 3）里的 `user` 结构完全一致。 */
@@ -105,8 +105,8 @@ export function buildRoomRankMessage(
     if (users.length >= RANK_TOP_N) break;
     const user = item?.user;
     const uid = String(user?.id ?? "");
-    // 缺 uid 的条目整条丢弃：uid 是 `<u>` 的唯一标识，缺了就无从关联
-    // （`<rank_users>` 的键是 `(uid, 昵称)`，见 liveManager 的 `avatarKey`）。
+    // 缺 uid 的条目整条丢弃：uid 是 `<u>` 的必要标识，缺了就无从关联
+    // （首见头像的键是 `(uid, 昵称)`，见 liveManager 的 `avatarKey`）。
     if (!uid) continue;
     const avatarUri = user?.AvatarThumb?.uri;
     // score 是 uint64 ⇒ 运行时是 Long：`String()` 既保精度，又免掉「Long 当 number 比大小」的坑。
@@ -432,7 +432,7 @@ export function buildPkFinishMessage(
  * 按「保存礼物图片 / 保存送礼用户头像」两个开关，决定礼物消息上是否带这两项资源路径。
  *
  * 关掉时**不采集**（而不是写进 XML 再过滤）：两者只被 XML 生成端消费，不采集即
- * `<gi>` 表不出现、`gift` 上没有 `a`，预览表格对应列留空（XSL 两列都有 `z:if` 守卫，
+ * `gift` 上没有 `icon` / `a`，预览表格对应列留空（XSL 两列都有 `z:if` 守卫，
  * 不会输出空 src）。
  *
  * 判据用 `!== false` 而不是 `=== true`：老配置里没有这两个键，undefined 必须保持原有行为。

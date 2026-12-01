@@ -40,7 +40,7 @@ describe("pickGiftAssets:: 两个开关", () => {
     expect(out.imageUri).toBe(IMG);
   });
 
-  it("两项都关闭时返回空对象（XML 里既无 <gi> 也无 @a）", () => {
+  it("两项都关闭时返回空对象（XML 里既无 @icon 也无 @a）", () => {
     const out = pickGiftAssets(IMG, AVATAR, { saveIcon: false, saveAvatar: false });
 
     expect(out).toEqual({});

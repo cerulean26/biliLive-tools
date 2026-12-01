@@ -95,10 +95,19 @@ function rank(users: RankUser[], timestamp: number) {
   return { type: "room_rank" as const, timestamp, users };
 }
 
-/** `<rank ` 带空格，不会误命中 `<rank_users>` */
+/** `<rank ` 带空格，不会误命中历史 `<rank_users>` */
 const countRank = (xml: string) => (xml.match(/<rank /g) ?? []).length;
 const countU = (xml: string) => (xml.match(/<u /g) ?? []).length;
-const countRankUser = (xml: string) => (xml.match(/<user /g) ?? []).length;
+
+/** 解析 `<rank>/<u>` 上内联的头像行。 */
+const rankAvatarRows = (xml: string) =>
+  [...xml.matchAll(/<u\s([^>]*)>/g)]
+    .map((m) => {
+      const attrs: Record<string, string> = {};
+      for (const a of m[1].matchAll(/([a-z_]+)="([^"]*)"/g)) attrs[a[1]] = a[2];
+      return attrs;
+    })
+    .filter((attrs) => attrs.a);
 
 /** 解析每个 `<rank>` 节点下的 uid 序列（保序） */
 const rankSeqs = (xml: string) =>
@@ -132,8 +141,8 @@ describe("贡献榜：只记变化（键是保序的 (uid, 昵称) 序列）", (
     expect(countRank(xml)).toBe(1);
     expect(countU(xml)).toBe(3);
     expect(rankSeqs(xml)).toEqual([[A.uid, B.uid, C.uid]]);
-    // 首见声明只写一次，21 次重推不该重复声明
-    expect(countRankUser(xml)).toBe(3);
+    // 首见头像只写一次，21 次重推不该重复内联；C 没有头像，因此只有 A/B 两行
+    expect(rankAvatarRows(xml)).toHaveLength(2);
   });
 
   it("名次互换要写出新节点（把键排序的实现会在这一条上失败）", async () => {
@@ -169,7 +178,7 @@ describe("贡献榜：只记变化（键是保序的 (uid, 昵称) 序列）", (
     ]);
   });
 
-  it("换人要写出新节点，并只为首见的新面孔补一行 <rank_users>", async () => {
+  it("换人要写出新节点，并只为首见的新面孔内联一次头像", async () => {
     const { controller, savePath, start } = await makeController();
 
     controller.addMessage(rank([A, B, C], start + 1000));
@@ -178,13 +187,17 @@ describe("贡献榜：只记变化（键是保序的 (uid, 昵称) 序列）", (
 
     const xml = await fs.readFile(savePath, "utf8");
     expect(countRank(xml)).toBe(2);
-    // A/B 已在表里，只有 D 是新的
-    expect(countRankUser(xml)).toBe(4);
+    // A/B 已写过头像，只有 D 是新的；C 始终没有头像
+    expect(
+      rankAvatarRows(xml)
+        .map((r) => r.uid)
+        .sort(),
+    ).toEqual([A.uid, B.uid, D.uid].sort());
     expect(xml).toContain(`uid="${D.uid}"`);
     expect(xml).toContain(`nick="${D.nick}"`);
   });
 
-  it("同一批内重复出现的 uid 只声明一次", async () => {
+  it("同一批内重复出现的 uid 只内联一次头像", async () => {
     const { controller, savePath, start } = await makeController();
 
     // 两条不同快照但都在同一批里，A/B/C 各出现两次
@@ -194,20 +207,20 @@ describe("贡献榜：只记变化（键是保序的 (uid, 昵称) 序列）", (
 
     const xml = await fs.readFile(savePath, "utf8");
     expect(countRank(xml)).toBe(2);
-    expect(countRankUser(xml)).toBe(3);
+    expect(rankAvatarRows(xml)).toHaveLength(2);
   });
 
-  it("同一 uid 改名 ⇒ 补一行新定义，历史节点仍显示当时的昵称（不再冻结首见）", async () => {
+  it("同一 uid 改名 ⇒ 新节点直接写新昵称，历史节点仍显示当时的昵称", async () => {
     const { controller, savePath, start } = await makeController();
     const renamed = { ...C, nick: "黎嗲域（改名后）" };
 
     controller.addMessage(rank([A, B, C], start + 1000));
-    // 名次变了 ⇒ 写第二个节点；昵称也变了 ⇒ `(uid, 昵称)` 是新键，要补声明
+    // 名次变了 ⇒ 写第二个节点；昵称也变了 ⇒ 新节点直接显示新昵称，不查旧定义
     controller.addMessage(rank([A, renamed, B], start + 2000));
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    expect(countRankUser(xml)).toBe(4);
+    expect(rankAvatarRows(xml)).toHaveLength(2);
     // 每行显示「该次快照里他叫什么」，而不是被首见值锁死
     expect(rankNicks(xml)).toEqual([
       [A.nick, B.nick, C.nick],
@@ -217,19 +230,23 @@ describe("贡献榜：只记变化（键是保序的 (uid, 昵称) 序列）", (
 });
 
 describe("贡献榜：匿名占位 uid `111111` 被多个身份共用", () => {
-  it("同一快照里两个匿名成员各写一条定义（只按 uid 去重会串成同一个人）", async () => {
+  it("同一快照里两个匿名成员各内联一次头像（只按 uid 去重会串成同一个人）", async () => {
     const { controller, savePath, start } = await makeController();
 
     controller.addMessage(rank([A, N1, N2], start + 1000));
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    // A + 两个匿名身份，各自一行；若键只有 uid，这里会是 2
-    expect(countRankUser(xml)).toBe(3);
-    expect(xml).toContain(`<user uid="${ANON_UID}" nick="${N1.nick}" a="${N1.avatarUri}">`);
-    expect(xml).toContain(`<user uid="${ANON_UID}" nick="${N2.nick}" a="${N2.avatarUri}">`);
+    // A + 两个匿名身份，各写一次头像；若键只有 uid，这里会是 2
+    expect(rankAvatarRows(xml)).toHaveLength(3);
+    expect(rankAvatarRows(xml)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ uid: ANON_UID, nick: N1.nick, a: N1.avatarUri }),
+        expect.objectContaining({ uid: ANON_UID, nick: N2.nick, a: N2.avatarUri }),
+      ]),
+    );
     // `<u>` 上必须带昵称，否则 XSL 的 concat 键拼不出来
-    expect(xml).toContain(`<u uid="${ANON_UID}" nick="${N1.nick}">`);
+    expect(rankNicks(xml)[0]).toContain(N1.nick);
   });
 
   it("两个匿名成员互换名次要写出新节点（键只含 uid 时这次变化会被吞掉）", async () => {
@@ -258,7 +275,7 @@ describe("贡献榜：匿名占位 uid `111111` 被多个身份共用", () => {
 
     const xml = await fs.readFile(savePath, "utf8");
     expect(countRank(xml)).toBe(1);
-    expect(countRankUser(xml)).toBe(3);
+    expect(rankAvatarRows(xml)).toHaveLength(2);
   });
 });
 
@@ -298,7 +315,6 @@ describe("贡献榜：跨批去重与空榜", () => {
 
     const xml = await fs.readFile(savePath, "utf8");
     expect(countRank(xml)).toBe(0);
-    // ⚠️ 不能用 includes("rank_users")：内嵌 XSL 里有 key 的 match="rank_users/user"
     expect(xml).not.toMatch(/<rank_users>/);
   });
 });
@@ -335,7 +351,7 @@ describe("贡献榜：产物结构", () => {
     const xml = await fs.readFile(savePath, "utf8");
     expect(rankSeqs(xml)).toEqual([[A.uid, B.uid, C.uid]]);
     // C 那一行只写 uid + nick，不写空 a=""
-    expect(xml).not.toMatch(/<user uid="432566925526460"[^>]*a=""/);
+    expect(xml).not.toMatch(/<u uid="432566925526460"[^>]*a=""/);
   });
 });
 
@@ -349,9 +365,14 @@ describe("贡献榜：贡献值（字段 3 的 score）", () => {
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    expect(xml).toContain(`<u uid="${A.uid}" nick="${A.nick}" score="57916">`);
+    expect(rankScores(xml)[0]).toEqual(["57916", "", "43151"]);
+    expect(rankAvatarRows(xml)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ uid: A.uid, nick: A.nick, score: "57916", a: A.avatarUri }),
+      ]),
+    );
     // B 没有 score（未序列化的 0 在对象上就是 undefined）⇒ 属性缺席
-    expect(xml).toContain(`<u uid="${B.uid}" nick="${B.nick}">`);
+    expect(xml).toContain(`uid="${B.uid}" nick="${B.nick}"`);
     expect(xml).not.toContain('score=""');
   });
 
@@ -391,14 +412,21 @@ describe("贡献榜：XSL 模板接线", () => {
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    // key：用 `(uid, 昵称)` 复合键把 `<u>` 翻成昵称/头像（匿名 uid 共用的前提）
-    expect(xml).toContain(`name="rankUser" match="rank_users/user" use="concat(@uid,'|',@nick)"`);
-    // key 定义 + 2 个查表点（头像模板、昵称模板）必须同一个键：
-    // 只改一侧时 `key()` 返回空集、头像与昵称静默全没
-    expect(xml.match(/key\('rankUser',concat\(\$uid,'\|',\$nick\)\)/g) ?? []).toHaveLength(2);
-    expect(xml).not.toContain(`key('rankUser',@uid)`);
-    // `<u>` 必须自带昵称，否则 XSL 的 concat 拼不出键
-    expect(xml).toMatch(/<u uid="[^"]+" nick="[^"]*">/);
+    // key：用 `(uid, 昵称)` 复合键把首见 `<u>` 上的头像反查出来（匿名 uid 共用的前提）
+    expect(xml).toContain(
+      `name="rankAvatarByUser" match="rank/u[@a]" use="concat(@uid,'|',@nick)"`,
+    );
+    expect(xml.match(/key\('rankAvatarByUser',concat\(\$uid,'\|',\$nick\)\)/g) ?? []).toHaveLength(
+      1,
+    );
+    expect(xml).not.toContain(`key('rankAvatarByUser',@uid)`);
+    // 昵称模板不再查表：`<u>` 自身没写昵称时才回退 uid
+    const rankNick = xml.match(/<z:template name="rankNick">[\s\S]*?<\/z:template>/)?.[0] ?? "";
+    expect(rankNick).not.toContain("key(");
+    expect(rankNick).toContain('<z:value-of select="$nick"/>');
+    expect(rankNick).toContain('<z:value-of select="$uid"/>');
+    // `<u>` 必须自带昵称，否则 XSL 的 concat 拼不出头像键
+    expect(xml).toMatch(/<u uid="[^"]+" nick="[^"]*"/);
     // 查表与时间格式化都收进命名模板，调用点不再自己拼键（原先 3 处拼键的位置降到 2 处且形状统一）
     for (const t of ["rankAvatar", "rankNick", "fmtTs"]) {
       expect(xml).toContain(`<z:template name="${t}">`);

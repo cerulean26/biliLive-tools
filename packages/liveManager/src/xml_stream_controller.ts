@@ -17,10 +17,10 @@ const METADATA_PLACEHOLDER = "<!--METADATA_PLACEHOLDER-->";
 // 必须用反引号：prettier 的 singleQuote:false 会把单引号改写成双引号，属性里的引号就要转义。
 const GIFT_IMG_ATTRS = `height="24" loading="lazy" decoding="async" onerror="this.remove()"`;
 // 礼物表的「头像」「图标」两列按文档内容条件渲染：判据 `/i/gift[@a]`（该场是否写过任何头像）与
-// `/i/gi`（是否写过任何图标声明）。关掉 saveGiftAvatar / saveGiftIcon 时对应属性/节点整场不存在，
+// `/i/gift[@icon]`（是否写过任何图标）。关掉 saveGiftAvatar / saveGiftIcon 时对应属性整场不存在，
 // 两列随之消失，而不是留下两列全空的格子。
 // ⚠️ 每个 `<th>` 与它对应的 `<td>` **必须用同一个判据**：只包住 th 会让表头 7 列、行 9 列而错位。
-// 判据用文档级路径而不是当前节点（`@a`/`key(...)`），因为 XSLT 在浏览器打开时才对完整文档求值，
+// 判据用文档级路径而不是当前节点（`@a`/`@icon`），因为 XSLT 在浏览器打开时才对完整文档求值，
 // 与录制过程中的批次顺序无关。
 // ⚠️ 判据必须先算成模板顶部的 `$hasAv` / `$hasGi` 两个变量：`<td>` 在 `<z:for-each>` 内，
 // 若直接写 `test="/i/gift[@a]"`，每渲染一行都要把整份文档的 gift 节点重扫一遍（O(n²)）。
@@ -43,7 +43,7 @@ const GIFT_IMG_ATTRS = `height="24" loading="lazy" decoding="async" onerror="thi
 // 贡献榜表格固定 4 列（变化时间 + 第 1/2/3 名）：每一行必须**无条件**输出 3 个 `<td>`，
 // 缺名次时用空单元格占位。早期按 `<z:for-each select="u">` 渲染单元格数，一旦某次快照
 // 不足 3 人（缺 uid 的成员会被整条丢弃），该行的列数就少于表头、整表错位。
-// 条数上限在 `buildRoomRankMessage` 里已截到前 3（字段 3 实测 9 名），这里只渲染前 3，表头也只 3 列。
+// 条数上限在 `buildRoomRankMessage` 里已截到前 3（字段 3 的已采集样本中实测 9 名），这里只渲染前 3，表头也只 3 列。
 //
 // —— 时间与用户ID（2026-11-05 统一）——
 // 含时间的 7 张表（弹幕/上船/SC/礼物/在线人数/贡献榜/PK）**只走 `fmtTs` 一个具名模板**，
@@ -81,18 +81,18 @@ const GIFT_IMG_ATTRS = `height="24" loading="lazy" decoding="async" onerror="thi
 const XML_HEAD = `<?xml version="1.0" encoding="utf-8"?>\n<?xml-stylesheet type="text/xsl" href="#s"?>\n<i>\n${METADATA_PLACEHOLDER}\n<RecorderXmlStyle><z:stylesheet version="1.0" id="s" xml:id="s" xmlns:z="http://www.w3.org/1999/XSL/Transform"><z:output method="html"/>`;
 /** `<details>` 默认展开的阈值，只被在线人数/贡献榜用 */
 const XML_VAR_EXPAND = `<z:variable name="expandLimit" select="50"/>`;
-/** PK 三个 key，供按 battle_id 分组与反查开赛/收尾 */
-const XML_KEY_PK = `<z:key name="pkByBattle" match="pk" use="string(@battle_id)"/><z:key name="pkbByBattle" match="pkb" use="string(@battle_id)"/><z:key name="pkfByBattle" match="pkf" use="string(@battle_id)"/>`;
+/** PK 分组、开赛/收尾反查与选手档案 key */
+const XML_KEY_PK = `<z:key name="pkByBattle" match="pk" use="string(@battle_id)"/><z:key name="pkbByBattle" match="pkb" use="string(@battle_id)"/><z:key name="pkfByBattle" match="pkf" use="string(@battle_id)"/><z:key name="pkUserByUid" match="pk_users/user" use="@uid"/>`;
 /** 礼物图标 + 头像反查 key */
-const XML_KEY_GIFT = `<z:key name="giById" match="gi" use="concat(@i,'|',@n)"/><z:key name="giftAvatarByUser" match="gift[@a]" use="concat(@uid,'|',@user)"/>`;
-/** 贡献榜头像反查 key */
-const XML_KEY_RANK = `<z:key name="rankUser" match="rank_users/user" use="concat(@uid,'|',@nick)"/>`;
+const XML_KEY_GIFT = `<z:key name="giftIconByGift" match="gift[@icon]" use="concat(@giftid,'|',@giftname)"/><z:key name="giftAvatarByUser" match="gift[@a]" use="concat(@uid,'|',@user)"/>`;
+/** 贡献榜头像反查 key：头像内联在首见 `<rank>/<u>` 上 */
+const XML_KEY_RANK = `<z:key name="rankAvatarByUser" match="rank/u[@a]" use="concat(@uid,'|',@nick)"/>`;
 /** 主模板开头 */
 const XML_TPL_OPEN = `<z:template match="/">`;
 /** 礼物表是否写过头像（文档级判据，提成变量避免 O(n²)） */
 const XML_VAR_AV = `<z:variable name="hasAv" select="count(/i/gift[@a]) &gt; 0"/>`;
-/** 礼物表是否写过图标声明 */
-const XML_VAR_GI = `<z:variable name="hasGi" select="count(/i/gi) &gt; 0"/>`;
+/** 礼物表是否写过图标（首见礼物内联 `@icon`） */
+const XML_VAR_GI = `<z:variable name="hasGi" select="count(/i/gift[@icon]) &gt; 0"/>`;
 /** html 骨架：title / style / 说明文案 + 信息表（房间号、主播名、弹幕） */
 const XML_SKELETON = `<html><meta name="viewport" content="width=device-width"/><title>弹幕文件 <z:value-of select="/i/metadata/user_name/text()"/></title><style>body{margin:0}h1,h2,p,table{margin-left:5px}table{border-spacing:0}td,th{border:1px solid grey;padding:1px 5px}th{position:sticky;top:0;background:#4098de}summary{cursor:pointer;font-weight:bold}tr:hover{background:#d9f4ff}div{overflow:auto;max-height:80vh;max-width:100vw;width:fit-content}tr.cur td{background:#fff8e1}</style><h1>弹幕XML文件</h1><p>本文件不支持在 IE 浏览器里预览，请使用 Chrome Firefox Edge 等浏览器。</p><p>文件用法参考文档 <a href="https://rec.danmuji.org/user/danmaku/">https://rec.danmuji.org/user/danmaku/</a></p><table><tr><td>房间号</td><td><z:value-of select="/i/metadata/room_id/text()"/></td></tr><tr><td>主播名</td><td><z:value-of select="/i/metadata/user_name/text()"/></td></tr><tr><td><a href="#d">弹幕</a></td><td>共<z:value-of select="count(/i/d)"/>条记录</td></tr>`;
 /** 导航：上船 */
@@ -114,7 +114,7 @@ const XML_SEC_GUARD = `<z:if test="/i/guard"><h2 id="guard">舰长购买</h2><di
 /** 段落：SC */
 const XML_SEC_SC = `<z:if test="/i/sc"><h2 id="sc">SuperChat 醒目留言</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>内容</th><th>显示时长</th><th>价格</th><th>出现时间</th></tr><z:for-each select="/i/sc"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td><td><z:value-of select="@time"/></td><td><z:value-of select="@price"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：礼物 */
-const XML_SEC_GIFT = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><z:if test="$hasAv"><th>头像</th></z:if><th>用户名</th><th>用户ID</th><z:if test="$hasGi"><th>图标</th></z:if><th>礼物名</th><th>礼物数量</th><th>出现时间</th><th>等级</th><th>粉丝团</th></tr><z:for-each select="/i/gift"><tr><z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><z:if test="$hasGi"><td><z:variable name="gu" select="key('giById',concat(@giftid,'|',@giftname))/@u"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td></tr></z:for-each></table></div></z:if>`;
+const XML_SEC_GIFT = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><z:if test="$hasAv"><th>头像</th></z:if><th>用户名</th><th>用户ID</th><z:if test="$hasGi"><th>图标</th></z:if><th>礼物名</th><th>礼物数量</th><th>出现时间</th><th>等级</th><th>粉丝团</th></tr><z:for-each select="/i/gift"><tr><z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><z:if test="$hasGi"><td><z:variable name="gu" select="key('giftIconByGift',concat(@giftid,'|',@giftname))/@icon"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：在线人数 */
 const XML_SEC_ROOM = `<z:if test="/i/room"><h2 id="room">在线人数</h2><div><details><z:if test="count(/i/room) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/room)"/> 次，只记人数变化）</summary><table><tr><th>变化时间</th><th>在线人数</th></tr><z:for-each select="/i/room"><tr><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@online"/></td></tr></z:for-each></table></details></div></z:if>`;
 /** 段落：贡献榜 */
@@ -126,9 +126,9 @@ const XML_MAIN_CLOSE = `</html></z:template>`;
 /** 具名模板 fmtTs：唯一的秒数→`HH:MM:SS.mmm` 实现（弹幕段也用，故恒在） */
 const XML_FMTTS = `<z:template name="fmtTs"><z:param name="ts"/><z:value-of select="format-number(floor($ts div 3600),'00')"/><z:text>:</z:text><z:value-of select="format-number(floor(($ts mod 3600) div 60),'00')"/><z:text>:</z:text><z:value-of select="format-number($ts mod 60,'00.000')"/></z:template>`;
 /** 具名模板 rankAvatar */
-const XML_RANK_AVATAR = `<z:template name="rankAvatar"><z:param name="uid"/><z:param name="nick"/><z:variable name="ra" select="key('rankUser',concat($uid,'|',$nick))/@a"/><z:if test="string($ra)"><z:choose><z:when test="starts-with($ra,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}"/></z:when><z:when test="starts-with($ra,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$ra}.jpeg"/></z:otherwise></z:choose></z:if></z:template>`;
+const XML_RANK_AVATAR = `<z:template name="rankAvatar"><z:param name="uid"/><z:param name="nick"/><z:variable name="ra" select="key('rankAvatarByUser',concat($uid,'|',$nick))/@a"/><z:if test="string($ra)"><z:choose><z:when test="starts-with($ra,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}"/></z:when><z:when test="starts-with($ra,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$ra}.jpeg"/></z:otherwise></z:choose></z:if></z:template>`;
 /** 具名模板 pkPlayer */
-const XML_PK_PLAYER = `<z:template name="pkPlayer"><z:param name="bid"/><z:param name="uid"/><z:variable name="p1" select="key('pkbByBattle',$bid)/player[@uid=$uid]"/><z:variable name="p2" select="key('pkfByBattle',$bid)/player[@uid=$uid]"/><z:variable name="a3" select="/i/pk_users/user[@uid=$uid]/@a"/><z:variable name="av"><z:choose><z:when test="string($p1/@a)"><z:value-of select="$p1/@a"/></z:when><z:when test="string($p2/@a)"><z:value-of select="$p2/@a"/></z:when><z:otherwise><z:value-of select="$a3"/></z:otherwise></z:choose></z:variable><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if><z:variable name="n1" select="$p1/@nick"/><z:variable name="n2" select="$p2/@nick"/><z:variable name="n3" select="/i/pk_users/user[@uid=$uid]/@nick"/><z:choose><z:when test="string($n1)"><z:value-of select="$n1"/></z:when><z:when test="string($n2)"><z:value-of select="$n2"/></z:when><z:when test="string($n3)"><z:value-of select="$n3"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
+const XML_PK_PLAYER = `<z:template name="pkPlayer"><z:param name="bid"/><z:param name="uid"/><z:variable name="p1" select="key('pkbByBattle',$bid)/player[@uid=$uid]"/><z:variable name="p2" select="key('pkfByBattle',$bid)/player[@uid=$uid]"/><z:variable name="a3" select="key('pkUserByUid',$uid)[1]/@a"/><z:variable name="av"><z:choose><z:when test="string($p1/@a)"><z:value-of select="$p1/@a"/></z:when><z:when test="string($p2/@a)"><z:value-of select="$p2/@a"/></z:when><z:otherwise><z:value-of select="$a3"/></z:otherwise></z:choose></z:variable><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if><z:variable name="n1" select="$p1/@nick"/><z:variable name="n2" select="$p2/@nick"/><z:variable name="n3" select="key('pkUserByUid',$uid)[1]/@nick"/><z:choose><z:when test="string($n1)"><z:value-of select="$n1"/></z:when><z:when test="string($n2)"><z:value-of select="$n2"/></z:when><z:when test="string($n3)"><z:value-of select="$n3"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
 /**
  * PK 空值显示：区分确定零、可推导值与未知，绝不把缺失团队排名合成数字名次。
  *
@@ -144,13 +144,13 @@ const XML_PK_PLAYER = `<z:template name="pkPlayer"><z:param name="bid"/><z:param
 const XML_PK_SCORE = `<z:template name="pkScore"><z:param name="row"/><z:param name="fin"/><z:choose><z:when test="string($row/@score)"><z:value-of select="$row/@score"/></z:when><z:when test="$row/parent::pkf"><z:variable name="team" select="$fin/player[@team = string($row/@team)]"/><z:variable name="total" select="$team[1]/@team_score"/><z:choose><z:when test="string($row/@team) and count($team) &gt; 0 and count($team[not(@team_score)]) = 0 and count($team[@team_score != $total]) = 0"><z:variable name="missing" select="count($team[not(@score)])"/><z:variable name="residual" select="number($total) - sum($team/@score)"/><z:choose><z:when test="$residual = 0"><z:text>0</z:text></z:when><z:when test="$missing = 1 and $residual &gt; 0"><z:value-of select="format-number($residual,'0')"/></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:when><z:otherwise><z:text>0</z:text></z:otherwise></z:choose></z:template>`;
 const XML_PK_TEAM_SCORE = `<z:template name="pkTeamScore"><z:param name="row"/><z:param name="fin"/><z:choose><z:when test="string($row/@team_score)"><z:value-of select="$row/@team_score"/></z:when><z:when test="$row/parent::pkf"><z:variable name="team" select="$fin/player[@team = string($row/@team)]"/><z:choose><z:when test="string($row/@team) and count($team) &gt; 0 and count($team[not(@score)]) = 0"><z:value-of select="format-number(sum($team/@score),'0')"/></z:when><z:otherwise><z:variable name="rank" select="string($row/@team_rank)"/><z:variable name="rankTeam" select="$fin/player[@team_rank = $rank]"/><z:choose><z:when test="string($rank) and count($fin/player[not(@team_rank)]) = 0 and count($rankTeam[not(@score)]) = 0"><z:value-of select="format-number(sum($rankTeam/@score),'0')"/></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:otherwise></z:choose></z:when><z:otherwise><z:variable name="frame" select="$row/parent::pk"/><z:variable name="rank" select="string($row/@team_rank)"/><z:choose><z:when test="string($rank) and count($frame/player[not(@team_rank)]) = 0"><z:variable name="team" select="$frame/player[@team_rank = $rank]"/><z:value-of select="format-number(sum($team/@score),'0')"/></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:otherwise></z:choose></z:template>`;
 const XML_PK_TEAM_RANK = `<z:template name="pkTeamRank"><z:param name="row"/><z:param name="fin"/><z:choose><z:when test="string($row/@team_rank)"><z:value-of select="$row/@team_rank"/></z:when><z:when test="$row/parent::pkf"><z:variable name="teams" select="$fin/player[@team][not(@team = preceding-sibling::player[@team]/@team)]"/><z:choose><z:when test="count($teams) &gt;= 2 and count($fin/player[not(@team)]) = 0 and count($fin/player[not(@team_score)]) = 0 and count($fin/player[@team_score != $fin/player[1]/@team_score]) = 0"><z:text>同分</z:text></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:when><z:otherwise><z:variable name="frame" select="$row/parent::pk"/><z:variable name="teams" select="$fin/player[@team][@uid = $frame/player/@uid][not(@team = preceding-sibling::player[@team][@uid = $frame/player/@uid]/@team)]"/><z:choose><z:when test="count($teams) &gt;= 2 and count($frame/player[not(@team_score)]) = 0 and count($frame/player[@team_score != $frame/player[1]/@team_score]) = 0"><z:text>同分</z:text></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:otherwise></z:choose></z:template>`; /** 具名模板 rankNick */
-const XML_RANK_NICK = `<z:template name="rankNick"><z:param name="uid"/><z:param name="nick"/><z:variable name="n" select="key('rankUser',concat($uid,'|',$nick))/@nick"/><z:choose><z:when test="string($n)"><z:value-of select="$n"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
+const XML_RANK_NICK = `<z:template name="rankNick"><z:param name="uid"/><z:param name="nick"/><z:choose><z:when test="string($nick)"><z:value-of select="$nick"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
 /**
  * 样式表与 `<RecorderXmlStyle>` 收尾。
  *
  * ⚠️ 末尾这个 `\n` 不能删：头部与随后的数据是两次独立写入（首写 `header + content`、
  * 之后 `appendFile`），而 `XMLBuilder.build()` 的输出**开头不带换行**。少了它，第一条
- * 数据（常见是 `<gi>` / `<ui>` 声明）就会贴成 `</RecorderXmlStyle><gi …>`，
+ * 数据（常见是 `<gift>` / `<rank>`）就会贴成 `</RecorderXmlStyle><gift …>`，
  * 后续每批都从同一行接下去，整份 XML 只有头部那一段有缩进。
  */
 const XML_TAIL = `</z:stylesheet></RecorderXmlStyle>\n`;
@@ -186,7 +186,7 @@ interface SectionNeeds {
  *
  * ⚠️ 三条「必须同生共死」的依赖，违反任何一条都是 XSLT **编译期硬失败**（浏览器直接报错，不是静默降级）：
  * - `fmtTs` ← 弹幕段（恒在），故此处无条件输出
- * - `rankAvatar` / `rankNick` ← rank；`pkPlayer` / `pkScore` / `pkTeamScore` / `pkTeamRank` ← pk；`giById` / `giftAvatarByUser` / `$hasAv` / `$hasGi` ← gift
+ * - `rankAvatar` / `rankNick` ← rank；`pkPlayer` / `pkScore` / `pkTeamScore` / `pkTeamRank` / `pkUserByUid` ← pk；`giftIconByGift` / `giftAvatarByUser` / `$hasAv` / `$hasGi` ← gift
  * - `expandLimit` ← room ∪ rank
  * 新增一种节点/段落时，type、本函数、以及调用方的 mask 三处要一起改。
  */
@@ -245,38 +245,8 @@ export function pickXmlSections(flags: Partial<Record<XmlSection, boolean>>): Xm
 
 const DANMA_STATS_INTERVAL = 10;
 
-/** 礼物图标表的一行。键的构成见 {@link giftIconKey}。 */
-interface GiftIconEntry {
-  /**
-   * 键由 `(giftId, name)` 拼成，故 id 必须随 entry 一起存 —— 输出 `<gi i=…>` 时不用再从键里拆。
-   * 同一 giftId 可能出现多行（不同礼物名各一行），所以 `i` 在表内**不唯一**。
-   */
-  giftId: string;
-  name: string;
-  uri: string;
-}
-
 /**
- * 贡献榜成员的首见表项。键是 `(uid, 昵称)`，见 {@link avatarKey}。
- *
- * 只存「这个人是谁」，不存名次 —— 名次是快照属性，由 `<rank>` 里 `<u>` 的先后顺序表达。
- *
- * ⚠️ 键必须含昵称，不能只用 uid：匿名占位 uid `111111` 会被多个互不相干的身份共用
- * （实测同一份录制里 3 个昵称共用它），只用 uid 会让榜上多个匿名成员共用一条定义，
- * 经 `key()` 反查后全部显示成第一个人的头像昵称。与 `giftAvatarByUser` 同一取舍。
- *
- * 代价是「改名」会多一条定义而不是覆盖旧值：历史行仍显示当时的昵称（那次快照里他确实叫那个名字），
- * 新行显示新昵称。这比「冻结首见昵称」更接近事实，也是匿名场景能正确显示的前提。
- */
-interface RankUserEntry {
-  /** 键是拼出来的串，输出 `<user uid>` 时不用再从键里拆 */
-  uid: string;
-  nick: string;
-  avatarUri?: string;
-}
-
-/**
- * 礼物图标表的键 = `(giftId, 礼物名)`。
+ * 礼物图标首见内联的键 = `(giftId, 礼物名)`。
  *
  * 只用 giftId **不够**，实测两个方向都不是 1:1：
  * - 同一 giftId → 多个礼物名：`685` 同时是 粉丝团灯牌 / 点点星光 / 闪烁星河；
@@ -288,17 +258,17 @@ interface RankUserEntry {
  * 故任意两组不同的 `(id, name)` 拼出的键必不相同，`@n` 是否含 `|` 都不影响这一点。
  *
  * `giftId` 为空时键退化成 `|礼物名`，首段仍不含 `|`，与任何数字 id 的键都不相等。
- * 所以**不能**因为「没有 id」就跳过建表 —— 那会让有图却查不到的礼物静默丢掉图标。
+ * 所以**不能**因为「没有 id」就跳过内联 —— 那会让有图却查不到的礼物静默丢掉图标。
  * 这是降级不是等价：空 id 的产物在该礼物名上失去同名区分能力（同名不同 id 共用首见图）。
  * 实测 4 份产物 0 命中 —— 抖音正常都下发该字段，此路只在字段缺失时兜底。
  *
- * ⚠️ XSL 侧用 `concat(@i,'|',@n)` 复现同一个键（见 `XML_KEY_GIFT` 的 `giById`），
+ * ⚠️ XSL 侧用 `concat(@giftid,'|',@giftname)` 复现同一个键（见 `XML_KEY_GIFT` 的 `giftIconByGift`），
  * 两侧必须同步改；只改一侧时 `key()` 返回空集，图标会**静默全部消失**，不报错。
  */
 const giftIconKey = (giftId: string, name: string) => `${giftId}|${name}`;
 
 /**
- * 「用户身份」复合键 = `(uid, 昵称)`，礼物头像表与贡献榜成员表共用。
+ * 「用户身份」复合键 = `(uid, 昵称)`，礼物头像与贡献榜头像的首见去重共用。
  *
  * 只用 uid **不够**：抖音存在匿名占位 uid `111111`，多个互不相干的匿名身份共用它。
  * 实测一份录制里 `dou7702128` / `神秘人397543` / `dou1669765` 三个昵称共用 `111111`，
@@ -311,7 +281,7 @@ const giftIconKey = (giftId: string, name: string) => `${giftId}|${name}`;
  * ⚠️ XSL 侧必须用同名属性复现同一个键，两侧必须同步改；只改一侧时 `key()` 返回空集，
  * 结果**静默消失**（头像全没 / 昵称退回 uid），不报错：
  * - 礼物头像：`<gift @uid @user>` → `concat(@uid,'|',@user)`（`giftAvatarByUser`）；
- * - 贡献榜：`<u @uid @nick>` → `concat(@uid,'|',@nick)`（`rankUser`）。
+ * - 贡献榜头像：`<rank>/<u @uid @nick>` → `concat(@uid,'|',@nick)`（`rankAvatarByUser`）。
  */
 const avatarKey = (uid: string, name: string) => `${uid}|${name}`;
 
@@ -417,18 +387,19 @@ export function createRecordExtraDataController(
     };
   };
   /**
-   * 礼物图标首见表：`giftIconKey(giftId, 礼物名)` -> 表项。
+   * 礼物图标首见键：`giftIconKey(giftId, 礼物名)`。
    *
    * 一条礼物消息约 145 字符的图标/头像地址，而全场礼物往往只有几十种，
-   * 逐条写会把文件撑大数倍（实测 1017 条礼物：逐条 141 KB，建表后 57 KB）。
-   * 故改为「某对 (giftId, 礼物名) 第一次出现时插入一行 `<gi>` 声明」，XSL 用 `key()` 查回。
+   * 逐条写会把文件撑大数倍（实测 1017 条礼物：逐条 141 KB，旧版建表后 57 KB）；
+   * 新版首见内联在此基础上进一步省掉重复的键与标签骨架。
+   * 故只在「某对 (giftId, 礼物名) 第一条带图标的礼物」上写 `@icon`，XSL 用 `key()` 查回。
    * 键为什么不是 giftId 单独一个，见 `giftIconKey`。
    *
-   * 声明是**就地**写的而非集中到末尾：体积相同，但崩溃中断时已写部分不会丢，
+   * 属性是**就地**写的而非集中到末尾：体积相同，但崩溃中断时已写部分不会丢，
    * 流式解析也不需要读完整文件。
    */
-  const giftIcons = new Map<string, GiftIconEntry>();
-  /** 用户头像首见表：`avatarKey(uid, 昵称)` -> 相对路径。键为什么不是 uid 单独一个，见 `avatarKey`。
+  const giftIconKeys = new Set<string>();
+  /** 用户头像首见键：`avatarKey(uid, 昵称)` -> 相对路径。键为什么不是 uid 单独一个，见 `avatarKey`。
    * 只用于判断「本场是否已写过」，头像本身就地写在首见礼物的 `@a` 上，不另建 `<ui>` 表。 */
   const userAvatars = new Map<string, string>();
 
@@ -502,10 +473,10 @@ export function createRecordExtraDataController(
    */
   let lastRank: string | null = null;
   /**
-   * 贡献榜成员首见表：`(uid, 昵称)` -> 昵称/头像。与 `<gi>` 同一思路，只在首次出现时声明一行。
+   * 贡献榜头像首见键：`(uid, 昵称)`。头像内联在首见 `<rank>/<u>` 的 `@a` 上。
    * 键的口径见 {@link avatarKey}（含昵称是匿名 uid 逼出来的，不是冗余）。
    */
-  const rankUsers = new Map<string, RankUserEntry>();
+  const rankAvatarKeys = new Set<string>();
 
   /**
    * 串行化写入链。`setInterval` 触发的批次写入**不被 await**：若它还在 `await appendFile`
@@ -525,16 +496,22 @@ export function createRecordExtraDataController(
     data.pendingMessages = [];
 
     try {
-      const { xml, newGiftIcons, newUserAvatars, newLastOnline, newLastRank, newRankUsers } =
-        generateXmlContent(
-          data.meta,
-          messagesToWrite,
-          giftIcons,
-          userAvatars,
-          lastOnline,
-          lastRank,
-          rankUsers,
-        );
+      const {
+        xml,
+        newGiftIconKeys,
+        newUserAvatars,
+        newLastOnline,
+        newLastRank,
+        newRankAvatarKeys,
+      } = generateXmlContent(
+        data.meta,
+        messagesToWrite,
+        giftIconKeys,
+        userAvatars,
+        lastOnline,
+        lastRank,
+        rankAvatarKeys,
+      );
       if (!hasPersistedHeader) {
         await initializeFile(xml);
       } else if (xml) {
@@ -542,11 +519,11 @@ export function createRecordExtraDataController(
       }
       lastOnline = newLastOnline;
       lastRank = newLastRank;
-      // 首见表项只在**写盘成功后**提交：写失败时消息会退回 pendingMessages 重试，
-      // 若此时已记进表，重试那次就会认为「已声明过」而漏掉声明行。
-      for (const [iconKey, entry] of newGiftIcons) giftIcons.set(iconKey, entry);
+      // 首见键只在**写盘成功后**提交：写失败时消息会退回 pendingMessages 重试，
+      // 若此时已记下，重试那次就会认为「已写过」而漏掉内联属性。
+      for (const iconKey of newGiftIconKeys) giftIconKeys.add(iconKey);
       for (const [userKey, uri] of newUserAvatars) userAvatars.set(userKey, uri);
-      for (const [userKey, entry] of newRankUsers) rankUsers.set(userKey, entry);
+      for (const userKey of newRankAvatarKeys) rankAvatarKeys.add(userKey);
     } catch (error) {
       console.error("写入XML文件失败:", error);
       data.pendingMessages = [...messagesToWrite, ...data.pendingMessages];
@@ -641,11 +618,9 @@ export function createRecordExtraDataController(
     data.pendingMessages = [];
     interactedUsers.clear();
     pkUserProfiles.clear();
-    giftIcons.clear();
+    giftIconKeys.clear();
     userAvatars.clear();
-    // 同类首见表，与上面两张一起清。漏掉本身没有后果（`hasCompleted` 已置位、controller
-    // 随录制结束被回收），但清理列表长短不一，后人会误以为它必须跨 flush 保留。
-    rankUsers.clear();
+    rankAvatarKeys.clear();
     lastOnline = null;
     // 去重基准与 `lastOnline` 同性质：flush 后不再接受新消息，复位只为两者保持一致。
     lastRank = null;
@@ -672,10 +647,10 @@ export function createRecordExtraDataController(
  *
  * 贡献榜（`room_rank`）同理，但键是**保序的 (uid, 昵称) 序列**而不是单个值 —— 详见控制器里 `lastRank` 的注释。
  *
- * 除消息节点外，还会为**本批首次出现**的礼物图标输出一行 `<gi>` 声明、
- * 为贡献榜成员输出一行 `<rank_users>` 声明，地址因此不必逐条重复；
- * 头像是就地写在「该 (uid, 昵称) 首个带头像的礼物」的 `@a` 上。
- * 调用方须在写盘成功后把返回的 `new*` 合并进传入的表，否则写盘失败重试时会漏掉声明。
+ * 除消息节点外，礼物图标与贡献榜头像都按首见内联：图标写在「该 (giftId, 礼物名)
+ * 首条带图标的礼物」的 `@icon` 上，头像写在「该 (uid, 昵称) 首条带头像的礼物/成员」
+ * 的 `@a` 上，后续节点靠 XSL `key()` 反查，地址不必逐条重复。
+ * 调用方须在写盘成功后把返回的 `new*` 合并进传入的表，否则写盘失败重试时会漏掉内联属性。
  */
 /** PK 节点的阶段权重：同一场内先开局、再快照、最后收尾 */
 const PK_TAG_ORDER = { pkb: 0, pk: 1, pkf: 2 } as const;
@@ -768,18 +743,18 @@ function buildPkSection(
 function generateXmlContent(
   metadata: XmlStreamData["meta"],
   messages: Message[],
-  giftIcons: Map<string, GiftIconEntry>,
-  userAvatars: Map<string, string>,
+  giftIconKeys: ReadonlySet<string>,
+  userAvatars: ReadonlyMap<string, string>,
   lastOnline: string | null,
   lastRank: string | null,
-  rankUsers: Map<string, RankUserEntry>,
+  rankAvatarKeys: ReadonlySet<string>,
 ): {
   xml: string;
-  newGiftIcons: Map<string, GiftIconEntry>;
+  newGiftIconKeys: Set<string>;
   newUserAvatars: Map<string, string>;
   newLastOnline: string | null;
   newLastRank: string | null;
-  newRankUsers: Map<string, RankUserEntry>;
+  newRankAvatarKeys: Set<string>;
 } {
   const builder = new XMLBuilder({
     ignoreAttributes: false,
@@ -832,8 +807,8 @@ function generateXmlContent(
       ]);
     });
 
-  // 本批首次出现的图标声明与头像首见记录。礼物图按 (giftId, 礼物名) 建表，头像按 (uid, 昵称)。
-  const newGiftIcons = new Map<string, GiftIconEntry>();
+  // 本批首次出现的图标键与头像首见记录。礼物图按 (giftId, 礼物名)，头像按 (uid, 昵称)。
+  const newGiftIconKeys = new Set<string>();
   const newUserAvatars = new Map<string, string>();
 
   const gifts = messages
@@ -847,12 +822,14 @@ function generateXmlContent(
       // 同样用 `?? ""` 归一：缺昵称时键退化为 `uid|`，XSL 侧 concat 不存在的属性也是空串，两边一致。
       const userName = String(ele.sender?.name ?? "");
       const iconKey = giftIconKey(giftId, giftName);
-      // 「首见」要同时判两张表：`giftIcons` 是跨批已提交的，`newGiftIcons` 是本批的。
+      // 「首见」要同时判两个集合：`giftIconKeys` 是跨批已提交的，`newGiftIconKeys` 是本批的。
       // 只判前者时，同一批（10 秒窗口）内同一键第二次出现会覆盖首见图，
       // 是否取到首见就成了 flush 时机的隐式结果。
       // 不按 giftId 是否为空分流：空 id 的键是 `|礼物名`，天然与数字 id 的键不撞（见 giftIconKey）。
-      if (ele.imageUri && !giftIcons.has(iconKey) && !newGiftIcons.has(iconKey)) {
-        newGiftIcons.set(iconKey, { giftId, name: giftName, uri: ele.imageUri });
+      let icon = "";
+      if (ele.imageUri && !giftIconKeys.has(iconKey) && !newGiftIconKeys.has(iconKey)) {
+        newGiftIconKeys.add(iconKey);
+        icon = ele.imageUri;
       }
       // 头像就地写在「该 (uid, 昵称) 首个带头像的礼物」上，不另建 `<ui>` 表：表项要把 uid 与
       // `<ui i="" p=""></ui>` 骨架再写一遍（约 39 B/行），而 uid 在这条礼物上本来就有。
@@ -879,11 +856,12 @@ function generateXmlContent(
         "@@timestamp": String(ele.timestamp),
         "@@level": String(ele?.sender?.extra?.level ?? "0"),
         "@@club_level": String(ele?.sender?.extra?.clubLevel ?? "0"),
-        // 查图标表的键由 giftid 与 giftname 共同拼成（见 giftIconKey），缺 giftid 就退回「只按名字」，
+        // 查图标的键由 giftid 与 giftname 共同拼成（见 giftIconKey），缺 giftid 就退回「只按名字」，
         // 同名不同 id 会串图 —— 所以有值时一定要写。为空（wire 里没这个字段）才省掉这两个字节：
-        // XPath 里不存在的属性按空串参与 concat，键仍是 `|礼物名`，与声明行的 `<gi i="">` 对得上。
+        // XPath 里不存在的属性按空串参与 concat，键仍是 `|礼物名`，与首见礼物的 `@icon` 对得上。
         ...(giftId ? { "@@giftid": giftId } : {}),
-        // 头像只在首见那条上出现，XSL 按 (uid, 昵称) 反查（不是逐条都写）。
+        // 图标与头像都只在首见那条上出现，XSL 按复合键反查（不是逐条都写）。
+        ...(icon ? { "@@icon": icon } : {}),
         ...(avatar ? { "@@a": avatar } : {}),
       };
     });
@@ -952,7 +930,7 @@ function generateXmlContent(
       };
     });
 
-  // PK 开局/收尾：每场各一条，**就地**写（与 `<gi>` 同一策略 —— 崩溃中断时已写的部分不丢）。
+  // PK 开局/收尾：每场各一条，**就地**写（与礼物图标/头像的首见内联同一策略）。
   // 昵称、头像、胜负都挂在这里，而不是挂到 `<pk>` 快照上：快照每场 150+ 条，
   // 逐条重复 uid/battle_id 已经占掉 pk 段近一半字节（实测），再加昵称会翻倍。
   // XSL 用 battle_id 作 key 反查，因此两者都带 `@battle_id`。
@@ -1024,9 +1002,9 @@ function generateXmlContent(
   // 同内容重推（服务端按 ~1.4 s 节拍广播）在这里被吃光；首个快照总是写（lastRank 为 null）。
   const rankSnapshots: Array<{
     "@@ts": number;
-    u: Array<{ "@@uid": string; "@@nick"?: string; "@@score"?: string }>;
+    u: Array<{ "@@uid": string; "@@nick"?: string; "@@score"?: string; "@@a"?: string }>;
   }> = [];
-  const newRankUsers = new Map<string, RankUserEntry>();
+  const newRankAvatarKeys = new Set<string>();
   let newLastRank = lastRank;
   for (const ele of messages) {
     if (ele.type !== "room_rank") continue;
@@ -1040,59 +1018,34 @@ function generateXmlContent(
     rankSnapshots.push({
       "@@ts": progress,
       u: ele.users.map((user) => {
-        // 首见才登记进 `<rank_users>`：判据同时要看跨批已提交的 `rankUsers` 与本批的 `newRankUsers`，
-        // 只判前者时同一批里同一 (uid, 昵称) 第二次出现会重复声明（与 giftIcons 同一原因）。
+        // 头像只在「该 (uid, 昵称) 首条带头像的成员」上内联；判据同时看跨批已提交的
+        // `rankAvatarKeys` 与本批的 `newRankAvatarKeys`，避免同一批重复写入。
         const userKey = avatarKey(user.uid, user.nick);
-        if (!rankUsers.has(userKey) && !newRankUsers.has(userKey)) {
-          newRankUsers.set(userKey, {
-            uid: user.uid,
-            nick: user.nick,
-            avatarUri: user.avatarUri,
-          });
+        let avatar = "";
+        if (user.avatarUri && !rankAvatarKeys.has(userKey) && !newRankAvatarKeys.has(userKey)) {
+          newRankAvatarKeys.add(userKey);
+          avatar = user.avatarUri;
         }
-        // ⚠️ `@nick` 是 XSL 侧 `rankUser` 键的组成部分（`concat(@uid,'|',@nick)`），
-        // 删掉会让昵称全部退回 uid、头像全部消失 —— 与 `<gi @n>` 同一性质的活字段。
+        // ⚠️ `@nick` 是 XSL 侧 `rankAvatarByUser` 键的组成部分（`concat(@uid,'|',@nick)`），
+        // 删掉会让头像查不到；昵称显示本身已不再查表，缺昵称时直接回退 uid。
         // `@score` 缺省时整个属性省掉：XSL 用 string(@score) 判空，写 "" 与不写等价但更占体积。
         return {
           "@@uid": user.uid,
           ...(user.nick ? { "@@nick": user.nick } : {}),
           ...(user.score ? { "@@score": user.score } : {}),
+          ...(avatar ? { "@@a": avatar } : {}),
         };
       }),
     });
   }
 
-  // 构建这一批消息的XML片段。声明行放在最前：同一批里的礼物在其声明之后出现，
-  // 便于流式解析（XSL 用 key() 查表，本身不依赖顺序）。
-  const fragment: Record<string, unknown> = {};
-  if (newGiftIcons.size > 0) {
-    // `i` 取 entry 而非 Map 的键：键是拼出来的，且同一 giftId 可能有多行（不同礼物名各一行）。
-    // ⚠️ `n` 是 XSL 侧 key 的组成部分（`concat(@i,'|',@n)`），删掉会让图标全部消失，不是死字段。
-    fragment.gi = [...newGiftIcons].map(([, e]) => ({
-      "@@i": e.giftId,
-      "@@n": e.name,
-      "@@u": e.uri,
-    }));
-  }
-  if (newRankUsers.size > 0) {
-    // 与 `<gi>` 一样**就地**声明（不学 `<pk_users>` 集中到文件末尾）：崩溃中断时已写的部分不会丢。
-    // `uid` 取 entry 而非 Map 的键：键是 `uid|昵称` 拼出来的，不能反解。
-    // `nick`/`a` 缺省时整个属性省掉，与 `<u>` 的省略规则**必须一致**（两侧 concat 才拼出同一个键），
-    // 昵称缺失时 XSL 退回显示 uid。
-    fragment.rank_users = {
-      user: [...newRankUsers.values()].map((entry) => ({
-        "@@uid": entry.uid,
-        ...(entry.nick ? { "@@nick": entry.nick } : {}),
-        ...(entry.avatarUri ? { "@@a": entry.avatarUri } : {}),
-      })),
-    };
-  }
-  Object.assign(fragment, {
+  // 构建这一批消息的 XML 片段。图标/头像已内联在首见礼物或贡献榜成员上，不再输出声明表。
+  const fragment: Record<string, unknown> = {
     d: comments,
     gift: gifts,
     sc: superChats,
     guard: guardGift,
-  });
+  };
   // PK 三类节点**不进** `fragment`：要按「场次」穿插成 pkb → pk… → pkf，
   // 而 XMLBuilder 只能按键名分组输出（同一个键下的节点必然连成一片）。
   // 单独构建成字符串再拼接，顺序逻辑见 `buildPkSection`。
@@ -1109,11 +1062,11 @@ function generateXmlContent(
 
   return {
     xml: builder.build(fragment) + pkSection + builder.build(tail),
-    newGiftIcons,
+    newGiftIconKeys,
     newUserAvatars,
     newLastOnline,
     newLastRank,
-    newRankUsers,
+    newRankAvatarKeys,
   };
 }
 

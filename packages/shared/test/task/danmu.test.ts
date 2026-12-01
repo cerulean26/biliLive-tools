@@ -791,3 +791,139 @@ ${body}
     });
   });
 });
+
+describe("mergeXml 礼物图标与贡献榜头像的新旧格式", () => {
+  const legacyStyle = `<z:stylesheet version="1.0" id="s"><z:key name="giById" match="gi" use="concat(@i,'|',@n)"/><z:key name="rankUser" match="rank_users/user" use="concat(@uid,'|',@nick)"/><z:template match="/"><html><body>LEGACY-ASSET-STYLE</body></html></z:template></z:stylesheet>`;
+  const inlineStyle = `<z:stylesheet version="1.0" id="s"><z:key name="giftIconByGift" match="gift[@icon]" use="concat(@giftid,'|',@giftname)"/><z:key name="giftAvatarByUser" match="gift[@a]" use="concat(@uid,'|',@user)"/><z:key name="rankAvatarByUser" match="rank/u[@a]" use="concat(@uid,'|',@nick)"/><z:template match="/"><html><body>INLINE-ASSET-STYLE</body></html></z:template></z:stylesheet>`;
+  const wrap = (style: string, body: string) => `<i>
+<metadata><user_name>主播</user_name><room_id>1</room_id></metadata>
+<RecorderXmlStyle>${style}</RecorderXmlStyle>
+${body}
+</i>`;
+
+  const mergeTwo = async (a: string, b: string) => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "bililive-merge-inline-assets-"));
+    const readVideoMeta = vi.spyOn(video, "readVideoMeta").mockResolvedValue({
+      format: { duration: 10 },
+    } as Awaited<ReturnType<typeof video.readVideoMeta>>);
+    try {
+      const aPath = join(directory, "a.xml");
+      const bPath = join(directory, "b.xml");
+      const output = join(directory, "merged.xml");
+      await fs.writeFile(aPath, a);
+      await fs.writeFile(bPath, b);
+      await mergeXml(
+        [
+          { videoPath: join(directory, "a.mp4"), danmakuPath: aPath },
+          { videoPath: join(directory, "b.mp4"), danmakuPath: bPath },
+        ],
+        { output, saveMeta: true },
+      );
+      const raw = await fs.readFile(output, "utf8");
+      expect(XMLValidator.validate(raw)).toBe(true);
+      const root = new XMLParser({
+        ignoreAttributes: false,
+        parseTagValue: false,
+        isArray: (name) => ["gi", "gift", "rank", "rank_users", "user", "u"].includes(name),
+      }).parse(raw).i;
+      return { raw, root };
+    } finally {
+      readVideoMeta.mockRestore();
+      await fs.remove(directory);
+    }
+  };
+
+  it("两份新格式合并后保留首见内联属性，不生成旧声明表", async () => {
+    const first = wrap(
+      inlineStyle,
+      `<gift ts="1.000" giftid="685" giftname="点点星光" icon="first.png" user="甲" uid="1"/>
+<gift ts="2.000" giftid="685" giftname="点点星光" user="甲" uid="1"/>
+<rank ts="1.000"><u uid="111111" nick="A" a="first-a.png"/><u uid="111111" nick="B"/></rank>
+<rank ts="2.000"><u uid="111111" nick="A"/><u uid="111111" nick="B" a="first-b.png"/></rank>`,
+    );
+    const second = wrap(
+      inlineStyle,
+      `<gift ts="0.500" giftid="685" giftname="点点星光" icon="second.png" user="甲" uid="1"/>
+<rank ts="0.500"><u uid="111111" nick="A" a="second-a.png"/><u uid="111111" nick="B" a="second-b.png"/></rank>`,
+    );
+
+    const { raw, root } = await mergeTwo(first, second);
+    expect(raw).toContain("INLINE-ASSET-STYLE");
+    expect(raw).not.toMatch(/<gi(?:\s|>)/);
+    expect(raw).not.toContain("<rank_users>");
+    expect(root.gift).toHaveLength(3);
+    expect(root.gift.filter((item: any) => item["@_icon"])).toEqual([
+      expect.objectContaining({ "@_ts": "1.000", "@_icon": "first.png" }),
+    ]);
+    expect(root.rank).toHaveLength(3);
+    const avatars = root.rank
+      .flatMap((snapshot: any) => snapshot.u)
+      .filter((user: any) => user["@_a"]);
+    expect(avatars).toEqual([
+      expect.objectContaining({ "@_uid": "111111", "@_nick": "A", "@_a": "first-a.png" }),
+      expect.objectContaining({ "@_uid": "111111", "@_nick": "B", "@_a": "first-b.png" }),
+    ]);
+  });
+
+  it.each(["旧→新", "新→旧"])("%s 混用时应选新样式，并把旧声明折叠为首见内联", async (order) => {
+    const legacy = wrap(
+      legacyStyle,
+      `<gi i="685" n="点点星光" u="legacy.png"/>
+<gift ts="1.000" giftid="685" giftname="点点星光" user="甲" uid="1"/>
+<rank ts="1.000"><u uid="111111" nick="A"/></rank>
+<rank_users><user uid="111111" nick="A" a="legacy-a.png"/></rank_users>`,
+    );
+    const inline = wrap(
+      inlineStyle,
+      `<gift ts="0.500" giftid="685" giftname="点点星光" icon="inline.png" user="甲" uid="1"/>
+<rank ts="0.500"><u uid="111111" nick="A" a="inline-a.png"/></rank>`,
+    );
+    const legacyFirst = order === "旧→新";
+    const { raw, root } = await mergeTwo(
+      legacyFirst ? legacy : inline,
+      legacyFirst ? inline : legacy,
+    );
+
+    expect(raw).toContain("INLINE-ASSET-STYLE");
+    expect(raw).not.toContain("LEGACY-ASSET-STYLE");
+    expect(raw).not.toMatch(/<gi(?:\s|>)/);
+    expect(raw).not.toContain("<rank_users>");
+    const icons = root.gift.filter((item: any) => item["@_icon"]);
+    const avatars = root.rank
+      .flatMap((snapshot: any) => snapshot.u)
+      .filter((user: any) => user["@_a"]);
+    expect(icons).toHaveLength(1);
+    expect(avatars).toHaveLength(1);
+    expect(icons[0]["@_icon"]).toBe(legacyFirst ? "legacy.png" : "inline.png");
+    expect(avatars[0]["@_a"]).toBe(legacyFirst ? "legacy-a.png" : "inline-a.png");
+  });
+
+  it("旧表转内联时保留复合键：同 ID 不同名、匿名 uid 不同昵称与缺 giftId", async () => {
+    const legacy = wrap(
+      legacyStyle,
+      `<gi i="685" n="粉丝团灯牌" u="lamp.png"/>
+<gi i="685" n="点点星光" u="star.png"/>
+<gi i="" n="小心心" u="noid.png"/>
+<gift ts="1.000" giftid="685" giftname="粉丝团灯牌"/>
+<gift ts="2.000" giftid="685" giftname="点点星光"/>
+<gift ts="3.000" giftname="小心心"/>
+<rank ts="1.000"><u uid="111111" nick="A"/><u uid="111111" nick="B"/></rank>
+<rank_users><user uid="111111" nick="A" a="a.png"/><user uid="111111" nick="B" a="b.png"/></rank_users>`,
+    );
+    const { raw, root } = await mergeTwo(wrap(inlineStyle, ""), legacy);
+
+    expect(raw).not.toMatch(/<gi(?:\s|>)/);
+    expect(raw).not.toContain("<rank_users>");
+    expect(
+      root.gift.map((item: any) => [item["@_giftid"] ?? "", item["@_giftname"], item["@_icon"]]),
+    ).toEqual([
+      ["685", "粉丝团灯牌", "lamp.png"],
+      ["685", "点点星光", "star.png"],
+      ["", "小心心", "noid.png"],
+    ]);
+    expect(root.rank[0].u).toEqual([
+      expect.objectContaining({ "@_uid": "111111", "@_nick": "A", "@_a": "a.png" }),
+      expect.objectContaining({ "@_uid": "111111", "@_nick": "B", "@_a": "b.png" }),
+    ]);
+  });
+});

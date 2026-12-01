@@ -508,6 +508,92 @@ export function processDanmuOffset<T extends DanmuItem | CommonItem>(
 // 与录制文件一致的内嵌 XSL 样式，按原始 XML 写入，避免被转义。
 const RECORDER_XML_STYLE = `<z:stylesheet version="1.0" id="s" xml:id="s" xmlns:z="http://www.w3.org/1999/XSL/Transform"><z:output method="html"/><z:template match="/"><html><meta name="viewport" content="width=device-width"/><title>弹幕文件 <z:value-of select="/i/metadata/user_name/text()"/></title><style>body{margin:0}h1,h2,p,table{margin-left:5px}table{border-spacing:0}td,th{border:1px solid grey;padding:1px 5px}th{position:sticky;top:0;background:#4098de}tr:hover{background:#d9f4ff}div{overflow:auto;max-height:80vh;max-width:100vw;width:fit-content}</style><h1>弹幕XML文件</h1><p>本文件不支持在 IE 浏览器里预览，请使用 Chrome Firefox Edge 等浏览器。</p><p>文件用法参考文档 <a href="https://rec.danmuji.org/user/danmaku/">https://rec.danmuji.org/user/danmaku/</a></p><table><tr><td>房间号</td><td><z:value-of select="/i/metadata/room_id/text()"/></td></tr><tr><td>主播名</td><td><z:value-of select="/i/metadata/user_name/text()"/></td></tr><tr><td><a href="#d">弹幕</a></td><td>共<z:value-of select="count(/i/d)"/>条记录</td></tr><tr><td><a href="#guard">上船</a></td><td>共<z:value-of select="count(/i/guard)"/>条记录</td></tr><tr><td><a href="#sc">SC</a></td><td>共<z:value-of select="count(/i/sc)"/>条记录</td></tr><tr><td><a href="#gift">礼物</a></td><td>共<z:value-of select="count(/i/gift)"/>条记录</td></tr></table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th><th>出现时间</th><th>用户ID</th><th>弹幕</th><th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td><td></td><td></td><td><z:value-of select="."/></td><td><z:value-of select="@p"/></td></tr></z:for-each></table></div><script>Array.from(document.querySelectorAll('#dm tr')).slice(1).map(t=>t.querySelectorAll('td')).forEach(t=>{let p=t[4].textContent.split(','),a=p[0];t[1].textContent=\`\u0024{(Math.floor(a/60/60)+'').padStart(2,0)}:\u0024{(Math.floor(a/60%60)+'').padStart(2,0)}:\u0024{(a%60).toFixed(3).padStart(6,0)}\`;t[2].innerHTML=\`&lt;a target=_blank rel="nofollow noreferrer" "&gt;\u0024{p[6]}&lt;/a&gt;\`})</script><h2 id="guard">舰长购买</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>舰长等级</th><th>购买数量</th><th>出现时间</th></tr><z:for-each select="/i/guard"><tr><td><z:value-of select="@user"/></td><td><a rel="nofollow noreferrer"><z:attribute name="href"><z:text></z:text><z:value-of select="@uid" /></z:attribute><z:value-of select="@uid"/></a></td><td><z:value-of select="@level"/></td><td><z:value-of select="@count"/></td><td><z:value-of select="@ts"/></td></tr></z:for-each></table></div><h2 id="sc">SuperChat 醒目留言</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>内容</th><th>显示时长</th><th>价格</th><th>出现时间</th></tr><z:for-each select="/i/sc"><tr><td><z:value-of select="@user"/></td><td><a rel="nofollow noreferrer"><z:attribute name="href"><z:text></z:text><z:value-of select="@uid" /></z:attribute><z:value-of select="@uid"/></a></td><td><z:value-of select="."/></td><td><z:value-of select="@time"/></td><td><z:value-of select="@price"/></td><td><z:value-of select="@ts"/></td></tr></z:for-each></table></div><h2 id="gift">礼物</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>礼物名</th><th>礼物数量</th><th>出现时间</th></tr><z:for-each select="/i/gift"><tr><td><z:value-of select="@user"/></td><td><span rel="nofollow noreferrer"><z:attribute name="href"></z:attribute><z:value-of select="@uid"/></span></td><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:value-of select="@ts"/></td></tr></z:for-each></table></div></html></z:template></z:stylesheet>`;
 
+/** 映射表按主键去重：合并多个分段时同一个礼物/用户会重复出现。 */
+const mappingKey = (item: any, ...attrs: string[]) =>
+  attrs.map((name) => String(item?.[name] ?? "")).join("|");
+
+/** 新录制器把礼物图标与贡献榜头像内联在首见节点上，不再写 `<gi>` / `<rank_users>`。 */
+const usesInlineGiftAssetStyle = (style: string | null): boolean =>
+  Boolean(
+    style && (style.includes('name="giftIconByGift"') || style.includes('name="rankAvatarByUser"')),
+  );
+
+/**
+ * 把旧格式的图标表/头像表折叠成新格式的首见内联属性。
+ *
+ * 合并产物沿用源文件样式表；当输入混有旧、新分段时，优先选新样式表，并把旧分段的
+ * `<gi>` / `<rank_users>` 转换到 `<gift @icon>` / `<rank>/<u @a>`，避免新样式查不到旧数据。
+ * 只转换首见节点，后续节点仍靠 XSL `key()` 反查，体积与录制端一致。
+ */
+const adaptGiftAssetsToInlineStyle = (gifts: CommonItem[], extras: XmlExtras | null) => {
+  const legacyIcons = new Map<string, string>();
+  for (const item of extras?.gi ?? []) {
+    const key = mappingKey(item, "@_i", "@_n");
+    const uri = item?.["@_u"];
+    if (uri && !legacyIcons.has(key)) legacyIcons.set(key, String(uri));
+  }
+
+  const seenIconKeys = new Set<string>();
+  const inlineGifts: CommonItem[] = gifts.map((item) => {
+    const row: CommonItem & XmlItem = item;
+    const key = mappingKey(row, "@_giftid", "@_giftname");
+    if (row["@_icon"]) {
+      // 新分段各自都带首见 @icon；合并后只保留文档顺序首见，避免同一键重复写地址。
+      if (seenIconKeys.has(key)) {
+        const duplicate = { ...row };
+        delete duplicate["@_icon"];
+        return duplicate;
+      }
+      seenIconKeys.add(key);
+      return item;
+    }
+    const uri = legacyIcons.get(key);
+    if (uri && !seenIconKeys.has(key)) {
+      seenIconKeys.add(key);
+      return { ...row, "@_icon": uri };
+    }
+    return item;
+  });
+
+  const legacyRankUsers = new Map<string, string>();
+  for (const item of extras?.rankUsers ?? []) {
+    const key = mappingKey(item, "@_uid", "@_nick");
+    const uri = item?.["@_a"];
+    if (uri && !legacyRankUsers.has(key)) legacyRankUsers.set(key, String(uri));
+  }
+
+  const seenRankKeys = new Set<string>();
+  const rank = (extras?.rank ?? []).map((snapshot) => {
+    const users = Array.isArray(snapshot?.u) ? snapshot.u : snapshot?.u ? [snapshot.u] : [];
+    return {
+      ...snapshot,
+      u: users.map((user: XmlItem) => {
+        const key = mappingKey(user, "@_uid", "@_nick");
+        if (user["@_a"]) {
+          if (seenRankKeys.has(key)) {
+            const duplicate = { ...user };
+            delete duplicate["@_a"];
+            return duplicate;
+          }
+          seenRankKeys.add(key);
+          return user;
+        }
+        const uri = legacyRankUsers.get(key);
+        if (uri && !seenRankKeys.has(key)) {
+          seenRankKeys.add(key);
+          return { ...user, "@_a": uri };
+        }
+        return user;
+      }),
+    };
+  });
+
+  return {
+    gifts: inlineGifts,
+    extras: extras ? { ...extras, gi: [], rank, rankUsers: [] } : null,
+  };
+};
+
 /**
  * 生成合并后的XML内容（纯函数）
  *
@@ -529,6 +615,11 @@ export function generateMergedXmlContent(
     extras?.styleTag ??
     (metadata?.BililiveRecorderVersion ? "BililiveRecorderXmlStyle" : "RecorderXmlStyle");
   const styleContent = extras?.style ?? RECORDER_XML_STYLE;
+  const adapted = usesInlineGiftAssetStyle(styleContent)
+    ? adaptGiftAssetsToInlineStyle(mergedGift, extras)
+    : { gifts: mergedGift, extras };
+  const outputGift = adapted.gifts;
+  const outputExtras = adapted.extras;
 
   const builder = new XMLBuilder({
     ignoreAttributes: false,
@@ -544,22 +635,22 @@ export function generateMergedXmlContent(
       metadata,
       BililiveRecorderVersion: BililiveRecorderVersion,
       [styleTag]: styleContent,
-      // 礼物图标表要先于 gift 出现：XSL 查表时按 ID 索引，顺序不影响，但可读性更好
-      ...(extras?.gi?.length ? { gi: extras.gi } : {}),
+      // 旧格式的礼物图标表要先于 gift 出现；新格式已折叠为 gift/@icon。
+      ...(outputExtras?.gi?.length ? { gi: outputExtras.gi } : {}),
       d: mergedDanmuku,
-      gift: mergedGift,
+      gift: outputGift,
       sc: mergedSc,
       guard: mergedGuard,
-      ...(extras?.room?.length ? { room: extras.room } : {}),
-      ...(extras?.rank?.length ? { rank: extras.rank } : {}),
+      ...(outputExtras?.room?.length ? { room: outputExtras.room } : {}),
+      ...(outputExtras?.rank?.length ? { rank: outputExtras.rank } : {}),
       // PK 三类节点按阶段连续输出：录制器为了「流式就地写」按场次穿插成 pkb → pk… → pkf，
       // 但 XSL 全靠 key('…ByBattle', battle_id) 反查，不依赖文档顺序；合并是一次性生成，
       // 按键名分组即可，同类节点集中反而更好读。
-      ...(extras?.pkb?.length ? { pkb: extras.pkb } : {}),
-      ...(extras?.pk?.length ? { pk: extras.pk } : {}),
-      ...(extras?.pkf?.length ? { pkf: extras.pkf } : {}),
-      ...(extras?.rankUsers?.length ? { rank_users: { user: extras.rankUsers } } : {}),
-      ...(extras?.pkUsers?.length ? { pk_users: { user: extras.pkUsers } } : {}),
+      ...(outputExtras?.pkb?.length ? { pkb: outputExtras.pkb } : {}),
+      ...(outputExtras?.pk?.length ? { pk: outputExtras.pk } : {}),
+      ...(outputExtras?.pkf?.length ? { pkf: outputExtras.pkf } : {}),
+      ...(outputExtras?.rankUsers?.length ? { rank_users: { user: outputExtras.rankUsers } } : {}),
+      ...(outputExtras?.pkUsers?.length ? { pk_users: { user: outputExtras.pkUsers } } : {}),
     },
   });
 
@@ -693,8 +784,13 @@ export const mergeXml = async (
     mergedExtras.rankUsers.push(...extras.rankUsers);
     mergedExtras.pkUsers.push(...extras.pkUsers);
 
-    // 样式表取第一份有内嵌样式表的源文件
-    if (!mergedExtras.style && extras.style) {
+    // 样式表优先选新格式（图标/头像首见内联），否则取第一份有内嵌样式表的源文件。
+    // 混用旧、新分段时，generateMergedXmlContent 会把旧声明表折叠成新样式可识别的内联属性。
+    if (
+      extras.style &&
+      (!mergedExtras.style ||
+        (!usesInlineGiftAssetStyle(mergedExtras.style) && usesInlineGiftAssetStyle(extras.style)))
+    ) {
       mergedExtras.style = extras.style;
       mergedExtras.styleTag = extras.styleTag;
     }
@@ -702,13 +798,11 @@ export const mergeXml = async (
 
   // 映射表去重：同一礼物/用户在多个分段里会重复出现。
   // ⚠️ 去重键必须与 XSL 侧的 <z:key> 逐字对齐，否则被丢掉的那一行在预览里查不到、静默消失：
-  // - <gi>：写入侧键是 (giftId, 礼物名)、XSL giById 用 concat(@i,'|',@n)；同一 giftId
+  // - <gi>：写入侧键是 (giftId, 礼物名)、旧 XSL giById 用 concat(@i,'|',@n)；同一 giftId
   //   可以有多个礼物名（实测 685 = 粉丝团灯牌 / 点点星光 / 闪烁星河），只按 @_i 会丢行；
-  // - <rank_users><user>：XSL rankUser 用 concat(@uid,'|',@nick)，匿名 uid 会被多昵称共用；
-  // - <pk_users><user>：XSL 按 @uid 线性查找（/i/pk_users/user[@uid=$uid]），单键即可。
+  // - <rank_users><user>：旧 XSL rankUser 用 concat(@uid,'|',@nick)，匿名 uid 会被多昵称共用；
+  // - <pk_users><user>：XSL pkUserByUid 按 @uid 建索引，单键即可。
   // 属性缺失时按空串参与拼接，与 XPath concat 对不存在属性取空串的行为一致。
-  const mappingKey = (item: any, ...attrs: string[]) =>
-    attrs.map((name) => String(item?.[name] ?? "")).join("|");
   mergedExtras.gi = dedupeByKey(mergedExtras.gi, (item) => mappingKey(item, "@_i", "@_n"));
   mergedExtras.rankUsers = dedupeByKey(mergedExtras.rankUsers, (item) =>
     mappingKey(item, "@_uid", "@_nick"),

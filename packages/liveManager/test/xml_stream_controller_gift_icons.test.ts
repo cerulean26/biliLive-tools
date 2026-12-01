@@ -54,13 +54,8 @@ function gift(overrides: {
 const countOf = (xml: string, tag: "gi" | "ui") =>
   (xml.match(new RegExp(`<${tag} `, "g")) ?? []).length;
 
-/** 把 `<gi>` 行解析成属性对象。不依赖属性顺序与自闭合写法，断言更稳。 */
-const giRows = (xml: string) =>
-  [...xml.matchAll(/<gi\s([^>]*)>/g)].map((m) => {
-    const attrs: Record<string, string> = {};
-    for (const a of m[1].matchAll(/([a-z]+)="([^"]*)"/g)) attrs[a[1]] = a[2];
-    return attrs;
-  });
+/** 带 `icon` 的礼物行：图标只在首见礼物上内联一次。 */
+const iconRows = (xml: string) => giftRows(xml).filter((r) => r.icon);
 
 /** 解析所有 `<gift>` 行的属性。 */
 const giftRows = (xml: string) =>
@@ -73,8 +68,8 @@ const giftRows = (xml: string) =>
 /** 带 `a`（头像）的礼物行 —— 正常情况每个 (uid, 昵称) 只有一条。 */
 const avatarRows = (xml: string) => giftRows(xml).filter((r) => r.a);
 
-describe("礼物图标表与头像内联", () => {
-  it("同一 giftId、同一 uid 只声明一次", async () => {
+describe("礼物图标与头像首见内联", () => {
+  it("同一 giftId、同一 uid 只写一次图标和头像", async () => {
     const { controller, savePath, start } = await makeController();
 
     for (let i = 0; i < 5; i++) {
@@ -92,15 +87,16 @@ describe("礼物图标表与头像内联", () => {
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    expect(countOf(xml, "gi")).toBe(1);
+    expect(countOf(xml, "gi")).toBe(0);
+    expect(iconRows(xml)).toHaveLength(1);
     // 头像就地写在首条礼物上：5 条礼物里只有 1 条带 a，且不再产出 <ui> 表
     expect(countOf(xml, "ui")).toBe(0);
     expect(avatarRows(xml)).toHaveLength(1);
-    // 礼物行仍然是 5 条，不因建表而丢消息
+    // 礼物行仍然是 5 条，不因首见去重而丢消息
     expect((xml.match(/<gift /g) ?? []).length).toBe(5);
   });
 
-  it("礼物名相同但 giftId 不同时分别声明（礼物名不是唯一标识）", async () => {
+  it("礼物名相同但 giftId 不同时分别内联（礼物名不是唯一标识）", async () => {
     const { controller, savePath, start } = await makeController();
 
     controller.addMessage(
@@ -117,12 +113,14 @@ describe("礼物图标表与头像内联", () => {
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    expect(countOf(xml, "gi")).toBe(2);
-    expect(xml).toContain('i="6937"');
-    expect(xml).toContain('i="6938"');
+    expect(countOf(xml, "gi")).toBe(0);
+    expect(iconRows(xml).map((r) => [r.giftid, r.icon])).toEqual([
+      ["6937", "webcast/aaa.png"],
+      ["6938", "webcast/bbb.png"],
+    ]);
   });
 
-  it("同一 giftId 下不同礼物名各自声明（giftId 也不是唯一标识）", async () => {
+  it("同一 giftId 下不同礼物名各自内联（giftId 也不是唯一标识）", async () => {
     const { controller, savePath, start } = await makeController();
 
     // 实测：giftId 685 同时下发 粉丝团灯牌 / 点点星光 / 闪烁星河，三者价格一致、时间交错，
@@ -144,16 +142,16 @@ describe("礼物图标表与头像内联", () => {
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    const rows = giRows(xml);
-    // 三个名字 → 三行表项：可见 `i` 在表内并不唯一，键是 (giftId, 礼物名)
+    const rows = iconRows(xml);
+    // 三个名字 → 三条首见礼物：giftid 在表内并不唯一，键是 (giftId, 礼物名)
     expect(rows).toHaveLength(3);
-    expect(rows.map((r) => `${r.i}|${r.n}`).sort()).toEqual([
+    expect(rows.map((r) => `${r.giftid}|${r.giftname}`).sort()).toEqual([
       "685|点点星光",
       "685|粉丝团灯牌",
       "685|闪烁星河",
     ]);
     // 各自保留自己的图标，不会被首见图覆盖
-    expect(rows.map((r) => r.u).sort()).toEqual([
+    expect(rows.map((r) => r.icon).sort()).toEqual([
       "webcast/lamp.png",
       "webcast/river.png",
       "webcast/star.png",
@@ -179,10 +177,10 @@ describe("礼物图标表与头像内联", () => {
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    const rows = giRows(xml);
+    const rows = iconRows(xml);
     // 键相同时「首见即定」是策略边界，不是 bug；这里锁住它，避免有人以为改了双键就能解决换图
     expect(rows).toHaveLength(1);
-    expect(rows[0].u).toBe("webcast/first.png");
+    expect(rows[0].icon).toBe("webcast/first.png");
   });
 
   it("XSL 的 key 定义与查询都用复合键（只改一侧会让图标静默全部消失）", async () => {
@@ -202,11 +200,13 @@ describe("礼物图标表与头像内联", () => {
 
     const xml = await fs.readFile(savePath, "utf8");
     // 定义与查询必须同步改：任一侧退回单键，key() 就查不到，图标全部消失且不报错。
-    expect(xml).toContain(`<z:key name="giById" match="gi" use="concat(@i,'|',@n)"/>`);
-    expect(xml).toContain("key('giById',concat(@giftid,'|',@giftname))/@u");
+    expect(xml).toContain(
+      `<z:key name="giftIconByGift" match="gift[@icon]" use="concat(@giftid,'|',@giftname)"/>`,
+    );
+    expect(xml).toContain("key('giftIconByGift',concat(@giftid,'|',@giftname))/@icon");
   });
 
-  it("giftId 缺失时图标照样声明 —— 空 id 也必须建表，否则整列静默空", async () => {
+  it("giftId 缺失时图标照样内联 —— 空 id 也能按名字查到首见图标", async () => {
     const { controller, savePath, start } = await makeController();
 
     // 抖音正常都带 giftId，但该字段来自 wire：缺字段时 String(undefined ?? "") 就是空串。
@@ -216,10 +216,10 @@ describe("礼物图标表与头像内联", () => {
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    const rows = giRows(xml);
+    const rows = iconRows(xml);
     expect(rows).toHaveLength(1);
-    // `i` 写空串，XSL 的 use="concat(@i,'|',@n)" 得到 "|星光点点"
-    expect(rows[0]).toEqual({ i: "", n: "星光点点", u: "webcast/noid.png" });
+    // 不写 @giftid，XSL 的 use="concat(@giftid,'|',@giftname)" 得到 "|星光点点"
+    expect(rows[0]).toMatchObject({ giftname: "星光点点", icon: "webcast/noid.png" });
     // 礼物行仍不写 @giftid（省字节）。XPath 里不存在的属性按空串参与 concat，键仍对得上。
     expect(giftRows(xml)[0].giftid).toBeUndefined();
   });
@@ -236,15 +236,15 @@ describe("礼物图标表与头像内联", () => {
     );
     await controller.flush();
 
-    const rows = giRows(await fs.readFile(savePath, "utf8"));
+    const rows = iconRows(await fs.readFile(savePath, "utf8"));
     expect(rows).toHaveLength(2);
-    expect(rows.map((r) => [r.i, r.n, r.u])).toEqual([
+    expect(rows.map((r) => [r.giftid ?? "", r.giftname, r.icon])).toEqual([
       ["", "6937|星光", "webcast/no-id.png"],
       ["6937", "星光", "webcast/with-id.png"],
     ]);
   });
 
-  it("没有图片时不声明，礼物行也不再逐条写图片属性", async () => {
+  it("没有图片时不写 icon，礼物行也不留下空图片属性", async () => {
     const { controller, savePath, start } = await makeController();
 
     controller.addMessage(gift({ giftId: "6937", uid: "1001", timestamp: start }));
@@ -253,12 +253,13 @@ describe("礼物图标表与头像内联", () => {
     const xml = await fs.readFile(savePath, "utf8");
     expect(countOf(xml, "gi")).toBe(0);
     expect(countOf(xml, "ui")).toBe(0);
+    expect(iconRows(xml)).toHaveLength(0);
     expect(avatarRows(xml)).toHaveLength(0);
     expect(xml).not.toContain("image_uri");
     expect(xml).not.toContain("avatar_uri");
   });
 
-  it("跨批次写入不会重复声明（10 秒定时落盘）", async () => {
+  it("跨批次写入不会重复内联（10 秒定时落盘）", async () => {
     // 只假造 setInterval：控制器内部的落盘定时器。其余（含本测试用来让出事件循环的
     // setTimeout、以及 fs 的 I/O 回调）保持真实，否则写盘 promise 无法推进，读取会时快时慢。
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -295,14 +296,15 @@ describe("礼物图标表与头像内联", () => {
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    expect(countOf(xml, "gi")).toBe(1);
+    expect(countOf(xml, "gi")).toBe(0);
     expect(countOf(xml, "ui")).toBe(0);
+    expect(iconRows(xml)).toHaveLength(1);
     expect(avatarRows(xml)).toHaveLength(1);
     // 两批共 2 条礼物都落盘了，去重没有把消息本身吞掉
     expect((xml.match(/<gift /g) ?? []).length).toBe(2);
   });
 
-  it("新分段（新控制器）各自声明一次 —— 表不跨文件复用", async () => {
+  it("新分段（新控制器）各自内联一次 —— 首见状态不跨文件复用", async () => {
     const first = await makeController();
     first.controller.addMessage(
       gift({
@@ -327,8 +329,8 @@ describe("礼物图标表与头像内联", () => {
     );
     await second.controller.flush();
 
-    expect(countOf(await fs.readFile(first.savePath, "utf8"), "gi")).toBe(1);
-    expect(countOf(await fs.readFile(second.savePath, "utf8"), "gi")).toBe(1);
+    expect(iconRows(await fs.readFile(first.savePath, "utf8"))).toHaveLength(1);
+    expect(iconRows(await fs.readFile(second.savePath, "utf8"))).toHaveLength(1);
   });
 
   it("所有 img 都带懒加载与 onerror 兜底 —— 上千个图片并发会拖慢首屏，单张挂掉会留破图", async () => {
@@ -396,13 +398,13 @@ describe("礼物图标表与头像内联", () => {
 
     const xml = await fs.readFile(savePath, "utf8");
     const section = xml.slice(xml.indexOf('<h2 id="gift">'), xml.indexOf('<h2 id="room">'));
-    // 判据落在「文档里到底有没有」上：整场没有 @a、没有 <gi> 时，两列连表头一起消失
+    // 判据落在「文档里到底有没有」上：整场没有 @a、没有 @icon 时，两列连表头一起消失
     // 判据先算成模板顶部变量，这里锁住完整声明：① 位置必须紧跟 template 开头（前向引用会让 XSLT 报错）；
     // ② `> 0` 这个真值条件写错（例如写成 `= 0`）时全表的列会反过来 —— 静态断言抓不到语义，只能锁文本。
     expect(xml).toContain(
       '<z:template match="/">' +
         '<z:variable name="hasAv" select="count(/i/gift[@a]) &gt; 0"/>' +
-        '<z:variable name="hasGi" select="count(/i/gi) &gt; 0"/>',
+        '<z:variable name="hasGi" select="count(/i/gift[@icon]) &gt; 0"/>',
     );
     const thConds = [...section.matchAll(/<z:if test="([^"]*)"><th>/g)].map((m) => m[1]);
     const tdConds = [...section.matchAll(/<z:if test="([^"]*)"><td>/g)].map((m) => m[1]);

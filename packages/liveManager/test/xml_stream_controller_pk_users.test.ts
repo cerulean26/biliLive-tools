@@ -164,8 +164,9 @@ describe("flush 侧：先写本地 <pk_users>", () => {
 
   it("XSL 对昵称与头像都有 pk_users 第三级兜底，且排在就地数据之后", () => {
     const header = buildXmlHeader();
-    expect(header).toContain('name="n3" select="/i/pk_users/user[@uid=$uid]/@nick"');
-    expect(header).toContain('name="a3" select="/i/pk_users/user[@uid=$uid]/@a"');
+    expect(header).toContain('<z:key name="pkUserByUid" match="pk_users/user" use="@uid"/>');
+    expect(header).toContain('name="n3" select="key(\'pkUserByUid\',$uid)[1]/@nick"');
+    expect(header).toContain('name="a3" select="key(\'pkUserByUid\',$uid)[1]/@a"');
     const n1 = header.indexOf('name="n1"');
     const n2 = header.indexOf('name="n2"');
     const n3 = header.indexOf('name="n3"');

@@ -720,8 +720,9 @@ describe("xml_stream_controller:: PK 场次标识 battle_id", () => {
     // 三级兜底顺序：pkb -> pkf -> 后补写入的 pk_users -> uid（昵称与头像各一条）
     expect(style).toContain("key('pkbByBattle',$bid)/player[@uid=$uid]");
     expect(style).toContain("key('pkfByBattle',$bid)/player[@uid=$uid]");
-    expect(style).toContain("/i/pk_users/user[@uid=$uid]/@nick");
-    expect(style).toContain("/i/pk_users/user[@uid=$uid]/@a");
+    expect(style).toContain('<z:key name="pkUserByUid" match="pk_users/user" use="@uid"/>');
+    expect(style).toContain('name="n3" select="key(\'pkUserByUid\',$uid)[1]/@nick"');
+    expect(style).toContain('name="a3" select="key(\'pkUserByUid\',$uid)[1]/@a"');
     expect(style).toContain('<z:otherwise><z:value-of select="$a3"/>');
   });
 

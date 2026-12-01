@@ -86,7 +86,8 @@ describe("模板内容一致性", () => {
    */
   it("pkPlayer 头像按 pkb → pkf → pk_users 三级兜底", async () => {
     const xml = await header();
-    expect(xml).toContain('name="a3" select="/i/pk_users/user[@uid=$uid]/@a"');
+    expect(xml).toContain('<z:key name="pkUserByUid" match="pk_users/user" use="@uid"/>');
+    expect(xml).toContain('name="a3" select="key(\'pkUserByUid\',$uid)[1]/@a"');
     const p1 = xml.indexOf('name="p1"');
     const p2 = xml.indexOf('name="p2"');
     const a3 = xml.indexOf('name="a3"');
@@ -110,8 +111,8 @@ describe("模板内容一致性", () => {
  * 2. 64 种段组合下，`call-template` / `key()` / 顶层变量的引用都能在同串里找到定义；
  * 3. 每段的导航行与段落由同一个位控制（不能出现「导航有链接、点进去没段落」）。
  */
-const GOLDEN_SHA = "2ed4010d3721de9a2e50aed05754036a919771315df1693c09c793e5e9fce198";
-const GOLDEN_BYTES = 18422;
+const GOLDEN_SHA = "90261dabf7cc596440e865e79b5e5c67c519551216646363a9390a02e62e082f";
+const GOLDEN_BYTES = 18470;
 
 /** 引用 → 声明的兜底扫描：缺一个就是 XSLT 编译期错误，浏览器整页显示错误而不是表格。 */
 function assertResolvable(header: string, label: string) {
@@ -170,14 +171,14 @@ describe("buildXmlHeader 按需裁剪", () => {
     expect(min).toContain('<h2 id="d">弹幕</h2>');
     expect(min).toContain(`substring-before(@p,',')`);
     expect(min).not.toContain("<z:if");
-    // 全量 18422 → 只剩弹幕；这个数字是「按需裁剪」的实际收益
+    // 全量头部 → 只剩弹幕；这个数字是「按需裁剪」的实际收益
     expect(Buffer.byteLength(min)).toBe(2180);
   });
 
   it("头部以换行结尾，数据不会贴在 </RecorderXmlStyle> 后面", async () => {
     // 头部与数据是两次独立写入（首写 `header + content`，之后 `appendFile`），而
     // `XMLBuilder.build()` 的输出**开头不带换行**。少了这个 `\n`，第一条数据（真实产物里
-    // 常常是 `<gi>` 图标声明）会贴成 `</RecorderXmlStyle><gi …>`，整份文件只有头部有缩进。
+    // 常常是 `<gift>` / `<rank>`）会贴成 `</RecorderXmlStyle><gift …>`，整份文件只有头部有缩进。
     for (const sections of [[], ALL_XML_SECTIONS]) {
       expect(buildXmlHeader(sections).endsWith("</RecorderXmlStyle>\n")).toBe(true);
     }
