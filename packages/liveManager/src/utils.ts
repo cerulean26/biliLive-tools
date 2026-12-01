@@ -209,16 +209,8 @@ export const formatTemplate = function template(string: string, ...args: any[]) 
     if (string[index - 1] === "{" && string[index + match.length] === "}") {
       return i;
     } else {
-      if (!Object.hasOwn(params, i)) {
-        // 未知变量**保留原样**：旧实现返回 ""，拼错的占位符（如把 `{title}` 写成
-        // `{titel}`）会静默消失 —— 保存路径少一段、且没有任何提示，只能事后猜。
-        // 保留 `{key}` 后错误直接出现在文件名里，一眼可见。
-        return match;
-      }
-      result = params[i];
+      result = Object.hasOwn(params, i) ? params[i] : null;
       if (result === null || result === undefined) {
-        // 变量存在但值为空（例如没有标题）仍输出空串，这是正常语义，不能与
-        // 「变量名拼错」混为一谈。
         return "";
       }
 

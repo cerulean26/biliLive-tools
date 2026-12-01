@@ -1,41 +1,4 @@
 /**
- * 「文件命名规则」（`config.recorder.nameRule`）的变量校验。
- *
- * 这个字段同时支持两种语法：
- * - `{title}`      由 liveManager 的 `formatTemplate` 替换
- * - `<%= title %>` 由 ejs 渲染（因此也能写 `replaceFourByteUnicode(...)` 之类的调用）
- *
- * 两种语法拼错都不会当场报错：前者原样落进目录名（`{titel}` 变成文件夹名的一部分），
- * 后者抛 ReferenceError 后被 catch 掉、原文同样进文件名。所以校验只能放在「输入时」做。
- */
-
-/** 设置页输入框下方可点击插入的变量（对应 RecordSetting.vue 的 titleList） */
-export const NAME_RULE_UI_VARS = [
-  "platform",
-  "channelId",
-  "remarks",
-  "owner",
-  "title",
-  "year",
-  "month",
-  "date",
-  "hour",
-  "min",
-  "sec",
-  "ms",
-] as const;
-
-/** 未在设置页露出、但仍可用于规则的变量（见 genSavePathFromRule 的 params） */
-export const NAME_RULE_HIDDEN_VARS = [
-  "startTime",
-  "liveStartTime",
-  "recordStartTime",
-  "replaceFourByteUnicode",
-] as const;
-
-export const NAME_RULE_VARS: string[] = [...NAME_RULE_UI_VARS, ...NAME_RULE_HIDDEN_VARS];
-
-/**
  * 上传预设模板的可用变量。
  *
  * 三处模板函数的可用占位符并不相同（各自由 shared/src/utils/webhook.ts 的
@@ -122,13 +85,12 @@ export const FOLDER_STRUCTURE_VARS: string[] = [
   "now",
 ];
 
-/** 模板语法：`{var}` 是录制保存路径用的，`{{var}}` 是上传预设/目录结构用的 */
-export type TemplateSyntax = "brace" | "double-brace";
+/** 上传预设与目录结构模板使用 `{{var}}` 语法 */
+export type TemplateSyntax = "double-brace";
 
 /**
  * 找出规则里写错的变量名，按出现顺序去重返回。
  *
- * `{{title}}` 在命名规则里是字面量转义（输出 `{title}` 本身），所以 brace 语法要跳过它；
  * `<%= ... %>` 里只有「纯标识符」才当作变量，带括号/运算符的表达式跳过。
  */
 export function findUnknownTemplateVars(
@@ -147,16 +109,10 @@ export function findUnknownTemplateVars(
     unknown.push(name);
   };
 
-  if (syntax === "brace") {
-    // 占位符语法：{var}，跳过 {{var}}
-    for (const match of rule.matchAll(/(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})/g)) {
-      push(match[1]);
-    }
-  } else {
-    // 占位符语法：{{var}}
-    for (const match of rule.matchAll(/\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g)) {
-      push(match[1]);
-    }
+  void syntax;
+  // 占位符语法：{{var}}
+  for (const match of rule.matchAll(/\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g)) {
+    push(match[1]);
   }
 
   // ejs 输出语法：<%= var %>，两种模板都支持，只认纯标识符
@@ -165,14 +121,6 @@ export function findUnknownTemplateVars(
   }
 
   return unknown;
-}
-
-/** 命名规则（`{var}` 语法）的未知变量 */
-export function findUnknownNameRuleVars(
-  rule: string,
-  allowed: string[] = NAME_RULE_VARS,
-): string[] {
-  return findUnknownTemplateVars(rule, allowed, "brace");
 }
 
 /** 编辑距离（只用于给「是不是想写 X」的建议，不需要性能优化） */
@@ -200,10 +148,7 @@ function editDistance(a: string, b: string): number {
  * 给拼错的变量名找一个最接近的合法变量。
  * 距离超过 2 就返回 null —— `{foo}` 不该被建议成 `{ms}`。
  */
-export function suggestNameRuleVar(
-  name: string,
-  allowed: string[] = NAME_RULE_VARS,
-): string | null {
+function suggestTemplateVar(name: string, allowed: string[]): string | null {
   let best: string | null = null;
   let bestDistance = Infinity;
 
@@ -229,18 +174,10 @@ export function describeUnknownTemplateVars(
 
   const detail = unknown
     .map((name) => {
-      const suggestion = suggestNameRuleVar(name, allowed);
+      const suggestion = suggestTemplateVar(name, allowed);
       return suggestion ? `${name}（是不是想写 ${suggestion}？）` : name;
     })
     .join("、");
 
   return `未知变量：${detail}。可用的变量见下方，点击即可插入`;
-}
-
-/** 命名规则（`{var}` 语法）的提示文案 */
-export function describeUnknownNameRuleVars(
-  rule: string,
-  allowed: string[] = NAME_RULE_VARS,
-): string {
-  return describeUnknownTemplateVars(rule, allowed, "brace");
 }

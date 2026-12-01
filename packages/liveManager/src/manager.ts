@@ -818,17 +818,6 @@ export function genSavePathFromRule<
   if (extData?.extraMs) {
     savePathRule += "_{ms}";
   }
-  // 拼错的变量名不会抛错：`{titel}` 由 formatTemplate 原样输出（目录名里出现字面量），
-  // `<%= titel %>` 则被 ejs 抛错后走下面的 catch、原文同样进文件名。这里补一条日志留痕。
-  // 用户可见的提示在设置页（shared/nameRule.ts 的 describeUnknownNameRuleVars）。
-  const unknownVars = [
-    ...new Set(
-      [...savePathRule.matchAll(/(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})/g)].map((m) => m[1]),
-    ),
-  ].filter((name) => !Object.hasOwn(params, name));
-  if (unknownVars.length > 0) {
-    console.warn(`[savePathRule] 未知变量 ${unknownVars.join("、")}，规则：${savePathRule}`);
-  }
   try {
     savePathRule = ejs.render(savePathRule, params);
   } catch (error) {

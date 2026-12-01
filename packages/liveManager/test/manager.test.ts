@@ -527,8 +527,7 @@ describe("RecorderManager", () => {
       expect(path).toBe("Test Provider/Test Owner/Test Title");
     });
 
-    it("模板里拼错的占位符保留原样，不再静默消失", () => {
-      // U-15：旧实现把未知变量替换成空串，拼错 `{title}` 时路径会静默少一段
+    it("模板里拼错的占位符替换为空串（与上游一致）", () => {
       const manager = createRecorderManager({
         providers: [testProvider],
         savePathRule: "{platform}/{owner}/{titel}",
@@ -552,39 +551,7 @@ describe("RecorderManager", () => {
         recordStartTime: new Date(),
       });
 
-      expect(path).toBe("Test Provider/Test Owner/{titel}");
-    });
-
-    it("拼错变量时输出一条日志，便于事后定位", () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      try {
-        const manager = createRecorderManager({
-          providers: [testProvider],
-          savePathRule: "{platform}/{owner}/{titel}",
-          autoRemoveSystemReservedChars: true,
-        });
-
-        const recorder = manager.addRecorder({
-          id: "test-recorder",
-          providerId: "test",
-          channelId: "test-channel",
-          quality: "highest",
-          streamPriorities: [],
-          sourcePriorities: [],
-        });
-
-        genSavePathFromRule(manager, recorder, {
-          owner: "Test Owner",
-          title: "Test Title",
-          startTime: Date.now(),
-          liveStartTime: new Date(),
-          recordStartTime: new Date(),
-        });
-
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining("未知变量 titel"));
-      } finally {
-        warn.mockRestore();
-      }
+      expect(path).toBe("Test Provider/Test Owner/");
     });
 
     it("ejs 变量拼错时保留原文并输出告警", () => {
