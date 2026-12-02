@@ -2,7 +2,6 @@ import { URL, URLSearchParams } from "url";
 import axios from "axios";
 import { isEmpty } from "lodash-es";
 import { assert, get__ac_signature } from "./utils.js";
-import { describeCookie } from "./apiErrors.js";
 import { ABogus } from "./sign.js";
 import type { APIType, RoomInfo, RealAPIType } from "./types.js";
 
@@ -493,9 +492,10 @@ async function getRoomInfoByMobile(
   } = {},
 ): Promise<RoomInfo> {
   if (!secUserId) {
-    throw new Error(
-      `Mobile API need secUserId, please set uid field（${describeCookie(opts.auth)}）`,
-    );
+    // mobile 接口不携带 cookie（见下方请求头的注释），报错里带 cookie 指纹没有意义；
+    // 上游在同一个分支里还有一行 `console.error(opts)`，会把 opts.auth 整串打进控制台，
+    // 这里刻意不恢复它 —— 除这一行外，文案与上游一致。
+    throw new Error("Mobile API need secUserId, please set uid field");
   }
   if (typeof secUserId === "number") {
     throw new Error("Mobile API need secUserId string, please set uid field");
