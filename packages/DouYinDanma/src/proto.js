@@ -16889,10 +16889,12 @@ export const douyin = ($root.douyin = (() => {
      * @property {douyin.IFollowInfo|null} [FollowInfo] User FollowInfo
      * @property {douyin.IPayGrade|null} [PayGrade] User PayGrade
      * @property {douyin.IFansClub|null} [FansClub] User FansClub
+     * @property {douyin.IBorder|null} [Border] User Border
      * @property {string|null} [SpecialId] User SpecialId
      * @property {douyin.IImage|null} [AvatarBorder] User AvatarBorder
-     * @property {douyin.IImage|null} [Medal] User Medal
-     * @property {Array.<douyin.IImage>|null} [RealTimeIconsList] User RealTimeIconsList
+     * @property {Array.<douyin.IImage>|null} [NewRealTimeIconsList] User NewRealTimeIconsList
+     * @property {Array.<douyin.IImage>|null} [BadgeImageListV2] User BadgeImageListV2
+     * @property {douyin.IPublicAreaBadgeInfo|null} [PublicAreaBadgeInfo] User PublicAreaBadgeInfo
      */
 
     /**
@@ -16905,7 +16907,8 @@ export const douyin = ($root.douyin = (() => {
      */
     function User(properties) {
       this.BadgeImageList = [];
-      this.RealTimeIconsList = [];
+      this.NewRealTimeIconsList = [];
+      this.BadgeImageListV2 = [];
       if (properties)
         for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
           if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
@@ -17104,6 +17107,14 @@ export const douyin = ($root.douyin = (() => {
     User.prototype.FansClub = null;
 
     /**
+     * User Border.
+     * @member {douyin.IBorder|null|undefined} Border
+     * @memberof douyin.User
+     * @instance
+     */
+    User.prototype.Border = null;
+
+    /**
      * User SpecialId.
      * @member {string} SpecialId
      * @memberof douyin.User
@@ -17120,20 +17131,28 @@ export const douyin = ($root.douyin = (() => {
     User.prototype.AvatarBorder = null;
 
     /**
-     * User Medal.
-     * @member {douyin.IImage|null|undefined} Medal
+     * User NewRealTimeIconsList.
+     * @member {Array.<douyin.IImage>} NewRealTimeIconsList
      * @memberof douyin.User
      * @instance
      */
-    User.prototype.Medal = null;
+    User.prototype.NewRealTimeIconsList = $util.emptyArray;
 
     /**
-     * User RealTimeIconsList.
-     * @member {Array.<douyin.IImage>} RealTimeIconsList
+     * User BadgeImageListV2.
+     * @member {Array.<douyin.IImage>} BadgeImageListV2
      * @memberof douyin.User
      * @instance
      */
-    User.prototype.RealTimeIconsList = $util.emptyArray;
+    User.prototype.BadgeImageListV2 = $util.emptyArray;
+
+    /**
+     * User PublicAreaBadgeInfo.
+     * @member {douyin.IPublicAreaBadgeInfo|null|undefined} PublicAreaBadgeInfo
+     * @memberof douyin.User
+     * @instance
+     */
+    User.prototype.PublicAreaBadgeInfo = null;
 
     /**
      * Creates a new User instance using the specified properties.
@@ -17231,6 +17250,11 @@ export const douyin = ($root.douyin = (() => {
           message.FansClub,
           writer.uint32(/* id 24, wireType 2 =*/ 194).fork(),
         ).ldelim();
+      if (message.Border != null && Object.hasOwnProperty.call(message, "Border"))
+        $root.douyin.Border.encode(
+          message.Border,
+          writer.uint32(/* id 25, wireType 2 =*/ 202).fork(),
+        ).ldelim();
       if (message.SpecialId != null && Object.hasOwnProperty.call(message, "SpecialId"))
         writer.uint32(/* id 26, wireType 2 =*/ 210).string(message.SpecialId);
       if (message.AvatarBorder != null && Object.hasOwnProperty.call(message, "AvatarBorder"))
@@ -17238,17 +17262,26 @@ export const douyin = ($root.douyin = (() => {
           message.AvatarBorder,
           writer.uint32(/* id 27, wireType 2 =*/ 218).fork(),
         ).ldelim();
-      if (message.Medal != null && Object.hasOwnProperty.call(message, "Medal"))
-        $root.douyin.Image.encode(
-          message.Medal,
-          writer.uint32(/* id 28, wireType 2 =*/ 226).fork(),
-        ).ldelim();
-      if (message.RealTimeIconsList != null && message.RealTimeIconsList.length)
-        for (let i = 0; i < message.RealTimeIconsList.length; ++i)
+      if (message.NewRealTimeIconsList != null && message.NewRealTimeIconsList.length)
+        for (let i = 0; i < message.NewRealTimeIconsList.length; ++i)
           $root.douyin.Image.encode(
-            message.RealTimeIconsList[i],
-            writer.uint32(/* id 29, wireType 2 =*/ 234).fork(),
+            message.NewRealTimeIconsList[i],
+            writer.uint32(/* id 30, wireType 2 =*/ 242).fork(),
           ).ldelim();
+      if (message.BadgeImageListV2 != null && message.BadgeImageListV2.length)
+        for (let i = 0; i < message.BadgeImageListV2.length; ++i)
+          $root.douyin.Image.encode(
+            message.BadgeImageListV2[i],
+            writer.uint32(/* id 61, wireType 2 =*/ 490).fork(),
+          ).ldelim();
+      if (
+        message.PublicAreaBadgeInfo != null &&
+        Object.hasOwnProperty.call(message, "PublicAreaBadgeInfo")
+      )
+        $root.douyin.PublicAreaBadgeInfo.encode(
+          message.PublicAreaBadgeInfo,
+          writer.uint32(/* id 78, wireType 2 =*/ 626).fork(),
+        ).ldelim();
       return writer;
     };
 
@@ -17381,6 +17414,10 @@ export const douyin = ($root.douyin = (() => {
             message.FansClub = $root.douyin.FansClub.decode(reader, reader.uint32());
             break;
           }
+          case 25: {
+            message.Border = $root.douyin.Border.decode(reader, reader.uint32());
+            break;
+          }
           case 26: {
             message.SpecialId = reader.string();
             break;
@@ -17389,14 +17426,23 @@ export const douyin = ($root.douyin = (() => {
             message.AvatarBorder = $root.douyin.Image.decode(reader, reader.uint32());
             break;
           }
-          case 28: {
-            message.Medal = $root.douyin.Image.decode(reader, reader.uint32());
+          case 30: {
+            if (!(message.NewRealTimeIconsList && message.NewRealTimeIconsList.length))
+              message.NewRealTimeIconsList = [];
+            message.NewRealTimeIconsList.push($root.douyin.Image.decode(reader, reader.uint32()));
             break;
           }
-          case 29: {
-            if (!(message.RealTimeIconsList && message.RealTimeIconsList.length))
-              message.RealTimeIconsList = [];
-            message.RealTimeIconsList.push($root.douyin.Image.decode(reader, reader.uint32()));
+          case 61: {
+            if (!(message.BadgeImageListV2 && message.BadgeImageListV2.length))
+              message.BadgeImageListV2 = [];
+            message.BadgeImageListV2.push($root.douyin.Image.decode(reader, reader.uint32()));
+            break;
+          }
+          case 78: {
+            message.PublicAreaBadgeInfo = $root.douyin.PublicAreaBadgeInfo.decode(
+              reader,
+              reader.uint32(),
+            );
             break;
           }
           default:
@@ -17534,22 +17580,34 @@ export const douyin = ($root.douyin = (() => {
         let error = $root.douyin.FansClub.verify(message.FansClub);
         if (error) return "FansClub." + error;
       }
+      if (message.Border != null && message.hasOwnProperty("Border")) {
+        let error = $root.douyin.Border.verify(message.Border);
+        if (error) return "Border." + error;
+      }
       if (message.SpecialId != null && message.hasOwnProperty("SpecialId"))
         if (!$util.isString(message.SpecialId)) return "SpecialId: string expected";
       if (message.AvatarBorder != null && message.hasOwnProperty("AvatarBorder")) {
         let error = $root.douyin.Image.verify(message.AvatarBorder);
         if (error) return "AvatarBorder." + error;
       }
-      if (message.Medal != null && message.hasOwnProperty("Medal")) {
-        let error = $root.douyin.Image.verify(message.Medal);
-        if (error) return "Medal." + error;
-      }
-      if (message.RealTimeIconsList != null && message.hasOwnProperty("RealTimeIconsList")) {
-        if (!Array.isArray(message.RealTimeIconsList)) return "RealTimeIconsList: array expected";
-        for (let i = 0; i < message.RealTimeIconsList.length; ++i) {
-          let error = $root.douyin.Image.verify(message.RealTimeIconsList[i]);
-          if (error) return "RealTimeIconsList." + error;
+      if (message.NewRealTimeIconsList != null && message.hasOwnProperty("NewRealTimeIconsList")) {
+        if (!Array.isArray(message.NewRealTimeIconsList))
+          return "NewRealTimeIconsList: array expected";
+        for (let i = 0; i < message.NewRealTimeIconsList.length; ++i) {
+          let error = $root.douyin.Image.verify(message.NewRealTimeIconsList[i]);
+          if (error) return "NewRealTimeIconsList." + error;
         }
+      }
+      if (message.BadgeImageListV2 != null && message.hasOwnProperty("BadgeImageListV2")) {
+        if (!Array.isArray(message.BadgeImageListV2)) return "BadgeImageListV2: array expected";
+        for (let i = 0; i < message.BadgeImageListV2.length; ++i) {
+          let error = $root.douyin.Image.verify(message.BadgeImageListV2[i]);
+          if (error) return "BadgeImageListV2." + error;
+        }
+      }
+      if (message.PublicAreaBadgeInfo != null && message.hasOwnProperty("PublicAreaBadgeInfo")) {
+        let error = $root.douyin.PublicAreaBadgeInfo.verify(message.PublicAreaBadgeInfo);
+        if (error) return "PublicAreaBadgeInfo." + error;
       }
       return null;
     };
@@ -17665,26 +17723,45 @@ export const douyin = ($root.douyin = (() => {
           throw TypeError(".douyin.User.FansClub: object expected");
         message.FansClub = $root.douyin.FansClub.fromObject(object.FansClub);
       }
+      if (object.Border != null) {
+        if (typeof object.Border !== "object")
+          throw TypeError(".douyin.User.Border: object expected");
+        message.Border = $root.douyin.Border.fromObject(object.Border);
+      }
       if (object.SpecialId != null) message.SpecialId = String(object.SpecialId);
       if (object.AvatarBorder != null) {
         if (typeof object.AvatarBorder !== "object")
           throw TypeError(".douyin.User.AvatarBorder: object expected");
         message.AvatarBorder = $root.douyin.Image.fromObject(object.AvatarBorder);
       }
-      if (object.Medal != null) {
-        if (typeof object.Medal !== "object")
-          throw TypeError(".douyin.User.Medal: object expected");
-        message.Medal = $root.douyin.Image.fromObject(object.Medal);
-      }
-      if (object.RealTimeIconsList) {
-        if (!Array.isArray(object.RealTimeIconsList))
-          throw TypeError(".douyin.User.RealTimeIconsList: array expected");
-        message.RealTimeIconsList = [];
-        for (let i = 0; i < object.RealTimeIconsList.length; ++i) {
-          if (typeof object.RealTimeIconsList[i] !== "object")
-            throw TypeError(".douyin.User.RealTimeIconsList: object expected");
-          message.RealTimeIconsList[i] = $root.douyin.Image.fromObject(object.RealTimeIconsList[i]);
+      if (object.NewRealTimeIconsList) {
+        if (!Array.isArray(object.NewRealTimeIconsList))
+          throw TypeError(".douyin.User.NewRealTimeIconsList: array expected");
+        message.NewRealTimeIconsList = [];
+        for (let i = 0; i < object.NewRealTimeIconsList.length; ++i) {
+          if (typeof object.NewRealTimeIconsList[i] !== "object")
+            throw TypeError(".douyin.User.NewRealTimeIconsList: object expected");
+          message.NewRealTimeIconsList[i] = $root.douyin.Image.fromObject(
+            object.NewRealTimeIconsList[i],
+          );
         }
+      }
+      if (object.BadgeImageListV2) {
+        if (!Array.isArray(object.BadgeImageListV2))
+          throw TypeError(".douyin.User.BadgeImageListV2: array expected");
+        message.BadgeImageListV2 = [];
+        for (let i = 0; i < object.BadgeImageListV2.length; ++i) {
+          if (typeof object.BadgeImageListV2[i] !== "object")
+            throw TypeError(".douyin.User.BadgeImageListV2: object expected");
+          message.BadgeImageListV2[i] = $root.douyin.Image.fromObject(object.BadgeImageListV2[i]);
+        }
+      }
+      if (object.PublicAreaBadgeInfo != null) {
+        if (typeof object.PublicAreaBadgeInfo !== "object")
+          throw TypeError(".douyin.User.PublicAreaBadgeInfo: object expected");
+        message.PublicAreaBadgeInfo = $root.douyin.PublicAreaBadgeInfo.fromObject(
+          object.PublicAreaBadgeInfo,
+        );
       }
       return message;
     };
@@ -17703,7 +17780,8 @@ export const douyin = ($root.douyin = (() => {
       let object = {};
       if (options.arrays || options.defaults) {
         object.BadgeImageList = [];
-        object.RealTimeIconsList = [];
+        object.NewRealTimeIconsList = [];
+        object.BadgeImageListV2 = [];
       }
       if (options.defaults) {
         if ($util.Long) {
@@ -17769,9 +17847,10 @@ export const douyin = ($root.douyin = (() => {
         object.FollowInfo = null;
         object.PayGrade = null;
         object.FansClub = null;
+        object.Border = null;
         object.SpecialId = "";
         object.AvatarBorder = null;
-        object.Medal = null;
+        object.PublicAreaBadgeInfo = null;
       }
       if (message.id != null && message.hasOwnProperty("id"))
         if (typeof message.id === "number")
@@ -17879,20 +17958,33 @@ export const douyin = ($root.douyin = (() => {
         object.PayGrade = $root.douyin.PayGrade.toObject(message.PayGrade, options);
       if (message.FansClub != null && message.hasOwnProperty("FansClub"))
         object.FansClub = $root.douyin.FansClub.toObject(message.FansClub, options);
+      if (message.Border != null && message.hasOwnProperty("Border"))
+        object.Border = $root.douyin.Border.toObject(message.Border, options);
       if (message.SpecialId != null && message.hasOwnProperty("SpecialId"))
         object.SpecialId = message.SpecialId;
       if (message.AvatarBorder != null && message.hasOwnProperty("AvatarBorder"))
         object.AvatarBorder = $root.douyin.Image.toObject(message.AvatarBorder, options);
-      if (message.Medal != null && message.hasOwnProperty("Medal"))
-        object.Medal = $root.douyin.Image.toObject(message.Medal, options);
-      if (message.RealTimeIconsList && message.RealTimeIconsList.length) {
-        object.RealTimeIconsList = [];
-        for (let j = 0; j < message.RealTimeIconsList.length; ++j)
-          object.RealTimeIconsList[j] = $root.douyin.Image.toObject(
-            message.RealTimeIconsList[j],
+      if (message.NewRealTimeIconsList && message.NewRealTimeIconsList.length) {
+        object.NewRealTimeIconsList = [];
+        for (let j = 0; j < message.NewRealTimeIconsList.length; ++j)
+          object.NewRealTimeIconsList[j] = $root.douyin.Image.toObject(
+            message.NewRealTimeIconsList[j],
             options,
           );
       }
+      if (message.BadgeImageListV2 && message.BadgeImageListV2.length) {
+        object.BadgeImageListV2 = [];
+        for (let j = 0; j < message.BadgeImageListV2.length; ++j)
+          object.BadgeImageListV2[j] = $root.douyin.Image.toObject(
+            message.BadgeImageListV2[j],
+            options,
+          );
+      }
+      if (message.PublicAreaBadgeInfo != null && message.hasOwnProperty("PublicAreaBadgeInfo"))
+        object.PublicAreaBadgeInfo = $root.douyin.PublicAreaBadgeInfo.toObject(
+          message.PublicAreaBadgeInfo,
+          options,
+        );
       return object;
     };
 
@@ -17923,6 +18015,1428 @@ export const douyin = ($root.douyin = (() => {
     };
 
     return User;
+  })();
+
+  douyin.Border = (function () {
+    /**
+     * Properties of a Border.
+     * @memberof douyin
+     * @interface IBorder
+     * @property {douyin.IImage|null} [icon] Border icon
+     * @property {number|Long|null} [level] Border level
+     * @property {douyin.IImage|null} [thumbIcon] Border thumbIcon
+     * @property {string|null} [dressId] Border dressId
+     */
+
+    /**
+     * Constructs a new Border.
+     * @memberof douyin
+     * @classdesc Represents a Border.
+     * @implements IBorder
+     * @constructor
+     * @param {douyin.IBorder=} [properties] Properties to set
+     */
+    function Border(properties) {
+      if (properties)
+        for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+          if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
+    }
+
+    /**
+     * Border icon.
+     * @member {douyin.IImage|null|undefined} icon
+     * @memberof douyin.Border
+     * @instance
+     */
+    Border.prototype.icon = null;
+
+    /**
+     * Border level.
+     * @member {number|Long} level
+     * @memberof douyin.Border
+     * @instance
+     */
+    Border.prototype.level = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * Border thumbIcon.
+     * @member {douyin.IImage|null|undefined} thumbIcon
+     * @memberof douyin.Border
+     * @instance
+     */
+    Border.prototype.thumbIcon = null;
+
+    /**
+     * Border dressId.
+     * @member {string} dressId
+     * @memberof douyin.Border
+     * @instance
+     */
+    Border.prototype.dressId = "";
+
+    /**
+     * Creates a new Border instance using the specified properties.
+     * @function create
+     * @memberof douyin.Border
+     * @static
+     * @param {douyin.IBorder=} [properties] Properties to set
+     * @returns {douyin.Border} Border instance
+     */
+    Border.create = function create(properties) {
+      return new Border(properties);
+    };
+
+    /**
+     * Encodes the specified Border message. Does not implicitly {@link douyin.Border.verify|verify} messages.
+     * @function encode
+     * @memberof douyin.Border
+     * @static
+     * @param {douyin.IBorder} message Border message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    Border.encode = function encode(message, writer) {
+      if (!writer) writer = $Writer.create();
+      if (message.icon != null && Object.hasOwnProperty.call(message, "icon"))
+        $root.douyin.Image.encode(
+          message.icon,
+          writer.uint32(/* id 1, wireType 2 =*/ 10).fork(),
+        ).ldelim();
+      if (message.level != null && Object.hasOwnProperty.call(message, "level"))
+        writer.uint32(/* id 2, wireType 0 =*/ 16).uint64(message.level);
+      if (message.thumbIcon != null && Object.hasOwnProperty.call(message, "thumbIcon"))
+        $root.douyin.Image.encode(
+          message.thumbIcon,
+          writer.uint32(/* id 3, wireType 2 =*/ 26).fork(),
+        ).ldelim();
+      if (message.dressId != null && Object.hasOwnProperty.call(message, "dressId"))
+        writer.uint32(/* id 4, wireType 2 =*/ 34).string(message.dressId);
+      return writer;
+    };
+
+    /**
+     * Encodes the specified Border message, length delimited. Does not implicitly {@link douyin.Border.verify|verify} messages.
+     * @function encodeDelimited
+     * @memberof douyin.Border
+     * @static
+     * @param {douyin.IBorder} message Border message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    Border.encodeDelimited = function encodeDelimited(message, writer) {
+      return this.encode(message, writer).ldelim();
+    };
+
+    /**
+     * Decodes a Border message from the specified reader or buffer.
+     * @function decode
+     * @memberof douyin.Border
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @param {number} [length] Message length if known beforehand
+     * @returns {douyin.Border} Border
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    Border.decode = function decode(reader, length) {
+      if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+      let end = length === undefined ? reader.len : reader.pos + length,
+        message = new $root.douyin.Border();
+      while (reader.pos < end) {
+        let tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            message.icon = $root.douyin.Image.decode(reader, reader.uint32());
+            break;
+          }
+          case 2: {
+            message.level = reader.uint64();
+            break;
+          }
+          case 3: {
+            message.thumbIcon = $root.douyin.Image.decode(reader, reader.uint32());
+            break;
+          }
+          case 4: {
+            message.dressId = reader.string();
+            break;
+          }
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+      return message;
+    };
+
+    /**
+     * Decodes a Border message from the specified reader or buffer, length delimited.
+     * @function decodeDelimited
+     * @memberof douyin.Border
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @returns {douyin.Border} Border
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    Border.decodeDelimited = function decodeDelimited(reader) {
+      if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+      return this.decode(reader, reader.uint32());
+    };
+
+    /**
+     * Verifies a Border message.
+     * @function verify
+     * @memberof douyin.Border
+     * @static
+     * @param {Object.<string,*>} message Plain object to verify
+     * @returns {string|null} `null` if valid, otherwise the reason why it is not
+     */
+    Border.verify = function verify(message) {
+      if (typeof message !== "object" || message === null) return "object expected";
+      if (message.icon != null && message.hasOwnProperty("icon")) {
+        let error = $root.douyin.Image.verify(message.icon);
+        if (error) return "icon." + error;
+      }
+      if (message.level != null && message.hasOwnProperty("level"))
+        if (
+          !$util.isInteger(message.level) &&
+          !(
+            message.level &&
+            $util.isInteger(message.level.low) &&
+            $util.isInteger(message.level.high)
+          )
+        )
+          return "level: integer|Long expected";
+      if (message.thumbIcon != null && message.hasOwnProperty("thumbIcon")) {
+        let error = $root.douyin.Image.verify(message.thumbIcon);
+        if (error) return "thumbIcon." + error;
+      }
+      if (message.dressId != null && message.hasOwnProperty("dressId"))
+        if (!$util.isString(message.dressId)) return "dressId: string expected";
+      return null;
+    };
+
+    /**
+     * Creates a Border message from a plain object. Also converts values to their respective internal types.
+     * @function fromObject
+     * @memberof douyin.Border
+     * @static
+     * @param {Object.<string,*>} object Plain object
+     * @returns {douyin.Border} Border
+     */
+    Border.fromObject = function fromObject(object) {
+      if (object instanceof $root.douyin.Border) return object;
+      let message = new $root.douyin.Border();
+      if (object.icon != null) {
+        if (typeof object.icon !== "object")
+          throw TypeError(".douyin.Border.icon: object expected");
+        message.icon = $root.douyin.Image.fromObject(object.icon);
+      }
+      if (object.level != null)
+        if ($util.Long) (message.level = $util.Long.fromValue(object.level)).unsigned = true;
+        else if (typeof object.level === "string") message.level = parseInt(object.level, 10);
+        else if (typeof object.level === "number") message.level = object.level;
+        else if (typeof object.level === "object")
+          message.level = new $util.LongBits(
+            object.level.low >>> 0,
+            object.level.high >>> 0,
+          ).toNumber(true);
+      if (object.thumbIcon != null) {
+        if (typeof object.thumbIcon !== "object")
+          throw TypeError(".douyin.Border.thumbIcon: object expected");
+        message.thumbIcon = $root.douyin.Image.fromObject(object.thumbIcon);
+      }
+      if (object.dressId != null) message.dressId = String(object.dressId);
+      return message;
+    };
+
+    /**
+     * Creates a plain object from a Border message. Also converts values to other types if specified.
+     * @function toObject
+     * @memberof douyin.Border
+     * @static
+     * @param {douyin.Border} message Border
+     * @param {$protobuf.IConversionOptions} [options] Conversion options
+     * @returns {Object.<string,*>} Plain object
+     */
+    Border.toObject = function toObject(message, options) {
+      if (!options) options = {};
+      let object = {};
+      if (options.defaults) {
+        object.icon = null;
+        if ($util.Long) {
+          let long = new $util.Long(0, 0, true);
+          object.level =
+            options.longs === String
+              ? long.toString()
+              : options.longs === Number
+                ? long.toNumber()
+                : long;
+        } else object.level = options.longs === String ? "0" : 0;
+        object.thumbIcon = null;
+        object.dressId = "";
+      }
+      if (message.icon != null && message.hasOwnProperty("icon"))
+        object.icon = $root.douyin.Image.toObject(message.icon, options);
+      if (message.level != null && message.hasOwnProperty("level"))
+        if (typeof message.level === "number")
+          object.level = options.longs === String ? String(message.level) : message.level;
+        else
+          object.level =
+            options.longs === String
+              ? $util.Long.prototype.toString.call(message.level)
+              : options.longs === Number
+                ? new $util.LongBits(message.level.low >>> 0, message.level.high >>> 0).toNumber(
+                    true,
+                  )
+                : message.level;
+      if (message.thumbIcon != null && message.hasOwnProperty("thumbIcon"))
+        object.thumbIcon = $root.douyin.Image.toObject(message.thumbIcon, options);
+      if (message.dressId != null && message.hasOwnProperty("dressId"))
+        object.dressId = message.dressId;
+      return object;
+    };
+
+    /**
+     * Converts this Border to JSON.
+     * @function toJSON
+     * @memberof douyin.Border
+     * @instance
+     * @returns {Object.<string,*>} JSON object
+     */
+    Border.prototype.toJSON = function toJSON() {
+      return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+    };
+
+    /**
+     * Gets the default type url for Border
+     * @function getTypeUrl
+     * @memberof douyin.Border
+     * @static
+     * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+     * @returns {string} The default type url
+     */
+    Border.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+      if (typeUrlPrefix === undefined) {
+        typeUrlPrefix = "type.googleapis.com";
+      }
+      return typeUrlPrefix + "/douyin.Border";
+    };
+
+    return Border;
+  })();
+
+  douyin.PublicAreaBadgeInfo = (function () {
+    /**
+     * Properties of a PublicAreaBadgeInfo.
+     * @memberof douyin
+     * @interface IPublicAreaBadgeInfo
+     * @property {Object.<string,douyin.IImage>|null} [badgeInfoMap] PublicAreaBadgeInfo badgeInfoMap
+     * @property {Array.<number|Long>|null} [badgeList] PublicAreaBadgeInfo badgeList
+     * @property {Array.<douyin.PublicAreaBadgeInfo.IWebcastDslBadgeList>|null} [webcastDslBadgeList] PublicAreaBadgeInfo webcastDslBadgeList
+     */
+
+    /**
+     * Constructs a new PublicAreaBadgeInfo.
+     * @memberof douyin
+     * @classdesc Represents a PublicAreaBadgeInfo.
+     * @implements IPublicAreaBadgeInfo
+     * @constructor
+     * @param {douyin.IPublicAreaBadgeInfo=} [properties] Properties to set
+     */
+    function PublicAreaBadgeInfo(properties) {
+      this.badgeInfoMap = {};
+      this.badgeList = [];
+      this.webcastDslBadgeList = [];
+      if (properties)
+        for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+          if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
+    }
+
+    /**
+     * PublicAreaBadgeInfo badgeInfoMap.
+     * @member {Object.<string,douyin.IImage>} badgeInfoMap
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @instance
+     */
+    PublicAreaBadgeInfo.prototype.badgeInfoMap = $util.emptyObject;
+
+    /**
+     * PublicAreaBadgeInfo badgeList.
+     * @member {Array.<number|Long>} badgeList
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @instance
+     */
+    PublicAreaBadgeInfo.prototype.badgeList = $util.emptyArray;
+
+    /**
+     * PublicAreaBadgeInfo webcastDslBadgeList.
+     * @member {Array.<douyin.PublicAreaBadgeInfo.IWebcastDslBadgeList>} webcastDslBadgeList
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @instance
+     */
+    PublicAreaBadgeInfo.prototype.webcastDslBadgeList = $util.emptyArray;
+
+    /**
+     * Creates a new PublicAreaBadgeInfo instance using the specified properties.
+     * @function create
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @static
+     * @param {douyin.IPublicAreaBadgeInfo=} [properties] Properties to set
+     * @returns {douyin.PublicAreaBadgeInfo} PublicAreaBadgeInfo instance
+     */
+    PublicAreaBadgeInfo.create = function create(properties) {
+      return new PublicAreaBadgeInfo(properties);
+    };
+
+    /**
+     * Encodes the specified PublicAreaBadgeInfo message. Does not implicitly {@link douyin.PublicAreaBadgeInfo.verify|verify} messages.
+     * @function encode
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @static
+     * @param {douyin.IPublicAreaBadgeInfo} message PublicAreaBadgeInfo message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    PublicAreaBadgeInfo.encode = function encode(message, writer) {
+      if (!writer) writer = $Writer.create();
+      if (message.badgeInfoMap != null && Object.hasOwnProperty.call(message, "badgeInfoMap"))
+        for (let keys = Object.keys(message.badgeInfoMap), i = 0; i < keys.length; ++i) {
+          writer
+            .uint32(/* id 1, wireType 2 =*/ 10)
+            .fork()
+            .uint32(/* id 1, wireType 0 =*/ 8)
+            .int64(keys[i]);
+          $root.douyin.Image.encode(
+            message.badgeInfoMap[keys[i]],
+            writer.uint32(/* id 2, wireType 2 =*/ 18).fork(),
+          )
+            .ldelim()
+            .ldelim();
+        }
+      if (message.badgeList != null && message.badgeList.length) {
+        writer.uint32(/* id 2, wireType 2 =*/ 18).fork();
+        for (let i = 0; i < message.badgeList.length; ++i) writer.uint64(message.badgeList[i]);
+        writer.ldelim();
+      }
+      if (message.webcastDslBadgeList != null && message.webcastDslBadgeList.length)
+        for (let i = 0; i < message.webcastDslBadgeList.length; ++i)
+          $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.encode(
+            message.webcastDslBadgeList[i],
+            writer.uint32(/* id 3, wireType 2 =*/ 26).fork(),
+          ).ldelim();
+      return writer;
+    };
+
+    /**
+     * Encodes the specified PublicAreaBadgeInfo message, length delimited. Does not implicitly {@link douyin.PublicAreaBadgeInfo.verify|verify} messages.
+     * @function encodeDelimited
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @static
+     * @param {douyin.IPublicAreaBadgeInfo} message PublicAreaBadgeInfo message or plain object to encode
+     * @param {$protobuf.Writer} [writer] Writer to encode to
+     * @returns {$protobuf.Writer} Writer
+     */
+    PublicAreaBadgeInfo.encodeDelimited = function encodeDelimited(message, writer) {
+      return this.encode(message, writer).ldelim();
+    };
+
+    /**
+     * Decodes a PublicAreaBadgeInfo message from the specified reader or buffer.
+     * @function decode
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @param {number} [length] Message length if known beforehand
+     * @returns {douyin.PublicAreaBadgeInfo} PublicAreaBadgeInfo
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    PublicAreaBadgeInfo.decode = function decode(reader, length) {
+      if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+      let end = length === undefined ? reader.len : reader.pos + length,
+        message = new $root.douyin.PublicAreaBadgeInfo(),
+        key,
+        value;
+      while (reader.pos < end) {
+        let tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (message.badgeInfoMap === $util.emptyObject) message.badgeInfoMap = {};
+            let end2 = reader.uint32() + reader.pos;
+            key = 0;
+            value = null;
+            while (reader.pos < end2) {
+              let tag2 = reader.uint32();
+              switch (tag2 >>> 3) {
+                case 1:
+                  key = reader.int64();
+                  break;
+                case 2:
+                  value = $root.douyin.Image.decode(reader, reader.uint32());
+                  break;
+                default:
+                  reader.skipType(tag2 & 7);
+                  break;
+              }
+            }
+            message.badgeInfoMap[typeof key === "object" ? $util.longToHash(key) : key] = value;
+            break;
+          }
+          case 2: {
+            if (!(message.badgeList && message.badgeList.length)) message.badgeList = [];
+            if ((tag & 7) === 2) {
+              let end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) message.badgeList.push(reader.uint64());
+            } else message.badgeList.push(reader.uint64());
+            break;
+          }
+          case 3: {
+            if (!(message.webcastDslBadgeList && message.webcastDslBadgeList.length))
+              message.webcastDslBadgeList = [];
+            message.webcastDslBadgeList.push(
+              $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.decode(reader, reader.uint32()),
+            );
+            break;
+          }
+          default:
+            reader.skipType(tag & 7);
+            break;
+        }
+      }
+      return message;
+    };
+
+    /**
+     * Decodes a PublicAreaBadgeInfo message from the specified reader or buffer, length delimited.
+     * @function decodeDelimited
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @static
+     * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+     * @returns {douyin.PublicAreaBadgeInfo} PublicAreaBadgeInfo
+     * @throws {Error} If the payload is not a reader or valid buffer
+     * @throws {$protobuf.util.ProtocolError} If required fields are missing
+     */
+    PublicAreaBadgeInfo.decodeDelimited = function decodeDelimited(reader) {
+      if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+      return this.decode(reader, reader.uint32());
+    };
+
+    /**
+     * Verifies a PublicAreaBadgeInfo message.
+     * @function verify
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @static
+     * @param {Object.<string,*>} message Plain object to verify
+     * @returns {string|null} `null` if valid, otherwise the reason why it is not
+     */
+    PublicAreaBadgeInfo.verify = function verify(message) {
+      if (typeof message !== "object" || message === null) return "object expected";
+      if (message.badgeInfoMap != null && message.hasOwnProperty("badgeInfoMap")) {
+        if (!$util.isObject(message.badgeInfoMap)) return "badgeInfoMap: object expected";
+        let key = Object.keys(message.badgeInfoMap);
+        for (let i = 0; i < key.length; ++i) {
+          if (!$util.key64Re.test(key[i]))
+            return "badgeInfoMap: integer|Long key{k:int64} expected";
+          {
+            let error = $root.douyin.Image.verify(message.badgeInfoMap[key[i]]);
+            if (error) return "badgeInfoMap." + error;
+          }
+        }
+      }
+      if (message.badgeList != null && message.hasOwnProperty("badgeList")) {
+        if (!Array.isArray(message.badgeList)) return "badgeList: array expected";
+        for (let i = 0; i < message.badgeList.length; ++i)
+          if (
+            !$util.isInteger(message.badgeList[i]) &&
+            !(
+              message.badgeList[i] &&
+              $util.isInteger(message.badgeList[i].low) &&
+              $util.isInteger(message.badgeList[i].high)
+            )
+          )
+            return "badgeList: integer|Long[] expected";
+      }
+      if (message.webcastDslBadgeList != null && message.hasOwnProperty("webcastDslBadgeList")) {
+        if (!Array.isArray(message.webcastDslBadgeList))
+          return "webcastDslBadgeList: array expected";
+        for (let i = 0; i < message.webcastDslBadgeList.length; ++i) {
+          let error = $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.verify(
+            message.webcastDslBadgeList[i],
+          );
+          if (error) return "webcastDslBadgeList." + error;
+        }
+      }
+      return null;
+    };
+
+    /**
+     * Creates a PublicAreaBadgeInfo message from a plain object. Also converts values to their respective internal types.
+     * @function fromObject
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @static
+     * @param {Object.<string,*>} object Plain object
+     * @returns {douyin.PublicAreaBadgeInfo} PublicAreaBadgeInfo
+     */
+    PublicAreaBadgeInfo.fromObject = function fromObject(object) {
+      if (object instanceof $root.douyin.PublicAreaBadgeInfo) return object;
+      let message = new $root.douyin.PublicAreaBadgeInfo();
+      if (object.badgeInfoMap) {
+        if (typeof object.badgeInfoMap !== "object")
+          throw TypeError(".douyin.PublicAreaBadgeInfo.badgeInfoMap: object expected");
+        message.badgeInfoMap = {};
+        for (let keys = Object.keys(object.badgeInfoMap), i = 0; i < keys.length; ++i) {
+          if (typeof object.badgeInfoMap[keys[i]] !== "object")
+            throw TypeError(".douyin.PublicAreaBadgeInfo.badgeInfoMap: object expected");
+          message.badgeInfoMap[keys[i]] = $root.douyin.Image.fromObject(
+            object.badgeInfoMap[keys[i]],
+          );
+        }
+      }
+      if (object.badgeList) {
+        if (!Array.isArray(object.badgeList))
+          throw TypeError(".douyin.PublicAreaBadgeInfo.badgeList: array expected");
+        message.badgeList = [];
+        for (let i = 0; i < object.badgeList.length; ++i)
+          if ($util.Long)
+            (message.badgeList[i] = $util.Long.fromValue(object.badgeList[i])).unsigned = true;
+          else if (typeof object.badgeList[i] === "string")
+            message.badgeList[i] = parseInt(object.badgeList[i], 10);
+          else if (typeof object.badgeList[i] === "number")
+            message.badgeList[i] = object.badgeList[i];
+          else if (typeof object.badgeList[i] === "object")
+            message.badgeList[i] = new $util.LongBits(
+              object.badgeList[i].low >>> 0,
+              object.badgeList[i].high >>> 0,
+            ).toNumber(true);
+      }
+      if (object.webcastDslBadgeList) {
+        if (!Array.isArray(object.webcastDslBadgeList))
+          throw TypeError(".douyin.PublicAreaBadgeInfo.webcastDslBadgeList: array expected");
+        message.webcastDslBadgeList = [];
+        for (let i = 0; i < object.webcastDslBadgeList.length; ++i) {
+          if (typeof object.webcastDslBadgeList[i] !== "object")
+            throw TypeError(".douyin.PublicAreaBadgeInfo.webcastDslBadgeList: object expected");
+          message.webcastDslBadgeList[i] =
+            $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.fromObject(
+              object.webcastDslBadgeList[i],
+            );
+        }
+      }
+      return message;
+    };
+
+    /**
+     * Creates a plain object from a PublicAreaBadgeInfo message. Also converts values to other types if specified.
+     * @function toObject
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @static
+     * @param {douyin.PublicAreaBadgeInfo} message PublicAreaBadgeInfo
+     * @param {$protobuf.IConversionOptions} [options] Conversion options
+     * @returns {Object.<string,*>} Plain object
+     */
+    PublicAreaBadgeInfo.toObject = function toObject(message, options) {
+      if (!options) options = {};
+      let object = {};
+      if (options.arrays || options.defaults) {
+        object.badgeList = [];
+        object.webcastDslBadgeList = [];
+      }
+      if (options.objects || options.defaults) object.badgeInfoMap = {};
+      let keys2;
+      if (message.badgeInfoMap && (keys2 = Object.keys(message.badgeInfoMap)).length) {
+        object.badgeInfoMap = {};
+        for (let j = 0; j < keys2.length; ++j)
+          object.badgeInfoMap[keys2[j]] = $root.douyin.Image.toObject(
+            message.badgeInfoMap[keys2[j]],
+            options,
+          );
+      }
+      if (message.badgeList && message.badgeList.length) {
+        object.badgeList = [];
+        for (let j = 0; j < message.badgeList.length; ++j)
+          if (typeof message.badgeList[j] === "number")
+            object.badgeList[j] =
+              options.longs === String ? String(message.badgeList[j]) : message.badgeList[j];
+          else
+            object.badgeList[j] =
+              options.longs === String
+                ? $util.Long.prototype.toString.call(message.badgeList[j])
+                : options.longs === Number
+                  ? new $util.LongBits(
+                      message.badgeList[j].low >>> 0,
+                      message.badgeList[j].high >>> 0,
+                    ).toNumber(true)
+                  : message.badgeList[j];
+      }
+      if (message.webcastDslBadgeList && message.webcastDslBadgeList.length) {
+        object.webcastDslBadgeList = [];
+        for (let j = 0; j < message.webcastDslBadgeList.length; ++j)
+          object.webcastDslBadgeList[j] =
+            $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.toObject(
+              message.webcastDslBadgeList[j],
+              options,
+            );
+      }
+      return object;
+    };
+
+    /**
+     * Converts this PublicAreaBadgeInfo to JSON.
+     * @function toJSON
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @instance
+     * @returns {Object.<string,*>} JSON object
+     */
+    PublicAreaBadgeInfo.prototype.toJSON = function toJSON() {
+      return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+    };
+
+    /**
+     * Gets the default type url for PublicAreaBadgeInfo
+     * @function getTypeUrl
+     * @memberof douyin.PublicAreaBadgeInfo
+     * @static
+     * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+     * @returns {string} The default type url
+     */
+    PublicAreaBadgeInfo.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+      if (typeUrlPrefix === undefined) {
+        typeUrlPrefix = "type.googleapis.com";
+      }
+      return typeUrlPrefix + "/douyin.PublicAreaBadgeInfo";
+    };
+
+    PublicAreaBadgeInfo.WebcastDslBadgeList = (function () {
+      /**
+       * Properties of a WebcastDslBadgeList.
+       * @memberof douyin.PublicAreaBadgeInfo
+       * @interface IWebcastDslBadgeList
+       * @property {Array.<number|Long>|null} [badgeList] WebcastDslBadgeList badgeList
+       * @property {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.IDslRule|null} [targetDslRule] WebcastDslBadgeList targetDslRule
+       * @property {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.IDslRule|null} [filterDslRule] WebcastDslBadgeList filterDslRule
+       */
+
+      /**
+       * Constructs a new WebcastDslBadgeList.
+       * @memberof douyin.PublicAreaBadgeInfo
+       * @classdesc Represents a WebcastDslBadgeList.
+       * @implements IWebcastDslBadgeList
+       * @constructor
+       * @param {douyin.PublicAreaBadgeInfo.IWebcastDslBadgeList=} [properties] Properties to set
+       */
+      function WebcastDslBadgeList(properties) {
+        this.badgeList = [];
+        if (properties)
+          for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+            if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
+      }
+
+      /**
+       * WebcastDslBadgeList badgeList.
+       * @member {Array.<number|Long>} badgeList
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @instance
+       */
+      WebcastDslBadgeList.prototype.badgeList = $util.emptyArray;
+
+      /**
+       * WebcastDslBadgeList targetDslRule.
+       * @member {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.IDslRule|null|undefined} targetDslRule
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @instance
+       */
+      WebcastDslBadgeList.prototype.targetDslRule = null;
+
+      /**
+       * WebcastDslBadgeList filterDslRule.
+       * @member {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.IDslRule|null|undefined} filterDslRule
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @instance
+       */
+      WebcastDslBadgeList.prototype.filterDslRule = null;
+
+      /**
+       * Creates a new WebcastDslBadgeList instance using the specified properties.
+       * @function create
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @static
+       * @param {douyin.PublicAreaBadgeInfo.IWebcastDslBadgeList=} [properties] Properties to set
+       * @returns {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList} WebcastDslBadgeList instance
+       */
+      WebcastDslBadgeList.create = function create(properties) {
+        return new WebcastDslBadgeList(properties);
+      };
+
+      /**
+       * Encodes the specified WebcastDslBadgeList message. Does not implicitly {@link douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.verify|verify} messages.
+       * @function encode
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @static
+       * @param {douyin.PublicAreaBadgeInfo.IWebcastDslBadgeList} message WebcastDslBadgeList message or plain object to encode
+       * @param {$protobuf.Writer} [writer] Writer to encode to
+       * @returns {$protobuf.Writer} Writer
+       */
+      WebcastDslBadgeList.encode = function encode(message, writer) {
+        if (!writer) writer = $Writer.create();
+        if (message.badgeList != null && message.badgeList.length) {
+          writer.uint32(/* id 1, wireType 2 =*/ 10).fork();
+          for (let i = 0; i < message.badgeList.length; ++i) writer.uint64(message.badgeList[i]);
+          writer.ldelim();
+        }
+        if (message.targetDslRule != null && Object.hasOwnProperty.call(message, "targetDslRule"))
+          $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.encode(
+            message.targetDslRule,
+            writer.uint32(/* id 2, wireType 2 =*/ 18).fork(),
+          ).ldelim();
+        if (message.filterDslRule != null && Object.hasOwnProperty.call(message, "filterDslRule"))
+          $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.encode(
+            message.filterDslRule,
+            writer.uint32(/* id 3, wireType 2 =*/ 26).fork(),
+          ).ldelim();
+        return writer;
+      };
+
+      /**
+       * Encodes the specified WebcastDslBadgeList message, length delimited. Does not implicitly {@link douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.verify|verify} messages.
+       * @function encodeDelimited
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @static
+       * @param {douyin.PublicAreaBadgeInfo.IWebcastDslBadgeList} message WebcastDslBadgeList message or plain object to encode
+       * @param {$protobuf.Writer} [writer] Writer to encode to
+       * @returns {$protobuf.Writer} Writer
+       */
+      WebcastDslBadgeList.encodeDelimited = function encodeDelimited(message, writer) {
+        return this.encode(message, writer).ldelim();
+      };
+
+      /**
+       * Decodes a WebcastDslBadgeList message from the specified reader or buffer.
+       * @function decode
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @static
+       * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+       * @param {number} [length] Message length if known beforehand
+       * @returns {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList} WebcastDslBadgeList
+       * @throws {Error} If the payload is not a reader or valid buffer
+       * @throws {$protobuf.util.ProtocolError} If required fields are missing
+       */
+      WebcastDslBadgeList.decode = function decode(reader, length) {
+        if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+        let end = length === undefined ? reader.len : reader.pos + length,
+          message = new $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList();
+        while (reader.pos < end) {
+          let tag = reader.uint32();
+          switch (tag >>> 3) {
+            case 1: {
+              if (!(message.badgeList && message.badgeList.length)) message.badgeList = [];
+              if ((tag & 7) === 2) {
+                let end2 = reader.uint32() + reader.pos;
+                while (reader.pos < end2) message.badgeList.push(reader.uint64());
+              } else message.badgeList.push(reader.uint64());
+              break;
+            }
+            case 2: {
+              message.targetDslRule =
+                $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.decode(
+                  reader,
+                  reader.uint32(),
+                );
+              break;
+            }
+            case 3: {
+              message.filterDslRule =
+                $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.decode(
+                  reader,
+                  reader.uint32(),
+                );
+              break;
+            }
+            default:
+              reader.skipType(tag & 7);
+              break;
+          }
+        }
+        return message;
+      };
+
+      /**
+       * Decodes a WebcastDslBadgeList message from the specified reader or buffer, length delimited.
+       * @function decodeDelimited
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @static
+       * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+       * @returns {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList} WebcastDslBadgeList
+       * @throws {Error} If the payload is not a reader or valid buffer
+       * @throws {$protobuf.util.ProtocolError} If required fields are missing
+       */
+      WebcastDslBadgeList.decodeDelimited = function decodeDelimited(reader) {
+        if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+        return this.decode(reader, reader.uint32());
+      };
+
+      /**
+       * Verifies a WebcastDslBadgeList message.
+       * @function verify
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @static
+       * @param {Object.<string,*>} message Plain object to verify
+       * @returns {string|null} `null` if valid, otherwise the reason why it is not
+       */
+      WebcastDslBadgeList.verify = function verify(message) {
+        if (typeof message !== "object" || message === null) return "object expected";
+        if (message.badgeList != null && message.hasOwnProperty("badgeList")) {
+          if (!Array.isArray(message.badgeList)) return "badgeList: array expected";
+          for (let i = 0; i < message.badgeList.length; ++i)
+            if (
+              !$util.isInteger(message.badgeList[i]) &&
+              !(
+                message.badgeList[i] &&
+                $util.isInteger(message.badgeList[i].low) &&
+                $util.isInteger(message.badgeList[i].high)
+              )
+            )
+              return "badgeList: integer|Long[] expected";
+        }
+        if (message.targetDslRule != null && message.hasOwnProperty("targetDslRule")) {
+          let error = $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.verify(
+            message.targetDslRule,
+          );
+          if (error) return "targetDslRule." + error;
+        }
+        if (message.filterDslRule != null && message.hasOwnProperty("filterDslRule")) {
+          let error = $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.verify(
+            message.filterDslRule,
+          );
+          if (error) return "filterDslRule." + error;
+        }
+        return null;
+      };
+
+      /**
+       * Creates a WebcastDslBadgeList message from a plain object. Also converts values to their respective internal types.
+       * @function fromObject
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @static
+       * @param {Object.<string,*>} object Plain object
+       * @returns {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList} WebcastDslBadgeList
+       */
+      WebcastDslBadgeList.fromObject = function fromObject(object) {
+        if (object instanceof $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList) return object;
+        let message = new $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList();
+        if (object.badgeList) {
+          if (!Array.isArray(object.badgeList))
+            throw TypeError(
+              ".douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.badgeList: array expected",
+            );
+          message.badgeList = [];
+          for (let i = 0; i < object.badgeList.length; ++i)
+            if ($util.Long)
+              (message.badgeList[i] = $util.Long.fromValue(object.badgeList[i])).unsigned = true;
+            else if (typeof object.badgeList[i] === "string")
+              message.badgeList[i] = parseInt(object.badgeList[i], 10);
+            else if (typeof object.badgeList[i] === "number")
+              message.badgeList[i] = object.badgeList[i];
+            else if (typeof object.badgeList[i] === "object")
+              message.badgeList[i] = new $util.LongBits(
+                object.badgeList[i].low >>> 0,
+                object.badgeList[i].high >>> 0,
+              ).toNumber(true);
+        }
+        if (object.targetDslRule != null) {
+          if (typeof object.targetDslRule !== "object")
+            throw TypeError(
+              ".douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.targetDslRule: object expected",
+            );
+          message.targetDslRule =
+            $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.fromObject(
+              object.targetDslRule,
+            );
+        }
+        if (object.filterDslRule != null) {
+          if (typeof object.filterDslRule !== "object")
+            throw TypeError(
+              ".douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.filterDslRule: object expected",
+            );
+          message.filterDslRule =
+            $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.fromObject(
+              object.filterDslRule,
+            );
+        }
+        return message;
+      };
+
+      /**
+       * Creates a plain object from a WebcastDslBadgeList message. Also converts values to other types if specified.
+       * @function toObject
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @static
+       * @param {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList} message WebcastDslBadgeList
+       * @param {$protobuf.IConversionOptions} [options] Conversion options
+       * @returns {Object.<string,*>} Plain object
+       */
+      WebcastDslBadgeList.toObject = function toObject(message, options) {
+        if (!options) options = {};
+        let object = {};
+        if (options.arrays || options.defaults) object.badgeList = [];
+        if (options.defaults) {
+          object.targetDslRule = null;
+          object.filterDslRule = null;
+        }
+        if (message.badgeList && message.badgeList.length) {
+          object.badgeList = [];
+          for (let j = 0; j < message.badgeList.length; ++j)
+            if (typeof message.badgeList[j] === "number")
+              object.badgeList[j] =
+                options.longs === String ? String(message.badgeList[j]) : message.badgeList[j];
+            else
+              object.badgeList[j] =
+                options.longs === String
+                  ? $util.Long.prototype.toString.call(message.badgeList[j])
+                  : options.longs === Number
+                    ? new $util.LongBits(
+                        message.badgeList[j].low >>> 0,
+                        message.badgeList[j].high >>> 0,
+                      ).toNumber(true)
+                    : message.badgeList[j];
+        }
+        if (message.targetDslRule != null && message.hasOwnProperty("targetDslRule"))
+          object.targetDslRule =
+            $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.toObject(
+              message.targetDslRule,
+              options,
+            );
+        if (message.filterDslRule != null && message.hasOwnProperty("filterDslRule"))
+          object.filterDslRule =
+            $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.toObject(
+              message.filterDslRule,
+              options,
+            );
+        return object;
+      };
+
+      /**
+       * Converts this WebcastDslBadgeList to JSON.
+       * @function toJSON
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @instance
+       * @returns {Object.<string,*>} JSON object
+       */
+      WebcastDslBadgeList.prototype.toJSON = function toJSON() {
+        return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+      };
+
+      /**
+       * Gets the default type url for WebcastDslBadgeList
+       * @function getTypeUrl
+       * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+       * @static
+       * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+       * @returns {string} The default type url
+       */
+      WebcastDslBadgeList.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+        if (typeUrlPrefix === undefined) {
+          typeUrlPrefix = "type.googleapis.com";
+        }
+        return typeUrlPrefix + "/douyin.PublicAreaBadgeInfo.WebcastDslBadgeList";
+      };
+
+      WebcastDslBadgeList.DslRule = (function () {
+        /**
+         * Properties of a DslRule.
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+         * @interface IDslRule
+         * @property {Array.<number|Long>|null} [appId] DslRule appId
+         * @property {Array.<number|Long>|null} [versionCode] DslRule versionCode
+         * @property {Object.<string,string>|null} [abParams] DslRule abParams
+         */
+
+        /**
+         * Constructs a new DslRule.
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList
+         * @classdesc Represents a DslRule.
+         * @implements IDslRule
+         * @constructor
+         * @param {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.IDslRule=} [properties] Properties to set
+         */
+        function DslRule(properties) {
+          this.appId = [];
+          this.versionCode = [];
+          this.abParams = {};
+          if (properties)
+            for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+              if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * DslRule appId.
+         * @member {Array.<number|Long>} appId
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @instance
+         */
+        DslRule.prototype.appId = $util.emptyArray;
+
+        /**
+         * DslRule versionCode.
+         * @member {Array.<number|Long>} versionCode
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @instance
+         */
+        DslRule.prototype.versionCode = $util.emptyArray;
+
+        /**
+         * DslRule abParams.
+         * @member {Object.<string,string>} abParams
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @instance
+         */
+        DslRule.prototype.abParams = $util.emptyObject;
+
+        /**
+         * Creates a new DslRule instance using the specified properties.
+         * @function create
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @static
+         * @param {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.IDslRule=} [properties] Properties to set
+         * @returns {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule} DslRule instance
+         */
+        DslRule.create = function create(properties) {
+          return new DslRule(properties);
+        };
+
+        /**
+         * Encodes the specified DslRule message. Does not implicitly {@link douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.verify|verify} messages.
+         * @function encode
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @static
+         * @param {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.IDslRule} message DslRule message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        DslRule.encode = function encode(message, writer) {
+          if (!writer) writer = $Writer.create();
+          if (message.appId != null && message.appId.length) {
+            writer.uint32(/* id 1, wireType 2 =*/ 10).fork();
+            for (let i = 0; i < message.appId.length; ++i) writer.uint64(message.appId[i]);
+            writer.ldelim();
+          }
+          if (message.versionCode != null && message.versionCode.length) {
+            writer.uint32(/* id 2, wireType 2 =*/ 18).fork();
+            for (let i = 0; i < message.versionCode.length; ++i)
+              writer.uint64(message.versionCode[i]);
+            writer.ldelim();
+          }
+          if (message.abParams != null && Object.hasOwnProperty.call(message, "abParams"))
+            for (let keys = Object.keys(message.abParams), i = 0; i < keys.length; ++i)
+              writer
+                .uint32(/* id 3, wireType 2 =*/ 26)
+                .fork()
+                .uint32(/* id 1, wireType 2 =*/ 10)
+                .string(keys[i])
+                .uint32(/* id 2, wireType 2 =*/ 18)
+                .string(message.abParams[keys[i]])
+                .ldelim();
+          return writer;
+        };
+
+        /**
+         * Encodes the specified DslRule message, length delimited. Does not implicitly {@link douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @static
+         * @param {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.IDslRule} message DslRule message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        DslRule.encodeDelimited = function encodeDelimited(message, writer) {
+          return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a DslRule message from the specified reader or buffer.
+         * @function decode
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule} DslRule
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        DslRule.decode = function decode(reader, length) {
+          if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+          let end = length === undefined ? reader.len : reader.pos + length,
+            message = new $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule(),
+            key,
+            value;
+          while (reader.pos < end) {
+            let tag = reader.uint32();
+            switch (tag >>> 3) {
+              case 1: {
+                if (!(message.appId && message.appId.length)) message.appId = [];
+                if ((tag & 7) === 2) {
+                  let end2 = reader.uint32() + reader.pos;
+                  while (reader.pos < end2) message.appId.push(reader.uint64());
+                } else message.appId.push(reader.uint64());
+                break;
+              }
+              case 2: {
+                if (!(message.versionCode && message.versionCode.length)) message.versionCode = [];
+                if ((tag & 7) === 2) {
+                  let end2 = reader.uint32() + reader.pos;
+                  while (reader.pos < end2) message.versionCode.push(reader.uint64());
+                } else message.versionCode.push(reader.uint64());
+                break;
+              }
+              case 3: {
+                if (message.abParams === $util.emptyObject) message.abParams = {};
+                let end2 = reader.uint32() + reader.pos;
+                key = "";
+                value = "";
+                while (reader.pos < end2) {
+                  let tag2 = reader.uint32();
+                  switch (tag2 >>> 3) {
+                    case 1:
+                      key = reader.string();
+                      break;
+                    case 2:
+                      value = reader.string();
+                      break;
+                    default:
+                      reader.skipType(tag2 & 7);
+                      break;
+                  }
+                }
+                message.abParams[key] = value;
+                break;
+              }
+              default:
+                reader.skipType(tag & 7);
+                break;
+            }
+          }
+          return message;
+        };
+
+        /**
+         * Decodes a DslRule message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule} DslRule
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        DslRule.decodeDelimited = function decodeDelimited(reader) {
+          if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+          return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a DslRule message.
+         * @function verify
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        DslRule.verify = function verify(message) {
+          if (typeof message !== "object" || message === null) return "object expected";
+          if (message.appId != null && message.hasOwnProperty("appId")) {
+            if (!Array.isArray(message.appId)) return "appId: array expected";
+            for (let i = 0; i < message.appId.length; ++i)
+              if (
+                !$util.isInteger(message.appId[i]) &&
+                !(
+                  message.appId[i] &&
+                  $util.isInteger(message.appId[i].low) &&
+                  $util.isInteger(message.appId[i].high)
+                )
+              )
+                return "appId: integer|Long[] expected";
+          }
+          if (message.versionCode != null && message.hasOwnProperty("versionCode")) {
+            if (!Array.isArray(message.versionCode)) return "versionCode: array expected";
+            for (let i = 0; i < message.versionCode.length; ++i)
+              if (
+                !$util.isInteger(message.versionCode[i]) &&
+                !(
+                  message.versionCode[i] &&
+                  $util.isInteger(message.versionCode[i].low) &&
+                  $util.isInteger(message.versionCode[i].high)
+                )
+              )
+                return "versionCode: integer|Long[] expected";
+          }
+          if (message.abParams != null && message.hasOwnProperty("abParams")) {
+            if (!$util.isObject(message.abParams)) return "abParams: object expected";
+            let key = Object.keys(message.abParams);
+            for (let i = 0; i < key.length; ++i)
+              if (!$util.isString(message.abParams[key[i]]))
+                return "abParams: string{k:string} expected";
+          }
+          return null;
+        };
+
+        /**
+         * Creates a DslRule message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule} DslRule
+         */
+        DslRule.fromObject = function fromObject(object) {
+          if (object instanceof $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule)
+            return object;
+          let message = new $root.douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule();
+          if (object.appId) {
+            if (!Array.isArray(object.appId))
+              throw TypeError(
+                ".douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.appId: array expected",
+              );
+            message.appId = [];
+            for (let i = 0; i < object.appId.length; ++i)
+              if ($util.Long)
+                (message.appId[i] = $util.Long.fromValue(object.appId[i])).unsigned = true;
+              else if (typeof object.appId[i] === "string")
+                message.appId[i] = parseInt(object.appId[i], 10);
+              else if (typeof object.appId[i] === "number") message.appId[i] = object.appId[i];
+              else if (typeof object.appId[i] === "object")
+                message.appId[i] = new $util.LongBits(
+                  object.appId[i].low >>> 0,
+                  object.appId[i].high >>> 0,
+                ).toNumber(true);
+          }
+          if (object.versionCode) {
+            if (!Array.isArray(object.versionCode))
+              throw TypeError(
+                ".douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.versionCode: array expected",
+              );
+            message.versionCode = [];
+            for (let i = 0; i < object.versionCode.length; ++i)
+              if ($util.Long)
+                (message.versionCode[i] = $util.Long.fromValue(object.versionCode[i])).unsigned =
+                  true;
+              else if (typeof object.versionCode[i] === "string")
+                message.versionCode[i] = parseInt(object.versionCode[i], 10);
+              else if (typeof object.versionCode[i] === "number")
+                message.versionCode[i] = object.versionCode[i];
+              else if (typeof object.versionCode[i] === "object")
+                message.versionCode[i] = new $util.LongBits(
+                  object.versionCode[i].low >>> 0,
+                  object.versionCode[i].high >>> 0,
+                ).toNumber(true);
+          }
+          if (object.abParams) {
+            if (typeof object.abParams !== "object")
+              throw TypeError(
+                ".douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule.abParams: object expected",
+              );
+            message.abParams = {};
+            for (let keys = Object.keys(object.abParams), i = 0; i < keys.length; ++i)
+              message.abParams[keys[i]] = String(object.abParams[keys[i]]);
+          }
+          return message;
+        };
+
+        /**
+         * Creates a plain object from a DslRule message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @static
+         * @param {douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule} message DslRule
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        DslRule.toObject = function toObject(message, options) {
+          if (!options) options = {};
+          let object = {};
+          if (options.arrays || options.defaults) {
+            object.appId = [];
+            object.versionCode = [];
+          }
+          if (options.objects || options.defaults) object.abParams = {};
+          if (message.appId && message.appId.length) {
+            object.appId = [];
+            for (let j = 0; j < message.appId.length; ++j)
+              if (typeof message.appId[j] === "number")
+                object.appId[j] =
+                  options.longs === String ? String(message.appId[j]) : message.appId[j];
+              else
+                object.appId[j] =
+                  options.longs === String
+                    ? $util.Long.prototype.toString.call(message.appId[j])
+                    : options.longs === Number
+                      ? new $util.LongBits(
+                          message.appId[j].low >>> 0,
+                          message.appId[j].high >>> 0,
+                        ).toNumber(true)
+                      : message.appId[j];
+          }
+          if (message.versionCode && message.versionCode.length) {
+            object.versionCode = [];
+            for (let j = 0; j < message.versionCode.length; ++j)
+              if (typeof message.versionCode[j] === "number")
+                object.versionCode[j] =
+                  options.longs === String
+                    ? String(message.versionCode[j])
+                    : message.versionCode[j];
+              else
+                object.versionCode[j] =
+                  options.longs === String
+                    ? $util.Long.prototype.toString.call(message.versionCode[j])
+                    : options.longs === Number
+                      ? new $util.LongBits(
+                          message.versionCode[j].low >>> 0,
+                          message.versionCode[j].high >>> 0,
+                        ).toNumber(true)
+                      : message.versionCode[j];
+          }
+          let keys2;
+          if (message.abParams && (keys2 = Object.keys(message.abParams)).length) {
+            object.abParams = {};
+            for (let j = 0; j < keys2.length; ++j)
+              object.abParams[keys2[j]] = message.abParams[keys2[j]];
+          }
+          return object;
+        };
+
+        /**
+         * Converts this DslRule to JSON.
+         * @function toJSON
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        DslRule.prototype.toJSON = function toJSON() {
+          return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for DslRule
+         * @function getTypeUrl
+         * @memberof douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        DslRule.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+          if (typeUrlPrefix === undefined) {
+            typeUrlPrefix = "type.googleapis.com";
+          }
+          return typeUrlPrefix + "/douyin.PublicAreaBadgeInfo.WebcastDslBadgeList.DslRule";
+        };
+
+        return DslRule;
+      })();
+
+      return WebcastDslBadgeList;
+    })();
+
+    return PublicAreaBadgeInfo;
   })();
 
   douyin.FollowInfo = (function () {
@@ -18441,6 +19955,7 @@ export const douyin = ($root.douyin = (() => {
      * @memberof douyin
      * @interface IPayGrade
      * @property {number|Long|null} [level] PayGrade level
+     * @property {douyin.IImage|null} [newImIconWithLevel] PayGrade newImIconWithLevel
      */
 
     /**
@@ -18464,6 +19979,14 @@ export const douyin = ($root.douyin = (() => {
      * @instance
      */
     PayGrade.prototype.level = $util.Long ? $util.Long.fromBits(0, 0, true) : 0;
+
+    /**
+     * PayGrade newImIconWithLevel.
+     * @member {douyin.IImage|null|undefined} newImIconWithLevel
+     * @memberof douyin.PayGrade
+     * @instance
+     */
+    PayGrade.prototype.newImIconWithLevel = null;
 
     /**
      * Creates a new PayGrade instance using the specified properties.
@@ -18490,6 +20013,14 @@ export const douyin = ($root.douyin = (() => {
       if (!writer) writer = $Writer.create();
       if (message.level != null && Object.hasOwnProperty.call(message, "level"))
         writer.uint32(/* id 6, wireType 0 =*/ 48).uint64(message.level);
+      if (
+        message.newImIconWithLevel != null &&
+        Object.hasOwnProperty.call(message, "newImIconWithLevel")
+      )
+        $root.douyin.Image.encode(
+          message.newImIconWithLevel,
+          writer.uint32(/* id 19, wireType 2 =*/ 154).fork(),
+        ).ldelim();
       return writer;
     };
 
@@ -18526,6 +20057,10 @@ export const douyin = ($root.douyin = (() => {
         switch (tag >>> 3) {
           case 6: {
             message.level = reader.uint64();
+            break;
+          }
+          case 19: {
+            message.newImIconWithLevel = $root.douyin.Image.decode(reader, reader.uint32());
             break;
           }
           default:
@@ -18571,6 +20106,10 @@ export const douyin = ($root.douyin = (() => {
           )
         )
           return "level: integer|Long expected";
+      if (message.newImIconWithLevel != null && message.hasOwnProperty("newImIconWithLevel")) {
+        let error = $root.douyin.Image.verify(message.newImIconWithLevel);
+        if (error) return "newImIconWithLevel." + error;
+      }
       return null;
     };
 
@@ -18594,6 +20133,11 @@ export const douyin = ($root.douyin = (() => {
             object.level.low >>> 0,
             object.level.high >>> 0,
           ).toNumber(true);
+      if (object.newImIconWithLevel != null) {
+        if (typeof object.newImIconWithLevel !== "object")
+          throw TypeError(".douyin.PayGrade.newImIconWithLevel: object expected");
+        message.newImIconWithLevel = $root.douyin.Image.fromObject(object.newImIconWithLevel);
+      }
       return message;
     };
 
@@ -18609,7 +20153,7 @@ export const douyin = ($root.douyin = (() => {
     PayGrade.toObject = function toObject(message, options) {
       if (!options) options = {};
       let object = {};
-      if (options.defaults)
+      if (options.defaults) {
         if ($util.Long) {
           let long = new $util.Long(0, 0, true);
           object.level =
@@ -18619,6 +20163,8 @@ export const douyin = ($root.douyin = (() => {
                 ? long.toNumber()
                 : long;
         } else object.level = options.longs === String ? "0" : 0;
+        object.newImIconWithLevel = null;
+      }
       if (message.level != null && message.hasOwnProperty("level"))
         if (typeof message.level === "number")
           object.level = options.longs === String ? String(message.level) : message.level;
@@ -18631,6 +20177,11 @@ export const douyin = ($root.douyin = (() => {
                     true,
                   )
                 : message.level;
+      if (message.newImIconWithLevel != null && message.hasOwnProperty("newImIconWithLevel"))
+        object.newImIconWithLevel = $root.douyin.Image.toObject(
+          message.newImIconWithLevel,
+          options,
+        );
       return object;
     };
 
@@ -19768,6 +21319,7 @@ export const douyin = ($root.douyin = (() => {
      * Properties of an Image.
      * @memberof douyin
      * @interface IImage
+     * @property {Array.<string>|null} [urlListList] Image urlListList
      * @property {string|null} [uri] Image uri
      * @property {number|Long|null} [height] Image height
      * @property {number|Long|null} [width] Image width
@@ -19789,10 +21341,19 @@ export const douyin = ($root.douyin = (() => {
      * @param {douyin.IImage=} [properties] Properties to set
      */
     function Image(properties) {
+      this.urlListList = [];
       if (properties)
         for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
           if (properties[keys[i]] != null) this[keys[i]] = properties[keys[i]];
     }
+
+    /**
+     * Image urlListList.
+     * @member {Array.<string>} urlListList
+     * @memberof douyin.Image
+     * @instance
+     */
+    Image.prototype.urlListList = $util.emptyArray;
 
     /**
      * Image uri.
@@ -19897,6 +21458,9 @@ export const douyin = ($root.douyin = (() => {
      */
     Image.encode = function encode(message, writer) {
       if (!writer) writer = $Writer.create();
+      if (message.urlListList != null && message.urlListList.length)
+        for (let i = 0; i < message.urlListList.length; ++i)
+          writer.uint32(/* id 1, wireType 2 =*/ 10).string(message.urlListList[i]);
       if (message.uri != null && Object.hasOwnProperty.call(message, "uri"))
         writer.uint32(/* id 2, wireType 2 =*/ 18).string(message.uri);
       if (message.height != null && Object.hasOwnProperty.call(message, "height"))
@@ -19960,6 +21524,11 @@ export const douyin = ($root.douyin = (() => {
       while (reader.pos < end) {
         let tag = reader.uint32();
         switch (tag >>> 3) {
+          case 1: {
+            if (!(message.urlListList && message.urlListList.length)) message.urlListList = [];
+            message.urlListList.push(reader.string());
+            break;
+          }
           case 2: {
             message.uri = reader.string();
             break;
@@ -20033,6 +21602,11 @@ export const douyin = ($root.douyin = (() => {
      */
     Image.verify = function verify(message) {
       if (typeof message !== "object" || message === null) return "object expected";
+      if (message.urlListList != null && message.hasOwnProperty("urlListList")) {
+        if (!Array.isArray(message.urlListList)) return "urlListList: array expected";
+        for (let i = 0; i < message.urlListList.length; ++i)
+          if (!$util.isString(message.urlListList[i])) return "urlListList: string[] expected";
+      }
       if (message.uri != null && message.hasOwnProperty("uri"))
         if (!$util.isString(message.uri)) return "uri: string expected";
       if (message.height != null && message.hasOwnProperty("height"))
@@ -20089,6 +21663,13 @@ export const douyin = ($root.douyin = (() => {
     Image.fromObject = function fromObject(object) {
       if (object instanceof $root.douyin.Image) return object;
       let message = new $root.douyin.Image();
+      if (object.urlListList) {
+        if (!Array.isArray(object.urlListList))
+          throw TypeError(".douyin.Image.urlListList: array expected");
+        message.urlListList = [];
+        for (let i = 0; i < object.urlListList.length; ++i)
+          message.urlListList[i] = String(object.urlListList[i]);
+      }
       if (object.uri != null) message.uri = String(object.uri);
       if (object.height != null)
         if ($util.Long) (message.height = $util.Long.fromValue(object.height)).unsigned = true;
@@ -20142,6 +21723,7 @@ export const douyin = ($root.douyin = (() => {
     Image.toObject = function toObject(message, options) {
       if (!options) options = {};
       let object = {};
+      if (options.arrays || options.defaults) object.urlListList = [];
       if (options.defaults) {
         object.uri = "";
         if ($util.Long) {
@@ -20169,6 +21751,11 @@ export const douyin = ($root.douyin = (() => {
         object.isAnimated = false;
         object.FlexSettingList = null;
         object.TextSettingList = null;
+      }
+      if (message.urlListList && message.urlListList.length) {
+        object.urlListList = [];
+        for (let j = 0; j < message.urlListList.length; ++j)
+          object.urlListList[j] = message.urlListList[j];
       }
       if (message.uri != null && message.hasOwnProperty("uri")) object.uri = message.uri;
       if (message.height != null && message.hasOwnProperty("height"))
@@ -20252,7 +21839,7 @@ export const douyin = ($root.douyin = (() => {
      * Properties of a NinePatchSetting.
      * @memberof douyin
      * @interface INinePatchSetting
-     * @property {Array.<string>|null} [settingListList] NinePatchSetting settingListList
+     * @property {Array.<number|Long>|null} [settingListList] NinePatchSetting settingListList
      */
 
     /**
@@ -20272,7 +21859,7 @@ export const douyin = ($root.douyin = (() => {
 
     /**
      * NinePatchSetting settingListList.
-     * @member {Array.<string>} settingListList
+     * @member {Array.<number|Long>} settingListList
      * @memberof douyin.NinePatchSetting
      * @instance
      */
@@ -20301,9 +21888,12 @@ export const douyin = ($root.douyin = (() => {
      */
     NinePatchSetting.encode = function encode(message, writer) {
       if (!writer) writer = $Writer.create();
-      if (message.settingListList != null && message.settingListList.length)
+      if (message.settingListList != null && message.settingListList.length) {
+        writer.uint32(/* id 1, wireType 2 =*/ 10).fork();
         for (let i = 0; i < message.settingListList.length; ++i)
-          writer.uint32(/* id 1, wireType 2 =*/ 10).string(message.settingListList[i]);
+          writer.uint64(message.settingListList[i]);
+        writer.ldelim();
+      }
       return writer;
     };
 
@@ -20341,7 +21931,10 @@ export const douyin = ($root.douyin = (() => {
           case 1: {
             if (!(message.settingListList && message.settingListList.length))
               message.settingListList = [];
-            message.settingListList.push(reader.string());
+            if ((tag & 7) === 2) {
+              let end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) message.settingListList.push(reader.uint64());
+            } else message.settingListList.push(reader.uint64());
             break;
           }
           default:
@@ -20380,8 +21973,15 @@ export const douyin = ($root.douyin = (() => {
       if (message.settingListList != null && message.hasOwnProperty("settingListList")) {
         if (!Array.isArray(message.settingListList)) return "settingListList: array expected";
         for (let i = 0; i < message.settingListList.length; ++i)
-          if (!$util.isString(message.settingListList[i]))
-            return "settingListList: string[] expected";
+          if (
+            !$util.isInteger(message.settingListList[i]) &&
+            !(
+              message.settingListList[i] &&
+              $util.isInteger(message.settingListList[i].low) &&
+              $util.isInteger(message.settingListList[i].high)
+            )
+          )
+            return "settingListList: integer|Long[] expected";
       }
       return null;
     };
@@ -20402,7 +22002,19 @@ export const douyin = ($root.douyin = (() => {
           throw TypeError(".douyin.NinePatchSetting.settingListList: array expected");
         message.settingListList = [];
         for (let i = 0; i < object.settingListList.length; ++i)
-          message.settingListList[i] = String(object.settingListList[i]);
+          if ($util.Long)
+            (message.settingListList[i] = $util.Long.fromValue(
+              object.settingListList[i],
+            )).unsigned = true;
+          else if (typeof object.settingListList[i] === "string")
+            message.settingListList[i] = parseInt(object.settingListList[i], 10);
+          else if (typeof object.settingListList[i] === "number")
+            message.settingListList[i] = object.settingListList[i];
+          else if (typeof object.settingListList[i] === "object")
+            message.settingListList[i] = new $util.LongBits(
+              object.settingListList[i].low >>> 0,
+              object.settingListList[i].high >>> 0,
+            ).toNumber(true);
       }
       return message;
     };
@@ -20423,7 +22035,21 @@ export const douyin = ($root.douyin = (() => {
       if (message.settingListList && message.settingListList.length) {
         object.settingListList = [];
         for (let j = 0; j < message.settingListList.length; ++j)
-          object.settingListList[j] = message.settingListList[j];
+          if (typeof message.settingListList[j] === "number")
+            object.settingListList[j] =
+              options.longs === String
+                ? String(message.settingListList[j])
+                : message.settingListList[j];
+          else
+            object.settingListList[j] =
+              options.longs === String
+                ? $util.Long.prototype.toString.call(message.settingListList[j])
+                : options.longs === Number
+                  ? new $util.LongBits(
+                      message.settingListList[j].low >>> 0,
+                      message.settingListList[j].high >>> 0,
+                    ).toNumber(true)
+                  : message.settingListList[j];
       }
       return object;
     };

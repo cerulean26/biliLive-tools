@@ -261,11 +261,12 @@ interface BattlePlayer extends PkPlayerProfile {
 /**
  * 把 `user_infos` 摊平成基础选手档案（uid/昵称/头像）。
  *
- * ⚠️ **必须排序**：`user_infos` 是 map，解码后的键顺序取决于 protobufjs 的 map 实现，
+ * ⚠️ **必须排序**：`user_infos` 是 map，键顺序取决于 protobufjs 的 map 实现与解码顺序，
  * 同一场消息重复到达时可能不同 ⇒ 不排序会让同一条消息两次写入产出不同字节序。
  * 也不按 rank/score 排 —— 这两项在 battle 消息里根本不存在（分数在 `LinkMicMethod`）。
  *
- * uid 优先取 `userIdStr`：`user_id` 是 int64，19 位时被 float64 舍入丢低位。
+ * 键在入口处已被 `normalizeInt64MapKeys` 解成十进制 uid（`index.ts`），但 uid 仍以
+ * value 里的 `userIdStr` 为准：`user_id` 是 int64，19 位时被 float64 舍入丢低位。
  *
  * 这里**不**带胜负：`<pkb>` 只写档案，胜负属于收尾（见 {@link collectFinishPlayers}）。
  */

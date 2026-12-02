@@ -33,13 +33,40 @@ interface User {
   AvatarThumb: AvatarThumb;
   BadgeImageList: BadgeImage[];
   Level?: string;
+  /** 实测已下发 level/19；其余字段未下发，保持注释 */
   PayGrade?: {
     level?: string;
+    newImIconWithLevel?: Image;
   };
   FansClub?: {
     data?: {
       level?: string;
     };
+  };
+  /** 头像框装扮，不是弹幕段位徽章 */
+  Border?: {
+    icon?: Image;
+    level?: string;
+    thumbIcon?: Image;
+    dressId?: string;
+  };
+  /** 极罕见下发：607 人样本 1 次 */
+  NewRealTimeIconsList?: Image[];
+  BadgeImageListV2?: Image[];
+  /**
+   * 公域徽章。`badgeInfoMap` 在权威 proto 是 `map<int64, Image>`，本仓库**保持 map**：
+   * protobufjs 会把 int64 键转成 8 字节哈希串（JSON 里是 `"\u001e\0\0..."` 这类乱码），
+   * 消费侧用 `decodeInt64MapKey()`（`DouYinRecorder/src/int64MapKey.ts`）解回十进制。
+   *
+   * - `key`（解码后）：徽章类型 id，与 {@link badgeList} 的元素同源（实测 `badgeList`
+   *   为 `["6","30","12","1"]` 时，解出的键就是这几个数）。
+   * - `value.imageType`：图片类型（实测 1=消费等级、3=房管、7=粉丝团、75=消费段位）。
+   *   它与 `key` **不是**同一套编号，别混用。
+   * - 渲染顺序以 `badgeList` 为准，不要依赖 map 的键顺序。
+   */
+  PublicAreaBadgeInfo?: {
+    badgeInfoMap?: Record<string, Image>;
+    badgeList?: string[];
   };
 }
 
@@ -68,6 +95,8 @@ interface Image {
   urlListList: string[];
   uri: string;
   avgColor: string;
+  FlexSettingList?: { settingListList?: string[] };
+  TextSettingList?: { settingListList?: string[] };
 }
 
 interface Gift {
@@ -289,7 +318,7 @@ export interface BattleUserEntry {
     /**
      * user_id 的字符串形式（未舍入的真实标识）。
      * user_id 会被 float64 舍入，19 位时低位被抹零导致查不到昵称；
-     * 用此字段查询即可命中。normalizeUserInfosKeys 也优先用它作键。
+     * 用此字段查询即可命中。`userInfos` 的 map 键解出的 uid 与它同值。
      */
     userIdStr?: string;
   };
@@ -306,10 +335,19 @@ export interface BattleUserEntry {
   multiPkTeamId?: string;
 }
 
+/**
+ * `user_infos` 是 `map<int64, BattleUserInfo>`：**键是 protobufjs 的哈希串**
+ * （8 字节 latin1，lo 4 字节 + hi 4 字节各小端），消费侧用 `normalizeInt64MapKeys()`
+ * （`DouYinRecorder/src/int64MapKey.ts`）解回十进制 uid。不要为了绕开它改成 `repeated` entry。
+ */
 export interface LinkMicBattleMessage {
   common: Common & { method: "WebcastLinkMicBattleMethod" };
   battleSettings?: BattleSettings;
-  userInfos: Record<string, BattleUserEntry>;
+  /**
+   * 选手档案，键是哈希串（见上）。空 map 不产生该属性 ⇒ 必须当作可选。
+   * 键顺序不可当作渲染顺序（下游按 uid 显式排序）。
+   */
+  userInfos?: Record<string, BattleUserEntry>;
 }
 
 /**
@@ -363,7 +401,8 @@ export interface LinkMicBattleFinishMessage {
    * `userInfos` 都是空的。消费方必须当作可选。
    */
   battleScores?: BattleScore[];
-  userInfos: Record<string, BattleUserEntry>;
+  /** 同 {@link LinkMicBattleMessage.userInfos}：键是哈希串，需归一化后使用 */
+  userInfos?: Record<string, BattleUserEntry>;
 }
 
 /**

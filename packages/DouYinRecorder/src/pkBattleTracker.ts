@@ -1,8 +1,11 @@
 /**
- * PK 场次判定、`user_infos` 键归一化与场次去重追踪器。
+ * PK 场次判定与场次去重追踪器。
  *
  * 这些逻辑原先散在 `index.ts` 的闭包里，无法被测试直接引用；抽成模块后由
  * `tests/pkBattleTracker.test.ts` 直接 import 生产代码做护栏（不手抄实现）。
+ *
+ * ⚠️ `user_infos` 的键归一化（map<int64,…> 的哈希键 → 十进制 uid）在
+ * `int64MapKey.ts`，不在本模块：那是解码细节，与场次判定无关。
  *
  * ⚠️ 本模块**不缓存选手档案**：昵称与头像在录制期由 battle / battleFinish 的
  * `user_infos` 就地写进 `<pkb>` / `<pkf>`，并在 flush 时汇总成 `<pk_users>`；
@@ -43,42 +46,6 @@
 export function buildBattleKey(battleSettings: { battleId?: string } | undefined): string | null {
   const battleId = battleSettings?.battleId;
   return battleId && battleId !== "0" ? `b:${battleId}` : null;
-}
-
-/**
- * 把 `userInfos` 的键从 protobufjs 的 int64 哈希串（乱码）归一化为真实 uid 字符串。
- *
- * 背景：`user_infos` 在 proto 里是 `map<int64, BattleUserInfo>`。protobufjs 解码 int64 类型的
- * map key 时，在 decode 阶段用 `$util.longToHash(key)` 把 Long 键转成 8 字节哈希串当对象键，
- * 该串 JSON 序列化后表现为乱码。`toObject({ longs: String })` 只作用于【值】的长整型字段、
- * 不影响【键】，所以键永远是那串不可读的哈希（实测 `LinkMicBattleFinish.userInfos` 的键为
- * `èP&£\\x0e...` 之类的乱码，而值里的 `user.nickName` 完全正常）。
- *
- * 每个 value 内部本来就带 `user.user_id_str`（未舍入的字符串 uid，19 位也能保真），
- * 用它对键重排即可让数据可读、消除乱码。下游一律只读 `Object.values`，重排键不影响任何逻辑；
- * 反过来若不重排，未来若有人用 `userInfos[uid]` 按 uid 反查会静默失败（键是哈希）。
- *
- * 无 uid（罕见）或 uid 碰撞时保留原哈希键，避免丢数据。
- */
-export function normalizeUserInfosKeys<
-  T extends { user?: { userId?: string; userIdStr?: string; nickName?: string } },
->(userInfos: Record<string, T>): Record<string, T>;
-export function normalizeUserInfosKeys(userInfos: undefined): undefined;
-export function normalizeUserInfosKeys<
-  T extends { user?: { userId?: string; userIdStr?: string; nickName?: string } },
->(userInfos: Record<string, T> | undefined): Record<string, T> | undefined {
-  if (!userInfos) return userInfos;
-  // 用**无原型对象**聚合：新键来自 `user.userIdStr`（服务端可控的字符串）。
-  // 若它是 `__proto__`，在普通对象字面量上 `out["__proto__"] = info` 会触发原型 setter
-  // —— 不会污染 `Object.prototype`，但该键**不会成为自有属性**，导致这条记录被静默丢弃。
-  // `Object.create(null)` 让所有键都走普通属性赋值；下游只读 `Object.values`，不受影响。
-  const out: Record<string, T> = Object.create(null);
-  for (const [hashKey, info] of Object.entries(userInfos)) {
-    const uid = info?.user?.userIdStr || info?.user?.userId;
-    const key = uid && !Object.prototype.hasOwnProperty.call(out, uid) ? uid : hashKey;
-    out[key] = info;
-  }
-  return out;
 }
 
 /**

@@ -494,11 +494,55 @@ message User {
   FollowInfo FollowInfo = 22;
   PayGrade PayGrade = 23;
   FansClub FansClub = 24;
-//  Border Border = 25;
+  Border Border = 25;
   string SpecialId = 26;
   Image AvatarBorder = 27;
-  Image Medal = 28;
-  repeated Image RealTimeIconsList = 29;
+  // 以下三个字段由 2026-12-02 真实直播间（花花果果⁵²⁹⁹，825 个 user）取证确认下发。
+  // NewRealTimeIconsList 极罕见：607 人样本出现 1 次（40×32 蓝色 X 形图标），825 人样本 0 次。
+  repeated Image NewRealTimeIconsList = 30;
+  // BadgeImageListV2 = BadgeImageList + 额外 imageType=51 的 XMP/灰色粉丝团图（607 人样本 185 相同、70 不同）。
+  repeated Image BadgeImageListV2 = 61;
+  // 公域徽章：弹幕行第二个金框圆形图标即 badge_info_map 里 imageType=75 的
+  // league_identity/tier_user_pack_badge_v1..v4.webp（21~23 × 16）。badge_list 含 30 即带段位图。
+  PublicAreaBadgeInfo PublicAreaBadgeInfo = 78;
+}
+
+// 头像框装扮（权威 proto Webcast.Data.Border）。
+// icon/thumb_icon 是同一头像框的两种尺寸，dress_id 指向装扮体系，不是弹幕段位徽章。
+message Border {
+  Image icon = 1;
+  uint64 level = 2;
+  Image thumb_icon = 3;
+  string dress_id = 4;
+}
+
+// 公域徽章（权威 proto Webcast.Data.PublicAreaBadgeInfo）。
+//
+// ⚠️ `badge_info_map` 保持 `map<int64, Image>` 声明：protobufjs 解码时用
+// `$util.longToHash()` 把 int64 键转成 8 字节哈希串当 JS 对象键（JSON 里表现为
+// 乱码 `"\u001e\0\0\0\0\0\0\0"`，0x1e = 30；`toObject({longs:String})` 只作用于
+// 【值】，不影响【键】）。消费侧用 `decodeInt64MapKey()`
+// （`DouYinRecorder/src/int64MapKey.ts`）把键解回十进制，**不要**为了绕开它改成
+// `repeated` entry —— wire 字节等价，但会让消费方全部改写成数组。
+// 真实样本已验：键解出 `6/30/12/1`，与 `badge_list` 元素完全对齐。
+//
+// 渲染顺序一律以 `badge_list` 为准，不要依赖 map 的键顺序。
+message PublicAreaBadgeInfo {
+  map<int64, Image> badge_info_map = 1;
+  repeated uint64 badge_list = 2;
+  repeated WebcastDslBadgeList webcast_dsl_badge_list = 3;
+
+  message WebcastDslBadgeList {
+    repeated uint64 badge_list = 1;
+    DslRule target_dsl_rule = 2;
+    DslRule filter_dsl_rule = 3;
+
+    message DslRule {
+      repeated uint64 app_id = 1;
+      repeated uint64 version_code = 2;
+      map<string, string> ab_params = 3;
+    }
+  }
 }
 
 message FollowInfo {
@@ -512,12 +556,16 @@ message FollowInfo {
   bool invalid_follow_status = 8;
 }
 
-// 用户等级（荣誉等级）。弹幕/礼物/上船 XML 里的 @level 取自本消息的 `level`(6)；
+// 用户消费等级。弹幕/礼物/上船 XML 里的 @level 取自本消息的 `level`(6)；
 // 原实现读 `User.Level`(6) 会拿到错误值（实测值域仅 0/1），故改用这里。
 //
-// ⚠️ 只声明确有消费方的字段：唯一消费点是 DouYinRecorder 的 4 处 `msg.user.PayGrade?.level`，
-// 其余字段一律注释（未声明的字段解码时会自动跳过，不影响 level 的解析）。
-// 取消注释前**必须先取真实样本核对字段号与 wiretype** —— 猜错 wiretype 会让解码抛 RangeError。
+// `new_im_icon_with_level`(19) 已由真实 RoomRankMessage wire 样本确认：
+// 现有 12 条样本的 36 个用户均携带 19:2，Image.uri 指向 new_user_grade_level_v1_*.png。
+// 取证结论（2026-12-02，打开全字段后真实直播间采样）：服务器实际只下发 level(6)、
+// new_im_icon_with_level(19)；其余字段实测未下发（含 total_diamond_count、icon、
+// grade_icon_list、buff_info、recent_consume_badge 等），保持注释。
+// 未声明字段解码时会自动跳过，不影响上述字段解析。
+// ⚠️ 取消注释前必须先取真实样本核对字段号与 wiretype —— 猜错 wiretype 会让解码抛 RangeError。
 message PayGrade {
   // uint64 total_diamond_count = 1;
   // Image diamond_icon = 2;
@@ -537,7 +585,7 @@ message PayGrade {
   // Image im_icon = 16;
   // Image im_icon_with_level = 17;
   // Image live_icon = 18;
-  // Image new_im_icon_with_level = 19;
+  Image new_im_icon_with_level = 19;
   // Image new_live_icon = 20;
   // uint64 upgrade_need_consume = 21;
   // string next_privileges = 22;
@@ -546,6 +594,7 @@ message PayGrade {
   // uint64 score = 25;
   // GradeBuffInfo buff_info = 26;
   // bool grade_describe_shining = 27;
+  // Image recent_consume_badge = 29;
   // string grade_banner = 1001;
   // Image profile_dialog_bg = 1002;
   // Image profile_dialog_bg_back = 1003;
@@ -558,8 +607,13 @@ message PayGrade {
   // }
 }
 
-// GradeBuffInfo 仅被上面已注释的 `buff_info` 引用，故一并注释，避免留一个无引用的空消息。
-// message GradeBuffInfo {}
+// message GradeBuffInfo {
+//   uint64 buff_level = 1;
+//   int32 status = 2;
+//   uint64 end_time = 3;
+//   map<int64, int64> stats_info = 4;
+//   Image buff_badge = 5;
+// }
 
 message FansClub {
   FansClubData data = 1;
@@ -585,7 +639,7 @@ message FansClub {
 }
 
 message Image {
-  // repeated string urlListList = 1;
+  repeated string urlListList = 1;
   string uri = 2;
   uint64 height = 3;
   uint64 width = 4;
@@ -599,7 +653,7 @@ message Image {
 }
 
 message NinePatchSetting {
-  repeated string settingListList = 1;
+  repeated uint64 settingListList = 1;
 }
 
 message ImageContent {
@@ -788,6 +842,8 @@ message LinkMicMethod {
 message LinkMicBattle {
   Common common = 1;
   BattleSettings battle_settings = 2;
+  // ⚠️ 键是 protobufjs 的 int64 哈希串（见 badge_info_map 处的说明），消费侧靠
+  // `normalizeInt64MapKeys()`（`DouYinRecorder/src/int64MapKey.ts`）解回十进制 uid。
   map<int64, BattleUserInfo> user_infos = 6;
 }
 
@@ -818,6 +874,7 @@ message LinkMicBattleFinish {
   // 提前结束时的胜负标记。实测 44 条 finish 从未下发；胜负改由 user_infos 里
   // 逐人的 pk_result 承载，且非正常结束时下游不展示胜负。
   bool cut_short_win = 11;
+  // 同 LinkMicBattle.user_infos：map 键是哈希串，理由与解码方式见彼处。
   map<int64, BattleUserInfo> user_infos = 12;
   // 终局分数，每人一条。这是「结算那一刻」的值，正常应当等于该场最后一条
   // linkMic 快照 —— 但实测量者不总是同一时刻，故以本字段为准，快照只作趋势。
@@ -858,7 +915,7 @@ message BattleUserInfo {
     // 其它）的分布尚未实测，XSL 侧需沿用礼物头像的三分支兜底。
     Image avatar_thumb = 3;
     // 未舍入的真实标识：user_id 是 uint64，19 位时经 float64 会丢精度，
-    // 查询与作键都应优先用这个（normalizeUserInfosKeys 即如此）。
+    // 查询/去重都应优先用这个（user_infos 的 map 键解出的 uid 与它同值）。
     string user_id_str = 5;
   }
 }

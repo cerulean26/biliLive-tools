@@ -1,9 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  buildBattleKey,
-  createPkChannelTracker,
-  normalizeUserInfosKeys,
-} from "../src/pkBattleTracker";
+import { buildBattleKey, createPkChannelTracker } from "../src/pkBattleTracker";
 
 describe("buildBattleKey", () => {
   it("用 battleId 作键；取不到时返回 null（交由调用方放行，不去重）", () => {
@@ -71,41 +67,5 @@ describe("createPkChannelTracker", () => {
     // 若仍保留「淘汰最旧」策略，第 0 场会被当成新场次放行，写出重复的 <pkb>/<pkf>
     expect(tracker.acceptBattle("b:0")).toBe(false);
     expect(tracker.size).toBe(2001);
-  });
-});
-
-describe("normalizeUserInfosKeys", () => {
-  const info = (uid: string, nick: string) => ({
-    user: { userIdStr: uid, nickName: nick },
-  });
-
-  it("把 int64 哈希键重排成 userIdStr，之后可按 uid 反查", () => {
-    const out = normalizeUserInfosKeys({
-      "èP&£": info("111", "甲"),
-      "\u0001\u0002": info("222", "乙"),
-    });
-    expect(Object.keys(out)).toEqual(["111", "222"]);
-    expect(out["111"].user.nickName).toBe("甲");
-  });
-
-  it("userIdStr 缺失时回退 userId", () => {
-    const out = normalizeUserInfosKeys({ hash: { user: { userId: "333", nickName: "丙" } } });
-    expect(Object.keys(out)).toEqual(["333"]);
-  });
-
-  it("uid 为 __proto__ 时记录不丢（无原型对象）", () => {
-    const out = normalizeUserInfosKeys({ hash: info("__proto__", "丁") });
-    expect(Object.prototype.hasOwnProperty.call(out, "__proto__")).toBe(true);
-    expect(Object.values(out)).toHaveLength(1);
-  });
-
-  it("uid 碰撞时保留原哈希键，不丢数据", () => {
-    const out = normalizeUserInfosKeys({ h1: info("111", "甲"), h2: info("111", "乙") });
-    expect(Object.values(out)).toHaveLength(2);
-    expect(Object.keys(out)).toContain("h2");
-  });
-
-  it("undefined 输入输出 undefined", () => {
-    expect(normalizeUserInfosKeys(undefined)).toBeUndefined();
   });
 });

@@ -64,9 +64,9 @@ function userInfoEntry(uid: bigint, nick: string, extra: number[] = []): number[
 /**
  * 取 user_infos 里的唯一一条。
  *
- * ⚠️ 不能用 uid 当键：`map<int64,…>` 的键会被 protobufjs 解码成原始 varint 字节
- * 拼成的乱码串（正是 `normalizeUserInfosKeys` 要修复的那个问题），这里只验证
- * 字段搬运，按 values 取即可。
+ * ⚠️ 不能用 uid 当键：`map<int64,…>` 的键会被 protobufjs 解码成 8 字节哈希串
+ * （正是 `normalizeInt64MapKeys` 要还原的那个问题），这里只验证字段搬运，
+ * 按 values 取即可。
  */
 function onlyEntry<T>(userInfos: Record<string, T> | undefined): T | undefined {
   return userInfos ? Object.values(userInfos)[0] : undefined;
