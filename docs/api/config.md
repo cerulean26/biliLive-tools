@@ -340,6 +340,7 @@
     rawLogRoom: false, // 抖音原始报文转储: 在线人数
     rawLogRank: false, // 抖音原始报文转储: 贡献榜
     rawLogGift: false, // 抖音原始报文转储: 礼物
+    rawLogChat: false, // 抖音原始报文转储: 弹幕（普通弹幕与两种飘屏）
     qualityRetry: 0, // 画质降级重试次数
     videoFormat: "auto", // 视频格式: auto|flv|ts|mp4
     recorderType: "bililive", // 录制器类型

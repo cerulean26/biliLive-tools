@@ -1,17 +1,17 @@
 /**
- * 抖音原始报文转储（jsonl）：四路开关解析、通用写入器、各路人造入口。
+ * 抖音原始报文转储（jsonl）：五路开关解析、通用写入器、各路人造入口。
  *
  * 为什么独立成文件（2026-11-02 拆分自 index.ts）：
  * - 全部是纯函数 / 工厂，不依赖录制会话的闭包状态（client / downloader / this）；
  * - 上游 index.ts 中逐名 grep 这些符号均为 0 次，搬出去不产生同步冲突；
- * - 6 个测试文件只覆盖本域，独立后可单独演进。
+ * - 多个测试文件只覆盖本域，独立后可单独演进。
  *
  * index.ts 仍 re-export 本文件的全部导出，包的公共 API 不变。
  */
 import fs from "node:fs";
 
 /**
- * 四路原始报文转储的开关环境变量。**只有值严格等于 `"1"` 才算开启**
+ * 五路原始报文转储的开关环境变量。**只有值严格等于 `"1"` 才算开启**
  * （`0` / 空串 / 未设置都算关闭），与 `createJsonlRawLogger` 的 enabled 语义一致。
  *
  * 集中在这里的原因：开关名同时被「写入器默认值」与「全关时的汇总日志」使用，
@@ -22,6 +22,7 @@ const RAW_LOG_ENV_KEYS = {
   room: "BILILIVE_TOOLS_ROOM_RAW_LOG",
   rank: "BILILIVE_TOOLS_RANK_RAW_LOG",
   gift: "BILILIVE_TOOLS_GIFT_RAW_LOG",
+  chat: "BILILIVE_TOOLS_CHAT_RAW_LOG",
 } as const;
 
 export type RawLogKind = keyof typeof RAW_LOG_ENV_KEYS;
@@ -55,7 +56,7 @@ export function isRawLogEnabled(kind: RawLogKind, env: NodeJS.ProcessEnv = proce
 }
 
 /**
- * 四路**全部关闭**时返回要打印的一行提示，否则返回 `null`。
+ * 五路**全部关闭**时返回要打印的一行提示，否则返回 `null`。
  *
  * 只负责「文案」，**何时该打**由 `shouldReportDisabledRawLogs` 决定 —— 默认全关是常态，
  * 每场都提示只是噪音；只有「设了变量却没生效」才需要解释。
@@ -67,13 +68,13 @@ export function describeDisabledRawLogs(switches: Record<RawLogKind, boolean>): 
   const names = Object.values(RAW_LOG_ENV_KEYS)
     .map((key) => key.replace("BILILIVE_TOOLS_", "").replace("_RAW_LOG", ""))
     .join(",");
-  return `[rawLog] 四路原始报文转储均未启用（设置页「调试」四项均关，BILILIVE_TOOLS_{${names}}_RAW_LOG 亦非 "1"）`;
+  return `[rawLog] 五路原始报文转储均未启用（设置页「调试」五项均关，BILILIVE_TOOLS_{${names}}_RAW_LOG 亦非 "1"）`;
 }
 
 /**
  * 是否需要打出上面那条提示。
  *
- * 四路全关是**默认状态**：每场录制都提示的话，对 99% 的用户只是噪音（实测本机 42 天
+ * 五路全关是**默认状态**：每场录制都提示的话，对 99% 的用户只是噪音（实测本机 42 天
  * 212 次录制启动 ≈ 5 条/天）。真正需要解释的是「设了环境变量却没生效」——那时用户会
  * 困惑为什么没有产物。因此只有「全关 **且** 至少一个转储变量出现在环境里」才提示。
  *
@@ -89,14 +90,14 @@ export function shouldReportDisabledRawLogs(
 }
 
 /**
- * 合成四路转储的最终开关：**设置页开关与环境变量取或**。
+ * 合成五路转储的最终开关：**设置页开关与环境变量取或**。
  *
  * - 设置页（`config.recorder.rawLog*`，全局、不按房间）是可发现、可达的主入口 ——
  *   打包版从图形界面启动时拿不到 shell 环境变量，只靠 env 等于没有入口；
  * - 环境变量只增不减：`"1"` 能强制打开（临时取证时不必进设置页），但**不能**关掉已打开的开关。
  *   需求上不存在「export 一个变量就是为了关掉它」，取或也避免了 `"0"` / 未设 / 其它值的歧义。
  *
- * @param config 录制器上携带的四个开关值；老配置或非抖音平台可能全为 `undefined`
+ * @param config 录制器上携带的五个开关值；老配置或非抖音平台可能全为 `undefined`
  * @param env 便于测试注入，默认真实 `process.env`
  */
 export function resolveRawLogSwitches(
@@ -108,13 +109,14 @@ export function resolveRawLogSwitches(
     room: config.room === true || isRawLogEnabled("room", env),
     rank: config.rank === true || isRawLogEnabled("rank", env),
     gift: config.gift === true || isRawLogEnabled("gift", env),
+    chat: config.chat === true || isRawLogEnabled("chat", env),
   };
 }
 
 /**
  * 通用「原始报文 jsonl 转储」写入器（内部工厂）。
  *
- * 四个转储入口（pk / room / rank / gift）**共用这一份实现**；各自的包装函数只负责固定
+ * 五个转储入口（pk / room / rank / gift / chat）**共用这一份实现**；各自的包装函数只负责固定
  * 环境变量名、文件名后缀与日志标签 —— 避免「改一处漏一处」：
  * - 按输出文件隔离：目标路径变化才重新覆盖建文件
  * - 首条消息才创建文件、覆盖写（同一场录制重跑不保留旧数据）
@@ -283,6 +285,27 @@ export function createGiftRawLogger(
   report?: RawLogReporter,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
   return createJsonlRawLogger("gift", "giftRawLog", enabled, report);
+}
+
+/**
+ * 弹幕原始消息转储（调试用）。
+ *
+ * 普通弹幕（`chat`）、特权飘屏（`privilegeScreenChat`）与全屏飘屏（`screenChat`）
+ * 共用一条 JSONL，靠每行的 `tag` 区分。这样排查消费等级 / 粉丝团等级等用户字段时，
+ * 不需要分别开三个开关，也不会把三类消息拆成难以对照的文件。
+ *
+ * 命名：`${视频文件名}_chat_raw.jsonl`，一行一条，便于 grep / jq。
+ * 其余行为（按输出文件隔离、首条消息才创建、覆盖写、失败只告警）与 `createPkRawLogger` 一致。
+ *
+ * @param enabled 是否启用。默认读环境变量 `BILILIVE_TOOLS_CHAT_RAW_LOG`（值为 `"1"` 时开启）——
+ *   **默认关闭**：弹幕消息密集，单行包含完整 user 对象，长期开启会快速占用磁盘空间。
+ *   关闭时返回空操作（连文件都不创建）。
+ */
+export function createChatRawLogger(
+  enabled: boolean = isRawLogEnabled("chat"),
+  report?: RawLogReporter,
+): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
+  return createJsonlRawLogger("chat", "chatRawLog", enabled, report);
 }
 
 /**

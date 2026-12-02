@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 
 import {
+  createChatRawLogger,
   createGiftRawLogger,
   createPkRawLogger,
   createRankRawLogger,
@@ -19,7 +20,7 @@ import {
 } from "../src/index";
 
 /**
- * 四路原始报文转储「开关读取」与「全关提示」的护栏 —— 测试 `src/index.ts` 的真实实现。
+ * 五路原始报文转储「开关读取」与「全关提示」的护栏 —— 测试 `src/index.ts` 的真实实现。
  *
  * 这两件事原先藏在 `createXxxRawLogger` 的默认参数与 `checkLiveStatusAndRecord` 内部，
  * 无法断言。抽成纯函数后：
@@ -27,15 +28,16 @@ import {
  * - `describeDisabledRawLogs`：固定「全关才提示 / 只开一路不提示」
  */
 
-const ALL_KINDS: RawLogKind[] = ["pk", "room", "rank", "gift"];
+const ALL_KINDS: RawLogKind[] = ["pk", "room", "rank", "gift", "chat"];
 
-/** 四路全关的基线，便于逐路翻转 */
+/** 五路全关的基线，便于逐路翻转 */
 function switches(overrides: Partial<Record<RawLogKind, boolean>> = {}) {
   return {
     pk: false,
     room: false,
     rank: false,
     gift: false,
+    chat: false,
     ...overrides,
   } as Record<RawLogKind, boolean>;
 }
@@ -46,6 +48,7 @@ describe("isRawLogEnabled:: 开关与变量名的对应", () => {
     room: "BILILIVE_TOOLS_ROOM_RAW_LOG",
     rank: "BILILIVE_TOOLS_RANK_RAW_LOG",
     gift: "BILILIVE_TOOLS_GIFT_RAW_LOG",
+    chat: "BILILIVE_TOOLS_CHAT_RAW_LOG",
   };
 
   for (const kind of ALL_KINDS) {
@@ -72,14 +75,14 @@ describe("isRawLogEnabled:: 取值口径", () => {
 });
 
 describe("describeDisabledRawLogs:: 提示时机", () => {
-  it("四路全关时返回提示，且点名四个变量", () => {
+  it("五路全关时返回提示，且点名五个变量", () => {
     const hint = describeDisabledRawLogs(switches());
 
     expect(hint).not.toBeNull();
     expect(hint).toContain("[rawLog]");
     expect(hint).toContain("均未启用");
     // 名字由 RAW_LOG_ENV_KEYS 推导：新增/改名一路后这里会跟着变（期望值随之更新）
-    expect(hint).toContain("BILILIVE_TOOLS_{PK,ROOM,RANK,GIFT}_RAW_LOG");
+    expect(hint).toContain("BILILIVE_TOOLS_{PK,ROOM,RANK,GIFT,CHAT}_RAW_LOG");
   });
 
   it("只要有一路开启就不提示（该路由写入器自己打「已启用」）", () => {
@@ -87,13 +90,15 @@ describe("describeDisabledRawLogs:: 提示时机", () => {
       expect(describeDisabledRawLogs(switches({ [kind]: true }))).toBeNull();
     }
     expect(
-      describeDisabledRawLogs(switches({ pk: true, room: true, rank: true, gift: true })),
+      describeDisabledRawLogs(
+        switches({ pk: true, room: true, rank: true, gift: true, chat: true }),
+      ),
     ).toBeNull();
   });
 });
 
 /**
- * 默认状态（四路全关、且没设任何变量）每场录制都会走到这里；若无条件提示，
+ * 默认状态（五路全关、且没设任何变量）每场录制都会走到这里；若无条件提示，
  * 对绝大多数用户只是噪音。只有「设了变量却没生效」才值得解释。
  */
 describe("shouldReportDisabledRawLogs:: 提示时机", () => {
@@ -107,6 +112,9 @@ describe("shouldReportDisabledRawLogs:: 提示时机", () => {
     expect(shouldReportDisabledRawLogs(switches(), { BILILIVE_TOOLS_PK_RAW_LOG: "0" })).toBe(true);
     expect(shouldReportDisabledRawLogs(switches(), { BILILIVE_TOOLS_ROOM_RAW_LOG: "" })).toBe(true);
     expect(shouldReportDisabledRawLogs(switches(), { BILILIVE_TOOLS_GIFT_RAW_LOG: "true" })).toBe(
+      true,
+    );
+    expect(shouldReportDisabledRawLogs(switches(), { BILILIVE_TOOLS_CHAT_RAW_LOG: "0" })).toBe(
       true,
     );
   });
@@ -130,12 +138,21 @@ describe("resolveRawLogSwitches:: 设置页开关与环境变量取或", () => {
     expect(out.room).toBe(false);
     expect(out.rank).toBe(false);
     expect(out.gift).toBe(false);
+    expect(out.chat).toBe(false);
   });
 
   it("环境变量仍可强制开启（兼容命令行取证的既有用法）", () => {
     const out = resolveRawLogSwitches({}, { BILILIVE_TOOLS_GIFT_RAW_LOG: "1" });
 
     expect(out.gift).toBe(true);
+    expect(out.pk).toBe(false);
+    expect(out.chat).toBe(false);
+  });
+
+  it("弹幕环境变量可单独开启聊天转储", () => {
+    const out = resolveRawLogSwitches({}, { BILILIVE_TOOLS_CHAT_RAW_LOG: "1" });
+
+    expect(out.chat).toBe(true);
     expect(out.pk).toBe(false);
   });
 
@@ -151,18 +168,20 @@ describe("resolveRawLogSwitches:: 设置页开关与环境变量取或", () => {
     expect(out.room).toBe(true);
   });
 
-  it("都不设置时四路全关（含老配置 undefined 的情况）", () => {
+  it("都不设置时五路全关（含老配置 undefined 的情况）", () => {
     expect(resolveRawLogSwitches({}, noEnv)).toEqual({
       pk: false,
       room: false,
       rank: false,
       gift: false,
+      chat: false,
     });
     expect(resolveRawLogSwitches({ pk: undefined, room: undefined }, noEnv)).toEqual({
       pk: false,
       room: false,
       rank: false,
       gift: false,
+      chat: false,
     });
   });
 });
@@ -185,16 +204,36 @@ describe("checkLiveStatusAndRecord 的接线", () => {
     expect(src).not.toContain("console.log(disabledRawLogHint)");
   });
 
-  it("四个包装都把回执通道透传下去", () => {
+  it("五个包装都把回执通道透传下去", () => {
     for (const create of [
       createPkRawLogger,
       createRoomRawLogger,
       createRankRawLogger,
       createGiftRawLogger,
+      createChatRawLogger,
     ]) {
       const lines: string[] = [];
       create(true, (text) => lines.push(text));
       expect(lines.some((line) => line.includes("转储已启用"))).toBe(true);
+    }
+  });
+
+  it("三类弹幕消息都在 XML 门控之前进入原始转储", () => {
+    const chatSection = src.slice(src.indexOf('client.on("chat"'), src.indexOf('client.on("gift"'));
+
+    for (const event of ["chat", "privilegeScreenChat", "screenChat"] as const) {
+      const callbackStart = chatSection.indexOf(`client.on("${event}"`);
+      const appendAt = chatSection.indexOf(
+        `void appendChatRawLog(downloader.videoFilePath, "${event}", msg);`,
+      );
+      const controllerAt = chatSection.indexOf(
+        "const extraDataController = downloader.getExtraDataController();",
+        callbackStart,
+      );
+
+      expect(callbackStart).toBeGreaterThanOrEqual(0);
+      expect(appendAt).toBeGreaterThan(callbackStart);
+      expect(controllerAt).toBeGreaterThan(appendAt);
     }
   });
 });

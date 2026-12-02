@@ -723,10 +723,26 @@
           <div class="disabled-hint">
             以下转储用于排查问题，产物写在视频同目录，<b>不会被自动清理</b>，排查完请手动删除。环境变量
             BILILIVE_TOOLS_*_RAW_LOG=1 仍可强制开启（设置页与变量取或）。<br />
-            四项都依赖弹幕通道，关闭「弹幕录制」后收不到任何消息，故一并置灰。<br />
-            四项均为<b>全局开关</b>，开启后对所有直播间的录制都生效。原始报文不设体积上限，
+            五项都依赖弹幕通道，关闭「弹幕录制」后收不到任何消息，故一并置灰。<br />
+            五项均为<b>全局开关</b>，开启后对所有直播间的录制都生效。原始报文不设体积上限，
             会持续写入直到录制结束，请留意磁盘空间。
           </div>
+          <n-form-item
+            :class="{
+              'form-item-disabled': config.recorder.disableProvideCommentsWhenRecording,
+            }"
+          >
+            <template #label>
+              <Tip
+                text="弹幕原始报文"
+                tip="把普通弹幕、特权飘屏和全屏飘屏原始消息按行写入「视频名_chat_raw.jsonl」"
+              ></Tip>
+            </template>
+            <n-switch
+              v-model:value="config.recorder.rawLogChat"
+              :disabled="config.recorder.disableProvideCommentsWhenRecording"
+            />
+          </n-form-item>
           <n-form-item
             :class="{
               'form-item-disabled': config.recorder.disableProvideCommentsWhenRecording,

@@ -54,12 +54,13 @@ export const recorderNoGlobalFollowFields: Array<
     | "onlyAudio"
     | "handleTime"
     | "weight"
-    // 四路原始报文转储是**纯全局**开关（`RecorderConfig.getValue` 直接读全局配置），
+    // 五路原始报文转储是**纯全局**开关（`RecorderConfig.getValue` 直接读全局配置），
     // 不进入「可按房间跟随全局」的列表 —— 否则 addModal 的 globalFieldsObj 会被迫补键。
     | "rawLogPk"
     | "rawLogRoom"
     | "rawLogRank"
     | "rawLogGift"
+    | "rawLogChat"
   >
 > = [
   "quality",
@@ -490,6 +491,8 @@ export interface GlobalRecorder {
   rawLogRank?: boolean;
   /** 抖音原始报文转储：礼物消息（全局开关，写 `_gift_raw.jsonl`） */
   rawLogGift?: boolean;
+  /** 抖音原始报文转储：弹幕消息（全局开关，写 `_chat_raw.jsonl`） */
+  rawLogChat?: boolean;
   /** 下播延迟检查 */
   recordRetryImmediately: boolean;
   /** 画质 */
@@ -655,6 +658,8 @@ export interface Recorder {
   rawLogRank?: boolean;
   /** 抖音原始报文转储：礼物消息（全局开关，写 `_gift_raw.jsonl`） */
   rawLogGift?: boolean;
+  /** 抖音原始报文转储：弹幕消息（全局开关，写 `_chat_raw.jsonl`） */
+  rawLogChat?: boolean;
   /** 平台请求接口 */
   api:
     | HuyaRecorderConfig["api"]

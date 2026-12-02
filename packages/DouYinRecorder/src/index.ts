@@ -22,6 +22,7 @@ import type {
 import { getInfo, getStream } from "./stream.js";
 import { singleton } from "./utils.js";
 import {
+  createChatRawLogger,
   createGiftRawLogger,
   createPkRawLogger,
   createRankRawLogger,
@@ -427,13 +428,14 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   const pkBattleTracker = createPkChannelTracker();
   const pkFinishTracker = createPkChannelTracker();
 
-  // 四路转储的开关只读一次，同时用于「写入器」与「全关汇总日志」：分两处各读一次，
+  // 五路转储的开关只读一次，同时用于「写入器」与「全关汇总日志」：分两处各读一次，
   // 会出现「日志说没开、实际却在写文件」这种自相矛盾的排查现场。
   const rawLogSwitches = resolveRawLogSwitches({
     pk: this.rawLogPk,
     room: this.rawLogRoom,
     rank: this.rawLogRank,
     gift: this.rawLogGift,
+    chat: this.rawLogChat,
   });
   // 转储回执统一走 DebugLog → RecorderDebugLog → main.log：打包版没有控制台，
   // 只写 console 的话「开关开没开、写到哪」在用户机器上完全不可见。
@@ -454,6 +456,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   const appendRankRawLog = createRankRawLogger(rawLogSwitches.rank, reportRawLog);
   // 礼物原始消息转储（临时调试，与 PK 转储独立）：确认 gift.image 下发了哪些字段。
   const appendGiftRawLog = createGiftRawLogger(rawLogSwitches.gift, reportRawLog);
+  // 弹幕原始消息转储：普通弹幕与两种飘屏共用一条 JSONL，靠 tag 区分。
+  const appendChatRawLog = createChatRawLogger(rawLogSwitches.chat, reportRawLog);
 
   client.on("linkMicBattle", (msg) => {
     // user_infos 是 map<int64,...>，protobufjs 把 int64 键转成不可读哈希串；
@@ -526,6 +530,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   });
 
   client.on("chat", (msg) => {
+    void appendChatRawLog(downloader.videoFilePath, "chat", msg);
     const extraDataController = downloader.getExtraDataController();
     if (!extraDataController) return;
     let timestamp: number = Date.now();
@@ -551,6 +556,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     extraDataController.addMessage(comment);
   });
   client.on("privilegeScreenChat", (msg) => {
+    void appendChatRawLog(downloader.videoFilePath, "privilegeScreenChat", msg);
     const extraDataController = downloader.getExtraDataController();
     if (!extraDataController) return;
     const comment: Comment = {
@@ -572,6 +578,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     extraDataController.addMessage(comment);
   });
   client.on("screenChat", (msg) => {
+    void appendChatRawLog(downloader.videoFilePath, "screenChat", msg);
     const extraDataController = downloader.getExtraDataController();
     if (!extraDataController) return;
     const comment: Comment = {

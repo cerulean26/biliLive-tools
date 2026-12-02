@@ -391,6 +391,7 @@ export const APP_DEFAULT_CONFIG: AppConfig = {
     rawLogRoom: false,
     rawLogRank: false,
     rawLogGift: false,
+    rawLogChat: false,
     qualityRetry: 0,
     videoFormat: "auto",
     recorderType: "bililive",
@@ -928,5 +929,6 @@ export const defaultRecordConfig: Omit<Recorder, "id"> = {
   rawLogRoom: false,
   rawLogRank: false,
   rawLogGift: false,
+  rawLogChat: false,
   api: "web",
 };

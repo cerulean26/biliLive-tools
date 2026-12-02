@@ -116,6 +116,7 @@ export interface RecorderCreateOpts<E extends AnyObject = UnknownObject> {
   rawLogRoom?: boolean;
   rawLogRank?: boolean;
   rawLogGift?: boolean;
+  rawLogChat?: boolean;
 }
 
 export type SerializedRecorder<E extends AnyObject> = PickRequired<RecorderCreateOpts<E>, "id"> &
