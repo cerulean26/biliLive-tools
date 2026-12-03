@@ -571,6 +571,31 @@
               title="登录后退出即可获取cookie"
               >登录</n-button
             >
+            <n-button
+              v-if="!isWeb"
+              style="margin-left: 10px"
+              :loading="douyinCheckLoading"
+              :disabled="!config.recorder.douyin.cookie"
+              title="向抖音确认这个 Cookie 现在是否仍然有效（需要联网）"
+              @click="douyinCheck"
+              >检测</n-button
+            >
+            <template #feedback v-if="douyinCookieHint || douyinCheckHint">
+              <span
+                v-if="douyinCookieHint"
+                class="cookie-expiry"
+                :class="`is-${douyinCookieHint.type}`"
+              >
+                {{ douyinCookieHint.text }}
+              </span>
+              <span
+                v-if="douyinCheckHint"
+                class="cookie-expiry cookie-check"
+                :class="`is-${douyinCheckHint.type}`"
+              >
+                {{ douyinCheckHint.text }}
+              </span>
+            </template>
           </n-form-item>
           <n-form-item>
             <template #label>
@@ -1018,7 +1043,12 @@ import {
   tiktokQualityOptions,
 } from "@renderer/enums/recorder";
 
+import dayjs from "dayjs";
+
+import { parseDouyinCookieExpiry } from "@biliLive-tools/shared/utils/douyinCookie.js";
+
 import type { AppConfig } from "@biliLive-tools/types";
+import type { DouyinCookieProbe } from "@biliLive-tools/shared/utils/douyinCookieCheck.js";
 
 const config = defineModel<AppConfig>("data", {
   default: () => {},
@@ -1205,6 +1235,101 @@ const xhsLogin = async () => {
   config.value.recorder.xhs.cookie = cookie;
 };
 
+/**
+ * 抖音 Cookie 自带 sid_guard，可直接读出会话有效期。
+ * 解析不出来时一律不展示，避免把「猜的」当成「知道的」。
+ */
+const douyinCookieHint = computed(() => {
+  const info = parseDouyinCookieExpiry(config.value?.recorder?.douyin?.cookie ?? "");
+  if (info.status === "empty" || info.status === "unknown") return null;
+  if (info.status === "no-session") {
+    return {
+      type: "default" as const,
+      text: "未检测到登录会话（当前为匿名 Cookie），无法判断有效期",
+    };
+  }
+
+  const expiresAtText = dayjs(info.expiresAt).format("YYYY-MM-DD HH:mm");
+  const remaining = info.expiresAt - Date.now();
+  if (remaining <= 0) {
+    return { type: "error" as const, text: `已于 ${expiresAtText} 过期，请重新登录` };
+  }
+
+  const days = Math.ceil(remaining / (24 * 60 * 60 * 1000));
+  if (days <= 7) {
+    return {
+      type: "warning" as const,
+      text: `即将过期：有效期至 ${expiresAtText}（剩余 ${days} 天）`,
+    };
+  }
+  return { type: "default" as const, text: `有效期至 ${expiresAtText}（剩余 ${days} 天）` };
+});
+
+const douyinCheckLoading = ref(false);
+/** 探测结果绑定当次输入：Cookie 一改就作废，避免把旧结论挂在新值上 */
+const douyinCheckResult = ref<DouyinCookieProbe | null>(null);
+
+const douyinCheck = async () => {
+  const cookie = config.value?.recorder?.douyin?.cookie ?? "";
+  if (!cookie.trim()) return;
+
+  douyinCheckLoading.value = true;
+  douyinCheckResult.value = null;
+  try {
+    douyinCheckResult.value = await window.api.cookie.douyinCheck(cookie);
+  } catch {
+    douyinCheckResult.value = { status: "error", reason: "network" };
+  } finally {
+    douyinCheckLoading.value = false;
+  }
+};
+
+watch(
+  () => config.value?.recorder?.douyin?.cookie,
+  () => {
+    douyinCheckResult.value = null;
+  },
+);
+
+/**
+ * 探测结论只呈现服务端说了什么，不与 sid_guard 的声明合并（判定规则另行处理）。
+ */
+const douyinCheckHint = computed(() => {
+  const result = douyinCheckResult.value;
+  if (!result) return null;
+
+  switch (result.status) {
+    case "valid":
+      return {
+        type: "success" as const,
+        text: result.nickname
+          ? `检测通过：登录状态有效（${result.nickname}）`
+          : "检测通过：登录状态有效",
+      };
+    case "invalid":
+      return { type: "error" as const, text: "检测未通过：Cookie 已失效，请重新登录" };
+    case "anonymous":
+      return { type: "default" as const, text: "当前为匿名 Cookie（未登录）" };
+    case "unknown":
+      return {
+        type: "default" as const,
+        text: result.code
+          ? `检测无结论：接口返回异常（${result.code}）`
+          : "检测无结论：接口返回异常",
+      };
+    case "error":
+      return {
+        type: "default" as const,
+        text:
+          result.reason === "timeout"
+            ? "检测失败：请求超时"
+            : result.reason === "bad-json"
+              ? "检测失败：返回数据无法解析"
+              : "检测失败：网络错误",
+      };
+  }
+});
+
 const douyinLogin = async () => {
   const status = await confirmCookieLoginRisk("抖音");
   if (!status) return;
@@ -1217,6 +1342,25 @@ const douyinLogin = async () => {
 <style scoped lang="less">
 .item {
   display: flex;
+}
+
+.cookie-expiry {
+  font-size: 12px;
+  color: #909399;
+
+  &.is-warning {
+    color: #d97706;
+  }
+  &.is-error {
+    color: #d03050;
+  }
+  &.is-success {
+    color: #18a058;
+  }
+}
+
+.cookie-check {
+  margin-left: 12px;
 }
 
 .title-var {

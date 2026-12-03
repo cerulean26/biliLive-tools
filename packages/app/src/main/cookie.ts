@@ -1,6 +1,9 @@
 import { BrowserWindow, session } from "electron";
 
+import { checkDouyinCookie } from "@biliLive-tools/shared/utils/douyinCookieCheck.js";
+
 import type { IpcMainInvokeEvent } from "electron";
+import type { FetchLike } from "@biliLive-tools/shared/utils/douyinCookieCheck.js";
 
 export const cookieHandlers = {
   "cookie:baidu": async (_event: IpcMainInvokeEvent) => {
@@ -94,6 +97,16 @@ export const cookieHandlers = {
           reject(new Error("cookie not found"));
         }
       });
+    });
+  },
+  /**
+   * 实测 Cookie 当前是否仍处于登录态。
+   * 用 `session.fetch` 而不是全局 fetch：它走 Chromium 网络栈，会遵循应用内的代理设置；
+   * Node 的 undici fetch 默认不读 HTTPS_PROXY，走代理的用户会一律「探测失败」。
+   */
+  "cookie:douyinCheck": async (_event: IpcMainInvokeEvent, cookie: string) => {
+    return checkDouyinCookie(cookie, {
+      fetchImpl: session.defaultSession.fetch as unknown as FetchLike,
     });
   },
 };

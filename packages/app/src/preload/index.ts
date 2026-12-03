@@ -7,6 +7,7 @@ import { webUtils } from "electron";
 
 import type { IpcRendererEvent, SaveDialogOptions } from "electron";
 import type { FfmpegOptions, AppConfig, Theme } from "@biliLive-tools/types";
+import type { DouyinCookieProbe } from "@biliLive-tools/shared/utils/douyinCookieCheck.js";
 import type { OpenDialogOptions } from "../types";
 
 // Custom APIs for renderer
@@ -29,6 +30,9 @@ export const api = {
     },
     douyinLogin: () => {
       return ipcRenderer.invoke("cookie:douyin");
+    },
+    douyinCheck: (cookie: string): Promise<DouyinCookieProbe> => {
+      return ipcRenderer.invoke("cookie:douyinCheck", cookie);
     },
   },
   common: {
