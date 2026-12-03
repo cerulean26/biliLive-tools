@@ -41,7 +41,6 @@ import {
   pickGiftAssets,
 } from "./messages.js";
 import { resolveShortURL, parseUser, getUserNickname, toPkUserProfile } from "./douyin_api.js";
-import { normalizeInt64MapKeys } from "./int64MapKey.js";
 import { buildBattleKey, createPkChannelTracker } from "./pkBattleTracker.js";
 
 import DouYinDanmaClient from "douyin-danma-listener";
@@ -457,9 +456,6 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
   const appendChatRawLog = createChatRawLogger(rawLogSwitches.chat, reportRawLog);
 
   client.on("linkMicBattle", (msg) => {
-    // user_infos 是 map<int64,...>，protobufjs 把 int64 键转成 8 字节哈希串；
-    // 解成十进制 uid，消除 _pk_raw.jsonl 调试转储里的乱码（下游只读 values，不受影响）。
-    msg.userInfos = normalizeInt64MapKeys(msg.userInfos);
     void appendPkRawLog(downloader.videoFilePath, "linkMicBattle", msg);
     if (this.savePk === false) return;
     // 同一场次重复的开始事件只写一次（取不到 battleId 时追踪器放行）
@@ -480,8 +476,6 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
    * 中途接入（本段没收到开始事件）时这条是**唯一**的昵称来源，所以它也带昵称。
    */
   client.on("linkMicBattleFinish", (msg) => {
-    // 同上：user_infos 的哈希键解成十进制 uid，消除调试转储里的乱码。
-    msg.userInfos = normalizeInt64MapKeys(msg.userInfos);
     void appendPkRawLog(downloader.videoFilePath, "linkMicBattleFinish", msg);
     if (this.savePk === false) return;
     if (!pkFinishTracker.acceptBattleFinish(buildBattleKey(msg.battleSettings))) return;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { douyin } from "../src/proto";
-// 导入即执行 index.ts 顶层的 Long 注入（util.Long = Long; configure()）
+// 导入即执行 index.ts（protobufjs 8.x 会自动加载 long，无需显式注入）
 import "../src/index";
 import { gzipSync } from "node:zlib";
 import DouYinDanmaClient from "../src/index";
@@ -59,7 +59,10 @@ function buildFinish(): Uint8Array {
     ...fVarint(2, 777888999n), // battle_id
     ...fVarint(6, BigInt(REAL_CHAN)), // channel_id（19 位）
   ];
-  return Uint8Array.from([...fLenDelim(2, [...fLenDelim(2, settings)])]);
+  // battle_settings(2) = BattleSettings{...}，只包一层 length-delimited。
+  // 8.x 的 toObject 用 hasOwnProperty 过滤 prototype 默认值；多包一层会让
+  // channelId 变成未知字段，toJSON 输出 battleSettings:{} —— 7.x 因不过滤而掩盖了这个 fixture 错误。
+  return Uint8Array.from([...fLenDelim(2, settings)]);
 }
 
 describe("PK 消息的 decode → toJSON 转换路径", () => {
@@ -186,7 +189,8 @@ describe("index.ts 的 PK 分支（链路级）", () => {
   /** 构造一条 LinkMicBattleFinish 的 payload：battle_settings.channel_id = 19 位 */
   function finishPayload(): number[] {
     const settings = [...fVarint(2, 777888999n), ...fVarint(6, BigInt(REAL_CHAN))];
-    return [...fLenDelim(2, [...fLenDelim(2, settings)])];
+    // 与 buildFinish() 一致：battle_settings(2) 只包一层，见其注释
+    return [...fLenDelim(2, settings)];
   }
 
   /** 包成 Message{ method, payload } */

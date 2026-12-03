@@ -10,6 +10,7 @@
  */
 import fs from "node:fs";
 
+
 /**
  * 五路原始报文转储的开关环境变量。**只有值严格等于 `"1"` 才算开启**
  * （`0` / 空串 / 未设置都算关闭），与 `createJsonlRawLogger` 的 enabled 语义一致。
@@ -172,7 +173,7 @@ function createJsonlRawLogger(
       return;
     }
     try {
-      const line = JSON.stringify({ tag, at: Date.now(), payload }, longSafeReplacer) + "\n";
+      const line = JSON.stringify({ tag, at: Date.now(), payload }) + "\n";
       await fs.promises.appendFile(target, line, "utf-8");
     } catch (err) {
       warn(`[${label}] 写入失败: ${(err as Error)?.message ?? err}`);
@@ -294,6 +295,9 @@ export function createGiftRawLogger(
  * 共用一条 JSONL，靠每行的 `tag` 区分。这样排查消费等级 / 粉丝团等级等用户字段时，
  * 不需要分别开三个开关，也不会把三类消息拆成难以对照的文件。
  *
+ * payload 原样落盘：protobufjs 8.x 的 `toJSON()` 已把 `map<int64>` 的键转成十进制串，
+ * 无需在转储边界做键还原。
+ *
  * 命名：`${视频文件名}_chat_raw.jsonl`，一行一条，便于 grep / jq。
  * 其余行为（按输出文件隔离、首条消息才创建、覆盖写、失败只告警）与 `createPkRawLogger` 一致。
  *
@@ -306,36 +310,4 @@ export function createChatRawLogger(
   report?: RawLogReporter,
 ): (videoPath: string | undefined, tag: string, payload: unknown) => Promise<void> {
   return createJsonlRawLogger("chat", "chatRawLog", enabled, report);
-}
-
-/**
- * JSON.stringify 的兜底 replacer：把 protobuf.js 的 Long 对象转成十进制字符串。
- *
- * 背景：抖音的19 位 ID（roomId / channelId / msgId / userId）超过
- * Number.MAX_SAFE_INTEGER，一旦在序列化前退化成 number，低位就被抹零
- * （实测roomId 7694659564742265636 -> 7694659564742266000）。
- *
- * 解码侧已用 `toObject(decode(...), { longs: String })`，正常路径不该出现 Long；
- * 但 protobuf.js 在未显式指定 longs 时会退化为 Long 对象或 number，
- * 且各调用点的 options 可能不一致。这里做一层与语言无关的兜底，
- * 语义对齐 Go 版 protojson 的规范（uint64 输出为字符串）。
- */
-export function longSafeReplacer(_key: string, value: unknown): unknown {
-  if (value !== null && typeof value === "object") {
-    const v = value as { low?: unknown; high?: unknown; unsigned?: unknown };
-    // protobuf.js 的 Long 实例形如 { low, high, unsigned }，
-    // 额外要求带 unsigned 标记，避免误伤恰好含 low/high 的普通业务对象。
-    if (typeof v.low === "number" && typeof v.high === "number" && "unsigned" in v) {
-      const high = BigInt(v.high >>> 0);
-      const low = BigInt(v.low >>> 0);
-      const mod = 0x10000000000000000n; // 2^64
-      const magnitude = high * 0x100000000n + low;
-      // int64 的补码高位为 1 时表示负数，还原成有符号十进制
-      if (v.unsigned === false && magnitude >= 0x8000000000000000n) {
-        return (magnitude - mod).toString();
-      }
-      return magnitude.toString();
-    }
-  }
-  return value;
 }

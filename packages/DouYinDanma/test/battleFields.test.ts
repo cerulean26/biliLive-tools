@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { douyin } from "../src/proto";
-// 导入即执行 index.ts 顶层的 Long 注入（util.Long = Long; configure()）
+// 导入即执行 index.ts（protobufjs 8.x 会自动加载 long，无需显式注入）
 import "../src/index";
 
 /**
@@ -64,9 +64,8 @@ function userInfoEntry(uid: bigint, nick: string, extra: number[] = []): number[
 /**
  * 取 user_infos 里的唯一一条。
  *
- * ⚠️ 不能用 uid 当键：`map<int64,…>` 的键会被 protobufjs 解码成 8 字节哈希串
- * （正是 `normalizeInt64MapKeys` 要还原的那个问题），这里只验证字段搬运，
- * 按 values 取即可。
+ * ⚠️ 不能用 uid 当键：`map<int64,…>` 的键在 protobufjs 8.x 的 `toJSON()` 下虽是
+ * 十进制串，但顺序不保证；这里只验证字段搬运，按 values 取即可。
  */
 function onlyEntry<T>(userInfos: Record<string, T> | undefined): T | undefined {
   return userInfos ? Object.values(userInfos)[0] : undefined;

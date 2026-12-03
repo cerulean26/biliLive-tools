@@ -5,8 +5,7 @@
  * XML（来自 battle / battleFinish 的 `user_infos`），并在 flush 时汇总成 `<pk_users>`；
  * 文件闭合后只对映射表里仍缺昵称的 uid 查接口补查。
  *
- * ⚠️ 与 `pkBattleTracker.ts`（场次去重）与 `int64MapKey.ts`（`user_infos` 键解码）
- * 分工不同：那两个与排序无关。
+ * ⚠️ 与 `pkBattleTracker.ts`（场次去重）分工不同：场次判定与排序无关。
  */
 
 /**

@@ -121,3 +121,84 @@ describe("createChatRawLogger：消息类型与文件隔离", () => {
     expect(await readdir(dir)).toEqual(["video.flv_chat_raw.jsonl"]);
   });
 });
+
+/**
+ * `badge_info_map` 是 `map<int64, Image>`，protobufjs 解码时会把键 hash 化，`toJSON` 只转值
+ * 不转键 ⇒ 转储里原本是 `"\u0006\0\0\0\0\0\0\0"` 这类乱码。这里验证落盘前已解成十进制，
+ * 且只影响写出去的那份、不改动原消息（弹幕量大，避免副作用）。
+ */
+describe("createChatRawLogger：徽章 map 原样透传（8.x 键已是十进制）", () => {
+  const badgePayload = () => ({
+    common: { method: "WebcastChatMessage" },
+    user: {
+      id: "123",
+      nickName: "测试用户",
+      PublicAreaBadgeInfo: {
+        // protobufjs 8.x 的 toJSON() 已把 map<int64> 键还原成十进制串
+        badgeInfoMap: {
+          "6": { imageType: 1, uri: "level_6.png" },
+          "30": { imageType: 75, uri: "tier_v3.webp" },
+        },
+        badgeList: ["6", "30"],
+      },
+    },
+    content: "hello",
+  });
+
+  it("十进制徽章键、badgeList 与值原样落盘", async () => {
+    const append = createChatRawLogger(true);
+    const videoPath = join(dir, "badge");
+
+    await append(videoPath, "chat", badgePayload());
+
+    const [entry] = await readEntries(`${videoPath}_chat_raw.jsonl`);
+    const info = (entry.payload as { user: { PublicAreaBadgeInfo: Record<string, unknown> } }).user
+      .PublicAreaBadgeInfo as {
+      badgeInfoMap: Record<string, { imageType?: number; uri?: string }>;
+      badgeList?: string[];
+    };
+
+    expect(Object.keys(info.badgeInfoMap).sort()).toEqual(["30", "6"]);
+    expect(info.badgeInfoMap["6"]).toEqual({ imageType: 1, uri: "level_6.png" });
+    expect(info.badgeInfoMap["30"]).toEqual({ imageType: 75, uri: "tier_v3.webp" });
+    expect(info.badgeList).toEqual(["6", "30"]);
+  });
+
+  it("不改动调用方传入的消息对象", async () => {
+    const append = createChatRawLogger(true);
+    const payload = badgePayload();
+    const before = structuredClone(payload);
+
+    await append(join(dir, "no-mutate"), "chat", payload);
+
+    expect(payload).toEqual(before);
+    expect(Object.keys(payload.user.PublicAreaBadgeInfo.badgeInfoMap)).toEqual(["6", "30"]);
+  });
+
+  it("没有徽章的弹幕原样落盘", async () => {
+    const append = createChatRawLogger(true);
+    const videoPath = join(dir, "plain");
+    const payload = { user: { id: "1", nickName: "甲" }, content: "普通" };
+
+    await append(videoPath, "chat", payload);
+
+    const [entry] = await readEntries(`${videoPath}_chat_raw.jsonl`);
+    expect(entry.payload).toEqual(payload);
+    expect(
+      (entry.payload as { user: Record<string, unknown> }).user.PublicAreaBadgeInfo,
+    ).toBeUndefined();
+  });
+
+  it("空徽章 map 不炸，落盘为空对象", async () => {
+    const append = createChatRawLogger(true);
+    const videoPath = join(dir, "empty");
+
+    await append(videoPath, "chat", { user: { PublicAreaBadgeInfo: { badgeInfoMap: {} } } });
+
+    const [entry] = await readEntries(`${videoPath}_chat_raw.jsonl`);
+    expect(
+      (entry.payload as { user: { PublicAreaBadgeInfo: { badgeInfoMap: unknown } } }).user
+        .PublicAreaBadgeInfo.badgeInfoMap,
+    ).toEqual({});
+  });
+});

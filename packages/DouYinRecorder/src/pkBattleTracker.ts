@@ -4,9 +4,6 @@
  * 这些逻辑原先散在 `index.ts` 的闭包里，无法被测试直接引用；抽成模块后由
  * `tests/pkBattleTracker.test.ts` 直接 import 生产代码做护栏（不手抄实现）。
  *
- * ⚠️ `user_infos` 的键归一化（map<int64,…> 的哈希键 → 十进制 uid）在
- * `int64MapKey.ts`，不在本模块：那是解码细节，与场次判定无关。
- *
  * ⚠️ 本模块**不缓存选手档案**：昵称与头像在录制期由 battle / battleFinish 的
  * `user_infos` 就地写进 `<pkb>` / `<pkf>`，并在 flush 时汇总成 `<pk_users>`；
  * 文件闭合后只对映射表里仍缺昵称的 uid 查接口补查。

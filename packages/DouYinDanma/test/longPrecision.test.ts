@@ -1,27 +1,20 @@
 import { describe, it, expect } from "vitest";
 import * as pb from "protobufjs/minimal.js";
 import { douyin } from "../src/proto";
-// 导入即执行 index.ts 顶层的 Long 注入（util.Long = Long; configure()）
 import "../src/index";
 
 /**
- * 回归测试：19 位 uint64 ID 精度丢失（线上真实事故）
+ * 回归测试：19 位 uint64 ID 精度（守护线上曾发生的事故）
  *
- * == 现象 ==
- * 同一场 PK，Go 版（D:\code\douyinLive）抓到 roomId = 7694659564742265636（真实值），
- * 本项目日志里是 7694659564742266000（= Number(真实值).toString()）。
+ * == 历史事故 ==
+ * 同一场 PK，Go 版抓到 roomId = 7694659564742265636（真实值），本项目曾记成
+ * 7694659564742266000（= Number(真实值).toString()）。
  *
- * == 根因 ==
- * protobufjs 用 `util.inquire("long")` 加载 long 库，@protobufjs/inquire 的实现是
- * `eval("require")("long")`（源码注释："hides the call from bundlers"），
- * 打包器看不到这条依赖 → 产物缺 long → 运行时 util.Long === null。
- * 而 Reader._configure 里 `var fn = util.Long ? "toLong" : "toNumber"` 只求值一次，
- * 于是所有 uint64 在 decode 阶段就被读成 JS 浮点数，超过 2^53 的 19 位 ID 低位抹零。
- *
- * == 修复 ==
- * 静态 import long（打包器可见）+ 显式 `util.Long = Long` + `configure()` 重绑 fn。
- *
- * 详见 src/index.ts 顶部注释。
+ * == 现状 ==
+ * protobufjs 8.8.1 的 util/minimal.js 改用普通 `require("long")` 加载 long（打包器可见），
+ * **不再需要** index.ts 显式注入。但 `Reader._configure` 里
+ * `var fn = util.Long ? "toLong" : "toNumber"` 仍只求值一次：util.Long 为空时 uint64 在
+ * decode 阶段就被读成浮点、低位抹零。本用例群守住「精度没退化」这条底线。
  */
 
 /** protobuf varint 编码 */
@@ -58,7 +51,7 @@ describe("19 位 uint64 精度（线上事故回归）", () => {
     (douyin.Common.toObject(douyin.Common.decode(roomIdBytes), { longs: String }) as any)
       .roomId as string;
 
-  it("index.ts 顶层已完成 Long 注入", () => {
+  it("protobufjs 8.x 已自动加载 Long", () => {
     expect(util.Long).toBeTruthy();
   });
 
@@ -125,12 +118,11 @@ describe("19 位 uint64 精度（线上事故回归）", () => {
 });
 
 /**
- * 方案 A（import "protobufjs/minimal.js" 而非裸子路径 + ambient 声明）的护栏：
- * 若 `/minimal.js` 与 `proto.js` 内部的 `$protobuf` **不是同一模块实例**，
- * 则 index.ts 里 `util.Long = Long` 会注入到另一份 util，19 位精度修复静默失效。
- * 这个用例通过「解码一个 19 位值」间接证明注入作用在了 proto.js 的实例上。
+ * 19 位精度端到端护栏：通过 `proto.js` 解码一个真实量级的 channelId。
+ * protobufjs 8.x 在 minimal.js 里自动 `require("long")`；此用例确认
+ * `proto.js` 的解码路径确实拿到了 64 位精度（而非退化成浮点）。
  */
-it("minimal.js 与 proto.js 是同一模块实例（Long 注入生效的充要条件）", () => {
+it("proto.js 解码 19 位 channelId 精确（无浮点退化）", () => {
   const REAL = "7694659564742265636";
   // LinkMicBattleFinish.battle_settings = 2，BattleSettings.channel_id = 6
   function varintOf(n: bigint): number[] {
@@ -143,14 +135,14 @@ it("minimal.js 与 proto.js 是同一模块实例（Long 注入生效的充要�
     out.push(Number(v));
     return out;
   }
-  const settings = varintOf(6n).length
-    ? [...varintOf((6n << 3n) | 0n), ...varintOf(BigInt(REAL))]
-    : [];
-  const inner = [...varintOf((2n << 3n) | 2n), ...varintOf(BigInt(settings.length)), ...settings];
+  const settings = [...varintOf((6n << 3n) | 0n), ...varintOf(BigInt(REAL))];
+  // LinkMicBattleFinish.battle_settings(2) = BattleSettings{ channel_id(6) = REAL }
+  // 只包一层 length-delimited；多包一层会让 channelId 落在 BattleSettings 的未知字段里，
+  // 8.x 的 toObject 用 hasOwnProperty 过滤掉 prototype 默认值后就会读成 undefined。
   const bytes = Uint8Array.from([
     ...varintOf((2n << 3n) | 2n),
-    ...varintOf(BigInt(inner.length)),
-    ...inner,
+    ...varintOf(BigInt(settings.length)),
+    ...settings,
   ]);
 
   const decoded = douyin.LinkMicBattleFinish.decode(bytes);

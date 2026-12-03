@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { douyin } from "../src/proto";
-// 导入即执行 index.ts 顶层的 Long 注入（util.Long = Long; configure()）
+// 导入即执行 index.ts（protobufjs 8.x 会自动加载 long，无需显式注入）
 import "../src/index";
 
 /** protobuf varint 编码 */

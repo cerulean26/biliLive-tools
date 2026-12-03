@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { douyin } from "../src/proto";
-// 导入即执行 index.ts 顶层的 Long 注入（util.Long = Long; configure()）
+// 导入即执行 index.ts（protobufjs 8.x 会自动加载 long，无需显式注入）
 import "../src/index";
 
 /** protobuf varint 编码 */
@@ -89,15 +89,13 @@ describe("User 已下发徽章字段（权威 proto 字段号）", () => {
 
   /**
    * 手写 wire 字节而非用 encode，确保验的是**解码路径**本身：
-   * `badge_info_map` 声明为 `map<int64, Image>` ⇒ 键必须是 protobufjs 的 8 字符
-   * 哈希串（`longToHash`），而不是 `"30"`。若有人为绕开哈希把它改成 `repeated`
-   * entry，键会变成十进制 `"30"`、长度断言立刻失败。
+   * `badge_info_map` 声明为 `map<int64, Image>`，decode 阶段键会经 `longToHash`
+   * 变成 8 字符哈希串；但 8.x 的 `toObject`（即 `toJSON` 底层）新增了
+   * `longFromKey(...).toString()`，输出的键已是十进制 `"30"`。
    *
-   * 「哈希串 → 十进制」的还原由 `DouYinRecorder/src/int64MapKey.ts` 负责，
-   * 对应单测见 `packages/DouYinRecorder/tests/int64MapKey.test.ts`（那里用的是
-   * 同一串字面量，两端任何一侧变动都会让测试红）。
+   * 7.x 下本用例断言的是 8 字符哈希串；升级后改为十进制串，与线上转储口径一致。
    */
-  it("PublicAreaBadgeInfo.badgeInfoMap 的键是 8 字符哈希串（map<int64> 的解码产物）", () => {
+  it("PublicAreaBadgeInfo.badgeInfoMap 的键在 toJSON 后是十进制（map<int64> 经 longFromKey 还原）", () => {
     const img = douyin.Image.encode({
       uri: "league_identity/tier_user_pack_badge_v3.webp",
       urlListList: ["https://p3-webcast.douyinpic.com/img/webcast/league_identity/v3.webp"],
@@ -117,10 +115,9 @@ describe("User 已下发徽章字段（权威 proto 字段号）", () => {
     const map = json.PublicAreaBadgeInfo?.badgeInfoMap ?? {};
     const keys = Object.keys(map);
     expect(keys).toHaveLength(1);
-    // 30 → 低 4 字节小端 [0x1e,0,0,0] + 高 4 字节全零
-    expect(keys[0]).toBe("\u001e\0\0\0\0\0\0\0");
-    expect(keys[0]).toHaveLength(8);
-    expect(map[keys[0]]?.imageType).toBe(75);
+    // 8.x toObject 用 longFromKey(key, false) 把 8 字符哈希还原成十进制
+    expect(keys[0]).toBe("30");
+    expect(map["30"]?.imageType).toBe(75);
     // 键与 badge_list 元素同源，解码后可直接对齐
     expect(json.PublicAreaBadgeInfo?.badgeList).toEqual(["30"]);
   });
