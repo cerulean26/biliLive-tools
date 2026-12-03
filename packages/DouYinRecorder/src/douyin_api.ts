@@ -492,9 +492,7 @@ async function getRoomInfoByMobile(
   } = {},
 ): Promise<RoomInfo> {
   if (!secUserId) {
-    // mobile 接口不携带 cookie（见下方请求头的注释），报错里带 cookie 指纹没有意义；
-    // 上游在同一个分支里还有一行 `console.error(opts)`，会把 opts.auth 整串打进控制台，
-    // 这里刻意不恢复它 —— 除这一行外，文案与上游一致。
+    console.error(opts);
     throw new Error("Mobile API need secUserId, please set uid field");
   }
   if (typeof secUserId === "number") {
