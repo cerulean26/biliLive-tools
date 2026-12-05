@@ -39,6 +39,7 @@ import {
   buildRoomRankMessage,
   buildRoomStatsMessage,
   pickGiftAssets,
+  pickBadgeAssets,
 } from "./messages.js";
 import { resolveShortURL, parseUser, getUserNickname, toPkUserProfile } from "./douyin_api.js";
 import { buildBattleKey, createPkChannelTracker } from "./pkBattleTracker.js";
@@ -537,10 +538,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       sender: {
         uid: msg.user.id,
         name: msg.user.nickName,
-        extra: {
-          level: msg.user.PayGrade?.level ?? "0",
-          clubLevel: msg.user.FansClub?.data?.level ?? "0",
-        },
+        // 等级与粉丝团等级改从公域徽章取（灰态粉丝团不下发键 12，避免泄露非公开等级）
+        extra: { ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo) },
       },
     };
     this.emit("Message", comment);
@@ -559,10 +558,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       sender: {
         uid: msg.user.id,
         name: msg.user.nickName,
-        extra: {
-          level: msg.user.PayGrade?.level ?? "0",
-          clubLevel: msg.user.FansClub?.data?.level ?? "0",
-        },
+        extra: { ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo) },
       },
     };
     this.emit("Message", comment);
@@ -580,10 +576,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       sender: {
         uid: msg.user.id,
         name: msg.user.nickName,
-        extra: {
-          level: msg.user.PayGrade?.level ?? "0",
-          clubLevel: msg.user.FansClub?.data?.level ?? "0",
-        },
+        extra: { ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo) },
       },
     };
     this.emit("Message", comment);
@@ -624,10 +617,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         name: msg?.user?.nickName || "unknown",
         // 头像相对路径（100x100/aweme-avatar/xxx，无扩展名），抖音只下发 AvatarThumb
         ...(avatar ? { avatar } : {}),
-        extra: {
-          level: msg.user.PayGrade?.level ?? "0",
-          clubLevel: msg.user.FansClub?.data?.level ?? "0",
-        },
+        // 与弹幕同源：灰态粉丝团不下发键 12，避免把非公开等级写进礼物表
+        extra: { ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo) },
       },
     };
 

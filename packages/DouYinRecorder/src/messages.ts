@@ -55,38 +55,39 @@ export function buildRoomStatsMessage(
   };
 }
 
-/** 落库的榜上人数上限：字段 3 的已采集样本中实测 9 名，只留前 3（XSL 表也只有 3 列）。 */
+/** 落库的榜上人数上限：字段 2 恒 3 条，正好对应 XSL 表的 3 列。 */
 export const RANK_TOP_N = 3;
 
-/** 两种来源（字段 2 / 字段 3）里的 `user` 结构完全一致。 */
+/** `ranks[].user` 的真实结构（字段 2，proto `Data.Rank`）。 */
 interface RankUserLike {
   id?: string;
   nickName?: string;
   /** ⚠️ 首字母大写：proto 里字段名就是 `AvatarThumb`，与 `PkScore` 的小写下划线风格不同 */
   AvatarThumb?: { uri?: string } | null;
+  /** 头像框装扮（proto `Border = 25`）；只取 `icon.uri`，`thumbIcon` 与它是同一张图 */
+  Border?: { icon?: { uri?: string } | null } | null;
 }
 
 /**
  * 从 `WebcastRoomRankMessage` 构造 `room_rank` 消息（纯函数，便于单测）。
  *
- * **优先取字段 3（`audience_ranks`），截前 {@link RANK_TOP_N} 名**：它是唯一带贡献值（`score`）的
- * 通道，实测 9 条、`score` 108/108 全部下发，且同一 uid 单调不减（2026-11-05 孙恩盛字节级探针）。
- * 字段 2 的 `ranks` 只有 3 条 user、没有任何金额（条目级 `score_str`/`profile_hidden` 实测
- * 204/204 未下发），只在字段 3 缺席时兜底 —— 那时产物里没有 score，显示层退回只显示昵称。
+ * **只读字段 2（`ranks`），截前 {@link RANK_TOP_N} 名**：本仓库 9 份 rank 转储中该字段出现率
+ * 9/9、恒 3 条；字段 3（`audience_ranks`）虽带贡献值但只出现 6/9，且前 3 的 user 对象与字段 2
+ * 逐字相同。按需求放弃金额展示，因此不再读字段 3，改从字段 2 取人并按 `Border.icon.uri`
+ * 附带头像框相对路径（实测 2026-12-04 小软日记：278/278 条中 1 个 uid 带框，CDN 200）。
  *
- * **数组顺序即名次**：字段 3 自带显式 `rank`(3)，实测与下标恒等，故不再另存一份。
- * ⚠️ 权威 proto 把该字段写成单数 `Data.Rank`，实测是 9 条 ⇒ proto 里必须 `repeated`。
- * ⚠️ 不要拿 `profileHidden` 当名次用：它是条目级已声明的 `bool`，与承载 `rank` 的字段不是同一个。
+ * **数组顺序即名次**：index 0 = 第 1 名，不再另存一份。
+ * ⚠️ 字段 3 仅有 `score` 时本函数不再产出快照：该场景在 9 份样本中未出现。
  *
  * @param options.useServerTimestamp 是否用服务端 createTime 作时间戳（与 `room_stats` 同一口径）
  * @param options.save 用户是否开启「贡献榜」开关；`false` 时返回 `null`
- * @returns room_rank 消息；开关关闭时返回 `null`；两种来源都缺失/为空/全部缺 uid 时也返回 `null`
+ * @returns room_rank 消息；开关关闭时返回 `null`；`ranks` 缺失/为空/全部缺 uid 时也返回 `null`
  */
 export function buildRoomRankMessage(
   msg: {
-    /** 字段 2：恒 3 条、无贡献值，仅作兜底 */
+    /** 字段 2：权威来源，恒 3 条、无贡献值，但带头像框 */
     ranks?: { user?: RankUserLike | null }[];
-    /** 字段 3：前 9 名 + 贡献值；运行时 `score` 是 Long，取用一律 `String()` */
+    /** 字段 3：不再读取，仅为兼容调用方保留 */
     audienceRanks?: { user?: RankUserLike | null; score?: unknown }[];
     common?: { createTime?: string | number };
   },
@@ -95,28 +96,24 @@ export function buildRoomRankMessage(
   const { useServerTimestamp, save = true } = options;
   if (!save) return null;
 
-  // 显式标注：`ranks` 的元素没有 score，靠三元收窄会把类型退回只有 user 的那一支
-  const source: { user?: RankUserLike | null; score?: unknown }[] =
-    msg.audienceRanks && msg.audienceRanks.length > 0 ? msg.audienceRanks : (msg.ranks ?? []);
+  const source = msg.ranks ?? [];
 
-  const users: { uid: string; nick: string; avatarUri?: string; score?: string }[] = [];
+  const users: { uid: string; nick: string; avatarUri?: string; frameUri?: string }[] = [];
   for (const item of source) {
     // 判在取 uid 之前：缺 uid 被跳过的条目不该占名额，否则会少写一个真实名次
     if (users.length >= RANK_TOP_N) break;
     const user = item?.user;
     const uid = String(user?.id ?? "");
     // 缺 uid 的条目整条丢弃：uid 是 `<u>` 的必要标识，缺了就无从关联
-    // （首见头像的键是 `(uid, 昵称)`，见 liveManager 的 `avatarKey`）。
+    // （首见头像/头像框的键是 `(uid, 昵称)`，见 liveManager 的 `avatarKey`）。
     if (!uid) continue;
     const avatarUri = user?.AvatarThumb?.uri;
-    // score 是 uint64 ⇒ 运行时是 Long：`String()` 既保精度，又免掉「Long 当 number 比大小」的坑。
-    // 未序列化的 0 在对象上就是 undefined ⇒ 属性整个缺席，不写 0 假装查到过。
-    const score = item?.score == null ? "" : String(item.score);
+    const frameUri = user?.Border?.icon?.uri;
     users.push({
       uid,
       nick: String(user?.nickName ?? ""),
       ...(avatarUri ? { avatarUri } : {}),
-      ...(score ? { score } : {}),
+      ...(frameUri ? { frameUri } : {}),
     });
   }
   // 空榜不生成消息：写了会让 XSL 多出一个空表，且与「本场没有榜」无法区分。
@@ -451,4 +448,128 @@ export function pickGiftAssets(
     ...(options.saveIcon !== false && imageUri ? { imageUri } : {}),
     ...(options.saveAvatar !== false && avatarUri ? { avatar: avatarUri } : {}),
   };
+}
+
+/** 公域徽章条目的最小结构（生产侧来自 `Image`，测试可直接构造） */
+export interface BadgeImageLike {
+  uri?: string;
+  imageType?: number;
+  content?: {
+    name?: string;
+    fontColor?: string;
+    level?: string;
+    alternativeText?: string;
+  };
+  isAnimated?: boolean;
+}
+
+/** `PublicAreaBadgeInfo` 的最小结构：两种 map 键形态与 badgeList 顺序都要兼容 */
+export interface PublicBadgeInfoLike {
+  badgeInfoMap?: Record<string, BadgeImageLike>;
+  badgeList?: Array<string | number>;
+}
+
+/** 单枚徽章在 `@badges` 里的编码：`键=相对uri`；键为解码后的十进制串 */
+export interface BadgeAssets {
+  /** `1=webcast/...|6=webcast/...|...`，按 `badgeList` 顺序，含分隔符的异常 uri 已跳过 */
+  badgeUris?: string;
+  /** 键 12 的 `content.name`（星守护名字）；无名字或 uri 为空时不写 */
+  starGuardName?: string;
+  /** 键 6 的 `content.level`，缺省 "0" */
+  level: string;
+  /** 键 12 的 `content.level`，缺省 "0"；粉丝团熄灭时无键 12，故为 "0" */
+  clubLevel: string;
+}
+
+const BADGE_KEY_LEVEL = "6";
+const BADGE_KEY_FANS_CLUB = "12";
+
+const nonEmptyString = (value: unknown): string | undefined => {
+  if (value === undefined || value === null) return undefined;
+  const text = String(value);
+  return text === "" ? undefined : text;
+};
+
+/**
+ * 把 `badgeInfoMap` 的键还原成十进制串。
+ *
+ * 两种形态并存：8.x `toJSON()` 已还原成十进制串；旧 dump（protobufjs 7.x 的
+ * `$util.longToHash()`）是 8 字节小端哈希串。后者按小端逐字节解出，
+ * ⛔ 不能只看首字节 —— 那只是当前样本键都 < 256 的巧合。
+ */
+export function decodeBadgeMapKey(raw: string): string {
+  if (/^\d+$/.test(raw)) return raw;
+  let value = 0n;
+  for (let i = raw.length - 1; i >= 0; i--) {
+    value = (value << 8n) | BigInt(raw.charCodeAt(i) & 0xff);
+  }
+  return value.toString();
+}
+
+/**
+ * 从 `PublicAreaBadgeInfo` 采集徽章资源与公开等级。
+ *
+ * - `@badges` 只取非空 `uri`，按 `badgeList` 的**解码后键序列**排列（map 插入序在
+ *   645/10,392 条里与之不同，不能按 map 顺序）；`badgeList` 缺失时降级用 map 枚举序
+ *   （纯数字键由 JS 引擎按数值升序枚举，不等于写入序 —— 这是降级路径的固有行为）。
+ * - `uri` 含 `|` 或 `=` 会破坏 `@badges` 编码，整枚跳过（实测 104 个 uri 均未命中）。
+ * - `level` / `clubLevel` 分别取键 6 / 12 的 `content.level`，**缺省 "0"**：
+ *   粉丝团熄灭时平台不下发键 12，不能沿用 `FansClub.data.level`（那是非公开灰态值）。
+ * - `starGuardName` 只取键 12 的 `content.name`，且该枚 uri 必须有效，避免无图的孤字。
+ *   名字单独放一个属性，不塞进 `@badges`，以免与分隔符冲突。
+ *
+ * 抽成纯函数便于单测 —— 三条 comment 路径都在事件回调里，无法直接覆盖。
+ */
+export function pickBadgeAssets(info: PublicBadgeInfoLike | undefined | null): BadgeAssets {
+  const result: BadgeAssets = { level: "0", clubLevel: "0" };
+  const map = info?.badgeInfoMap;
+  if (!map) return result;
+
+  // 先把两种键形态统一成十进制串；Map 保留插入序，作为 badgeList 缺失时的降级顺序。
+  const decoded = new Map<string, BadgeImageLike>();
+  for (const [rawKey, image] of Object.entries(map)) {
+    if (!image) continue;
+    decoded.set(decodeBadgeMapKey(rawKey), image);
+  }
+
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  const list = info?.badgeList;
+  if (Array.isArray(list) && list.length > 0) {
+    for (const rawKey of list) {
+      const key = decodeBadgeMapKey(String(rawKey));
+      if (decoded.has(key) && !seen.has(key)) {
+        seen.add(key);
+        keys.push(key);
+      }
+    }
+  }
+  for (const key of decoded.keys()) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      keys.push(key);
+    }
+  }
+
+  const parts: string[] = [];
+  let starGuardName: string | undefined;
+  for (const key of keys) {
+    const image = decoded.get(key)!;
+    const levelText = nonEmptyString(image.content?.level);
+    if (key === BADGE_KEY_LEVEL && levelText) result.level = levelText;
+    if (key === BADGE_KEY_FANS_CLUB && levelText) result.clubLevel = levelText;
+
+    const uri = nonEmptyString(image.uri);
+    if (key === BADGE_KEY_FANS_CLUB) {
+      const name = nonEmptyString(image.content?.name);
+      // 无 uri 的徽章不写：既没有图可显示，也不能让名字变成孤字。
+      if (uri && name) starGuardName = name;
+    }
+    if (!uri || uri.includes("|") || uri.includes("=")) continue;
+    parts.push(`${key}=${uri}`);
+  }
+
+  if (parts.length > 0) result.badgeUris = parts.join("|");
+  if (starGuardName) result.starGuardName = starGuardName;
+  return result;
 }

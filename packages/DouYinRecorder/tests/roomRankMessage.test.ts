@@ -14,14 +14,15 @@ import { buildRoomRankMessage } from "../src/index";
  * （见文件末尾）：`save` 开关与 `useServerTimestamp` 的接线一旦被删，这里会红。
  */
 
-type RankUserInput = { id?: string; nickName?: string; uri?: string };
+type RankUserInput = { id?: string; nickName?: string; uri?: string; frame?: string };
 
-/** 两种来源（`ranks` / `audienceRanks`）里的 user 结构完全相同 */
+/** 字段 2（`ranks`）里 user 的真实形状：`AvatarThumb` 首字母大写，`Border` 首字母大写 */
 function userOf(u: RankUserInput) {
   return {
     ...(u.id === undefined ? {} : { id: u.id }),
     ...(u.nickName === undefined ? {} : { nickName: u.nickName }),
     ...(u.uri === undefined ? {} : { AvatarThumb: { uri: u.uri } }),
+    ...(u.frame === undefined ? {} : { Border: { icon: { uri: u.frame } } }),
   };
 }
 
@@ -197,7 +198,7 @@ describe("buildRoomRankMessage:: 时间戳口径", () => {
   });
 });
 
-describe("buildRoomRankMessage:: 字段 3（audience_ranks）与贡献值", () => {
+describe("buildRoomRankMessage:: 只读字段 2（ranks），放弃金额", () => {
   /** 实测形状：9 名、score 严格降序（2026-11-05 孙恩盛） */
   const nine = [
     { id: "1", nickName: "第一名", score: "57916" },
@@ -211,14 +212,24 @@ describe("buildRoomRankMessage:: 字段 3（audience_ranks）与贡献值", () =
     { id: "9", nickName: "第九名", score: "26000" },
   ];
 
-  it("优先取字段 3，并把 Long 型 score 归一成十进制串", () => {
+  it("同场下发字段 3 时也只读字段 2：前三名一致但产物无 score", () => {
     const out = buildRoomRankMessage(audienceRankMsg(nine), { useServerTimestamp: false });
 
-    expect(out?.users.map((u) => [u.nick, u.score])).toEqual([
-      ["第一名", "57916"],
-      ["第二名", "57776"],
-      ["第三名", "43151"],
-    ]);
+    expect(out?.users.map((u) => u.nick)).toEqual(["第一名", "第二名", "第三名"]);
+    for (const u of out?.users ?? []) expect(u).not.toHaveProperty("score");
+  });
+
+  it("Border.icon.uri 采为 frameUri；Border 缺席时不产出该键", () => {
+    const out = buildRoomRankMessage(
+      rankMsg([
+        { id: "1", nickName: "带框", frame: "webcast/frame.png" },
+        { id: "2", nickName: "无框" },
+      ]),
+      { useServerTimestamp: false },
+    );
+
+    expect(out?.users[0].frameUri).toBe("webcast/frame.png");
+    expect(out?.users[1]).not.toHaveProperty("frameUri");
   });
 
   it("字段 3 有 9 条时只截前 3（XSL 表只有 3 列，多存只会白占体积）", () => {
@@ -230,14 +241,14 @@ describe("buildRoomRankMessage:: 字段 3（audience_ranks）与贡献值", () =
 
   it("前 3 名里有缺 uid 的，用后面的人补位（名额不该被丢弃的条目占掉）", () => {
     const out = buildRoomRankMessage(
-      audienceRankMsg([{ id: "1" }, { nickName: "无 id" }, { id: "3" }, { id: "4" }]),
+      rankMsg([{ id: "1" }, { nickName: "无 id" }, { id: "3" }, { id: "4" }]),
       { useServerTimestamp: false },
     );
 
     expect(out?.users.map((u) => u.uid)).toEqual(["1", "3", "4"]);
   });
 
-  it("字段 3 缺失时回退字段 2：仍能出榜，但产物里没有 score 键", () => {
+  it("字段 2 恒 3 条：产物里没有 score 键", () => {
     const out = buildRoomRankMessage(
       rankMsg([
         { id: "1", nickName: "a" },
@@ -248,24 +259,16 @@ describe("buildRoomRankMessage:: 字段 3（audience_ranks）与贡献值", () =
     );
 
     expect(out?.users).toHaveLength(3);
-    expect(out?.users[0]).not.toHaveProperty("score");
+    for (const u of out?.users ?? []) expect(u).not.toHaveProperty("score");
   });
 
-  it("score 未下发（字段缺席）时不产出 score 键，也不写 0", () => {
-    const out = buildRoomRankMessage(audienceRankMsg([{ id: "1", nickName: "a" }]), {
-      useServerTimestamp: false,
-    });
-
-    expect(out?.users[0]).not.toHaveProperty("score");
-  });
-
-  it("score 超出 Number 安全整数时原样保留（uint64 转 number 会静默改值）", () => {
+  it("字段 3 的 score 不再写入（即使超出 Number 安全整数也不读）", () => {
     const out = buildRoomRankMessage(
-      audienceRankMsg([{ id: "1", score: "18446744073709551615" }]),
+      audienceRankMsg([{ id: "1", nickName: "a", score: "18446744073709551615" }]),
       { useServerTimestamp: false },
     );
 
-    expect(out?.users[0].score).toBe("18446744073709551615");
+    expect(out?.users[0]).not.toHaveProperty("score");
   });
 });
 

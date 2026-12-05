@@ -158,6 +158,76 @@ describe("generateMergedXmlContent", () => {
     expect(result).toContain("</i>");
   });
 
+  it("徽章属性合并后只保留文档序首见，其余剥掉", () => {
+    const danmuku = [
+      {
+        "@_p": "1,1,25,16777215,0,0,1001,1001,0",
+        "@_user": "甲",
+        "@_uid": "1001",
+        "@_badges": "6=webcast/a.png",
+        "@_starGuard": "只嘟儿",
+        "#text": "首条",
+      },
+      {
+        "@_p": "2,1,25,16777215,0,0,1001,1001,0",
+        "@_user": "甲",
+        "@_uid": "1001",
+        "@_badges": "6=webcast/a.png",
+        "@_starGuard": "只嘟儿",
+        "#text": "第二条",
+      },
+      {
+        "@_p": "3,1,25,16777215,0,0,111111,111111,0",
+        "@_user": "匿名乙",
+        "@_uid": "111111",
+        "@_badges": "6=webcast/b.png",
+        "#text": "另一身份",
+      },
+    ];
+
+    const result = generateMergedXmlContent(danmuku, [], [], []);
+    const rows = [...result.matchAll(/<d\s([^>]*)>/g)].map((m) => m[1]);
+
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toContain('badges="6=webcast/a.png"');
+    expect(rows[0]).toContain('starGuard="只嘟儿"');
+    expect(rows[1]).not.toContain("badges=");
+    expect(rows[1]).not.toContain("starGuard=");
+    // 匿名 uid 下不同昵称各写一次，不串徽章
+    expect(rows[2]).toContain('badges="6=webcast/b.png"');
+  });
+
+  it("礼物徽章属性合并后只保留文档序首见", () => {
+    const gift = () => ({
+      "@_ts": "1.000",
+      "@_uid": "2001",
+      "@_user": "乙",
+      "@_giftname": "棒棒糖",
+      "@_giftcount": "1",
+      "@_badges": "6=webcast/a.png",
+      "@_starGuard": "只嘟儿",
+    });
+    const result = generateMergedXmlContent([], [gift(), gift()], [], []);
+    const rows = [...result.matchAll(/<gift\s([^>]*)>/g)].map((m) => m[1]);
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain('badges="6=webcast/a.png"');
+    expect(rows[0]).toContain('starGuard="只嘟儿"');
+    expect(rows[1]).not.toContain("badges=");
+    expect(rows[1]).not.toContain("starGuard=");
+  });
+
+  it("旧 XML（无徽章属性）合并不新增徽章列", () => {
+    const result = generateMergedXmlContent(
+      [{ "@_p": "1,1,25,16777215,0,0,1001,1001,0", "@_user": "甲", "#text": "旧弹幕" }],
+      [],
+      [],
+      [],
+    );
+    expect(result).not.toContain("badges=");
+    expect(result).not.toContain("starGuard=");
+  });
+
   it("应处理空数组输入", () => {
     const result = generateMergedXmlContent([], [], [], []);
 
@@ -863,6 +933,31 @@ ${body}
       expect.objectContaining({ "@_uid": "111111", "@_nick": "A", "@_a": "first-a.png" }),
       expect.objectContaining({ "@_uid": "111111", "@_nick": "B", "@_a": "first-b.png" }),
     ]);
+  });
+
+  it("头像框与头像各自首见折叠：首条有头像无框、后续有框时框不能被吃掉", async () => {
+    const first = wrap(
+      inlineStyle,
+      `<rank ts="1.000"><u uid="111111" nick="A" a="a.png"/><u uid="111111" nick="B" a="b.png"/></rank>`,
+    );
+    const second = wrap(
+      inlineStyle,
+      `<rank ts="2.000"><u uid="111111" nick="A" frame="f-a.png"/><u uid="111111" nick="B" frame="f-b.png"/></rank>
+<rank ts="3.000"><u uid="111111" nick="A" frame="dup.png"/></rank>`,
+    );
+
+    const { root } = await mergeTwo(first, second);
+    const frames = root.rank
+      .flatMap((snapshot: any) => snapshot.u)
+      .filter((user: any) => user["@_frame"]);
+    expect(frames).toEqual([
+      expect.objectContaining({ "@_uid": "111111", "@_nick": "A", "@_frame": "f-a.png" }),
+      expect.objectContaining({ "@_uid": "111111", "@_nick": "B", "@_frame": "f-b.png" }),
+    ]);
+    // 头像仍只保留首见的两条，不因框的加入而重复
+    expect(
+      root.rank.flatMap((snapshot: any) => snapshot.u).filter((user: any) => user["@_a"]),
+    ).toHaveLength(2);
   });
 
   it.each(["旧→新", "新→旧"])("%s 混用时应选新样式，并把旧声明折叠为首见内联", async (order) => {

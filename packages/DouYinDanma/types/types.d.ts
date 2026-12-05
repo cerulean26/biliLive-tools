@@ -98,6 +98,16 @@ interface Image {
   avgColor: string;
   FlexSettingList?: { settingListList?: string[] };
   TextSettingList?: { settingListList?: string[] };
+  /** 图片类型，与 `badgeInfoMap` 的键不是同一套编号；公域徽章采集只读键，不依赖此字段判定 */
+  imageType?: number;
+  /** 徽章展示内容：`level` 是画在图里的数值，`name` 仅键 12 的星守护有值 */
+  content?: {
+    name?: string;
+    fontColor?: string;
+    level?: string;
+    alternativeText?: string;
+  };
+  isAnimated?: boolean;
 }
 
 interface Gift {

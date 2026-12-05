@@ -442,6 +442,10 @@ export const _genHotProgress = async (
 // 定义XML弹幕数据的接口
 interface DanmuItem {
   "@_p": string;
+  /** 公域徽章地址列表（首见弹幕内联），格式 `键=相对uri|…` */
+  "@_badges"?: string;
+  /** 星守护名字（首见弹幕内联，仅键 12 有值） */
+  "@_starGuard"?: string;
 }
 
 interface CommonItem {
@@ -563,27 +567,39 @@ const adaptGiftAssetsToInlineStyle = (gifts: CommonItem[], extras: XmlExtras | n
   }
 
   const seenRankKeys = new Set<string>();
+  // 头像框与头像必须各自判定首见：旧产物只有 @_a，若共用同一集合，
+  // 「首条有头像无框、后续才有框」会在首条就把键占掉，框被误删。
+  const seenRankFrameKeys = new Set<string>();
   const rank = (extras?.rank ?? []).map((snapshot) => {
     const users = Array.isArray(snapshot?.u) ? snapshot.u : snapshot?.u ? [snapshot.u] : [];
     return {
       ...snapshot,
       u: users.map((user: XmlItem) => {
         const key = mappingKey(user, "@_uid", "@_nick");
-        if (user["@_a"]) {
+        let result = user;
+        if (result["@_a"]) {
           if (seenRankKeys.has(key)) {
-            const duplicate = { ...user };
-            delete duplicate["@_a"];
-            return duplicate;
+            result = { ...result };
+            delete result["@_a"];
+          } else {
+            seenRankKeys.add(key);
           }
-          seenRankKeys.add(key);
-          return user;
+        } else {
+          const uri = legacyRankUsers.get(key);
+          if (uri && !seenRankKeys.has(key)) {
+            seenRankKeys.add(key);
+            result = { ...result, "@_a": uri };
+          }
         }
-        const uri = legacyRankUsers.get(key);
-        if (uri && !seenRankKeys.has(key)) {
-          seenRankKeys.add(key);
-          return { ...user, "@_a": uri };
+        if (result["@_frame"]) {
+          if (seenRankFrameKeys.has(key)) {
+            result = { ...result };
+            delete result["@_frame"];
+          } else {
+            seenRankFrameKeys.add(key);
+          }
         }
-        return user;
+        return result;
       }),
     };
   });
@@ -592,6 +608,31 @@ const adaptGiftAssetsToInlineStyle = (gifts: CommonItem[], extras: XmlExtras | n
     gifts: inlineGifts,
     extras: extras ? { ...extras, gi: [], rank, rankUsers: [] } : null,
   };
+};
+
+/**
+ * 合并多个分段时，每个分段各自会写一次徽章首见属性；按文档序只保留第一条，
+ * 其余剥掉 `@_badges` / `@_starGuard`，与录制端的「首见内联 + XSL key() 反查」一致。
+ *
+ * 键与 XSL 的 `badgeByUser` 相同：`concat(@uid,'|',@user)`；缺失 uid 的弹幕/礼物不参与去重
+ * （录制端也不会给它们写徽章属性），原样保留。`d` 与 `gift` 各自按文档序折叠，
+ * 跨类型由 XSL key() 合并反查。
+ */
+const dedupeBadgeFirstSeen = <T extends object>(items: T[]): T[] => {
+  const seen = new Set<string>();
+  return items.map((item) => {
+    const row = item as Record<string, any>;
+    if (!row["@_badges"]) return item;
+    const key = `${String(row["@_uid"] ?? "")}|${String(row["@_user"] ?? "")}`;
+    if (seen.has(key)) {
+      const duplicate = { ...row };
+      delete duplicate["@_badges"];
+      delete duplicate["@_starGuard"];
+      return duplicate as T;
+    }
+    seen.add(key);
+    return item;
+  });
 };
 
 /**
@@ -618,8 +659,11 @@ export function generateMergedXmlContent(
   const adapted = usesInlineGiftAssetStyle(styleContent)
     ? adaptGiftAssetsToInlineStyle(mergedGift, extras)
     : { gifts: mergedGift, extras };
-  const outputGift = adapted.gifts;
   const outputExtras = adapted.extras;
+  // 多个分段各自的首见属性合并后只保留文档序第一条（旧 XML 没有该属性，不受影响）
+  // 礼物与弹幕各自按文档序折叠；跨类型由 XSL 的 badgeByUser 共享反查。
+  const outputDanmuku = dedupeBadgeFirstSeen(mergedDanmuku);
+  const outputGift = dedupeBadgeFirstSeen(adapted.gifts);
 
   const builder = new XMLBuilder({
     ignoreAttributes: false,
@@ -637,7 +681,7 @@ export function generateMergedXmlContent(
       [styleTag]: styleContent,
       // 旧格式的礼物图标表要先于 gift 出现；新格式已折叠为 gift/@icon。
       ...(outputExtras?.gi?.length ? { gi: outputExtras.gi } : {}),
-      d: mergedDanmuku,
+      d: outputDanmuku,
       gift: outputGift,
       sc: mergedSc,
       guard: mergedGuard,
