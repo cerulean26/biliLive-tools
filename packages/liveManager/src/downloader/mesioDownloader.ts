@@ -161,6 +161,7 @@ export class mesioDownloader extends EventEmitter implements IDownloader {
         onUpdateLiveInfo: this.onUpdateLiveInfo,
       },
       opts.xmlSections,
+      opts.xmlPlatform,
     );
     this.getSavePath = opts.getSavePath;
     this.inputOptions = [];

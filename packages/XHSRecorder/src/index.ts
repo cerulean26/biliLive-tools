@@ -223,6 +223,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       disableDanma: this.disableProvideCommentsWhenRecording,
       videoFormat: this.videoFormat ?? "auto",
       debugLevel: this.debugLevel ?? "none",
+      // 小红书不产出徽章/等级/粉丝团/头像，样式表按上游列集合渲染
+      xmlPlatform: provider.id,
     },
     onEnd,
     async () => {

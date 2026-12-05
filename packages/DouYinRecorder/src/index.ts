@@ -317,6 +317,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         rank: this.saveRoomRank !== false,
         pk: this.savePk !== false,
       }),
+      // 抖音是唯一启用徽章/等级/粉丝团/头像/图标列的平台
+      xmlPlatform: provider.id,
       videoFormat: this.videoFormat ?? "auto",
       debugLevel: this.debugLevel ?? "none",
       onlyAudio: stream.onlyAudio,

@@ -206,6 +206,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       debugLevel: this.debugLevel ?? "none",
       proxy: this.proxy,
       onlyAudio: stream.onlyAudio,
+      // TikTok 不产出徽章/等级/粉丝团/头像，样式表按上游列集合渲染
+      xmlPlatform: provider.id,
       // headers: {
       //   Referer: TIKTOK_REFERER,
       //   "User-Agent": TIKTOK_USER_AGENT,

@@ -47,13 +47,19 @@ export class Segment extends EventEmitter {
   videoExt: TrueVideoFormat;
   /** 内嵌样式表保留的段；缺省（undefined）= 全量。只为透传给 XML 控制器。 */
   xmlSections?: readonly XmlSection[];
+  /** 平台 id（`provider.id`），决定样式表用抖音列集合还是上游列集合。同上只为透传。 */
+  xmlPlatform?: string;
   options?: { firstStartTime: number };
 
   constructor(
     getSavePath: GetSavePath,
     disableDanma: boolean,
     videoExt: TrueVideoFormat,
-    options?: { firstStartTime: number; xmlSections?: readonly XmlSection[] },
+    options?: {
+      firstStartTime: number;
+      xmlSections?: readonly XmlSection[];
+      xmlPlatform?: string;
+    },
   ) {
     super();
     this.getSavePath = getSavePath;
@@ -61,6 +67,7 @@ export class Segment extends EventEmitter {
     this.videoExt = videoExt;
     this.options = options;
     this.xmlSections = options?.xmlSections;
+    this.xmlPlatform = options?.xmlPlatform;
   }
 
   private getVideoFileCompletedPayload(): VideoFileCompletedPayload {
@@ -154,6 +161,7 @@ export class Segment extends EventEmitter {
       this.extraDataController = createRecordExtraDataController(
         `${this.outputVideoFilePath}.xml`,
         this.xmlSections,
+        this.xmlPlatform,
       );
     }
 
@@ -211,6 +219,7 @@ export class StreamManager extends EventEmitter {
       onUpdateLiveInfo: () => Promise<{ title?: string; cover?: string }>;
     },
     xmlSections?: readonly XmlSection[],
+    xmlPlatform?: string,
   ) {
     super();
     const startTime = Date.now();
@@ -233,6 +242,7 @@ export class StreamManager extends EventEmitter {
       this.segment = new Segment(getSavePath, disableDanma, this.videoExt, {
         firstStartTime: startTime,
         xmlSections,
+        xmlPlatform,
       });
       this.segment.on("DebugLog", (data) => {
         this.emit("DebugLog", data);
@@ -250,7 +260,11 @@ export class StreamManager extends EventEmitter {
       const extraDataSavePath = `${recordSavePath}.xml`;
 
       if (!disableDanma) {
-        this.extraDataController = createRecordExtraDataController(extraDataSavePath, xmlSections);
+        this.extraDataController = createRecordExtraDataController(
+          extraDataSavePath,
+          xmlSections,
+          xmlPlatform,
+        );
       }
     }
   }

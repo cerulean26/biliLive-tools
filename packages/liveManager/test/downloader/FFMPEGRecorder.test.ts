@@ -233,6 +233,7 @@ describe("FFmpegDownloader", () => {
         "mkv", // videoFormat
         { onUpdateLiveInfo: mockOnUpdateLiveInfo },
         undefined, // xmlSections（未传 = 全量）
+        undefined, // xmlPlatform（未传 = 按抖音处理）
       );
     });
 
@@ -260,6 +261,7 @@ describe("FFmpegDownloader", () => {
         "m4s", // videoFormat (auto-detected)
         { onUpdateLiveInfo: mockOnUpdateLiveInfo },
         undefined, // xmlSections（未传 = 全量）
+        undefined, // xmlPlatform（未传 = 按抖音处理）
       );
     });
 
@@ -289,6 +291,7 @@ describe("FFmpegDownloader", () => {
         "mkv",
         { onUpdateLiveInfo: mockOnUpdateLiveInfo },
         ["room", "pk"],
+        undefined, // xmlPlatform（未传 = 按抖音处理）
       );
     });
   });

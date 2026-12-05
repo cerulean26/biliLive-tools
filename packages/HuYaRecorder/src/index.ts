@@ -211,6 +211,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         pk: false,
         gift: this.saveGiftDanma !== false,
       }),
+      // 虎牙只有昵称与文本弹幕，连头像都没有 ⇒ 样式表按上游列集合
+      xmlPlatform: provider.id,
       videoFormat: this.videoFormat ?? "auto",
       debugLevel: this.debugLevel ?? "none",
       headers: {

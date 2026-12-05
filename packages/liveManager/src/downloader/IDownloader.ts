@@ -28,6 +28,13 @@ export interface BaseRecorderOptions {
    * 下载器只负责透传 —— 它看不到 `savePk` / `saveRoomRank` 这些语义。
    */
   xmlSections?: readonly XmlSection[];
+  /**
+   * 平台 id（`provider.id`，如 `"DouYin"` / `"Bilibili"`），决定内嵌样式表用哪套列集合：
+   * 只有抖音有徽章/等级/粉丝团/礼物头像/图标，其余平台按上游的 5 列渲染。
+   * 与 `xmlSections` 一样由录制器算好传进来，下载器只负责透传。
+   * 缺省（不传）按抖音处理 —— 漏传方向安全，不会把抖音已有列藏起来。
+   */
+  xmlPlatform?: string;
   formatName: FormatName;
   debugLevel?: "none" | "basic" | "verbose";
   headers?: {

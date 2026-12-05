@@ -276,6 +276,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         guard: this.saveGiftDanma !== false,
         sc: this.saveSCDanma !== false,
       }),
+      // B站没有徽章图/用户等级/粉丝团，样式表按上游列集合渲染（不带抖音那 5 列）
+      xmlPlatform: provider.id,
       videoFormat: this.videoFormat,
       debugLevel: this.debugLevel ?? "none",
       headers: {

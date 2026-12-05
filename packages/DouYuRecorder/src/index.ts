@@ -210,6 +210,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         gift: this.saveGiftDanma !== false,
         sc: this.saveSCDanma !== false,
       }),
+      // 斗鱼只有昵称/头像/等级，没有徽章图与粉丝团 ⇒ 样式表按上游列集合
+      xmlPlatform: provider.id,
       videoFormat: this.videoFormat ?? "auto",
       debugLevel: this.debugLevel ?? "none",
       onlyAudio: stream.onlyAudio,
