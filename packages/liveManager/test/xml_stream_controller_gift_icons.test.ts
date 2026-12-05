@@ -348,12 +348,13 @@ describe("礼物图标与头像首见内联", () => {
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    // img 只出现在内嵌样式表的模板里，共 11 个分支：头像(webcast / aweme-avatar 缺尺寸 / aweme)
+    // img 只出现在内嵌样式表的模板里，共 14 个分支：头像(webcast / aweme-avatar 缺尺寸 / aweme)
     // + 图标(webcast / aweme) + 贡献榜头像(webcast / aweme-avatar 缺尺寸 / aweme)
-    // + PK 选手头像(webcast / aweme-avatar 缺尺寸 / aweme)。
-    // 固定为 11 是有意的：将来新增分支却漏加 lazy/onerror 时，这里会红。
+    // + 贡献榜头像框(1 个分支) + PK 选手头像(webcast / aweme-avatar 缺尺寸 / aweme)
+    // + 弹幕徽章(星守护带名字 / 普通徽章)。
+    // 固定为 14 是有意的：将来新增分支却漏加 lazy/onerror 时，这里会红。
     const imgs = xml.match(/<img[^>]*>/g) ?? [];
-    expect(imgs).toHaveLength(11);
+    expect(imgs).toHaveLength(14);
     for (const tag of imgs) {
       expect(tag).toContain('loading="lazy"');
       expect(tag).toContain('decoding="async"');
@@ -408,7 +409,7 @@ describe("礼物图标与头像首见内联", () => {
     );
     const thConds = [...section.matchAll(/<z:if test="([^"]*)"><th>/g)].map((m) => m[1]);
     const tdConds = [...section.matchAll(/<z:if test="([^"]*)"><td>/g)].map((m) => m[1]);
-    expect(thConds).toEqual(["$hasAv", "$hasGi"]);
+    expect(thConds).toEqual(["$hasAv", "$hasBadges", "$hasGi"]);
     // 只包 th：表头 7 列、行 9 列，整表错位；只包 td：表头多出两个永远为空的格子
     expect(tdConds).toEqual(thConds);
   });

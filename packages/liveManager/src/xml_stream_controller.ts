@@ -10,6 +10,21 @@ import { Message } from "./common.js";
 import { buildPkUserMapXml, mergePkUserProfiles, type PkUserProfile } from "./pk_nickname_xml.js";
 
 const METADATA_PLACEHOLDER = "<!--METADATA_PLACEHOLDER-->";
+/**
+ * 唯一拥有「抖音专属列」的平台 id（`provider.id`）。
+ *
+ * 徽章 / 等级 / 粉丝团 / 礼物头像 / 礼物图标这五样全部来自抖音的
+ * `PublicAreaBadgeInfo` 与 `sender.avatar`(相对 uri) / `imageUri`，其他平台没有对应数据：
+ * B站的 `sender.avatar` 是绝对 URL、且没有用户等级；斗鱼/虎牙只有昵称与头像。
+ * 因此**非抖音平台一律按上游（renmu123）的列集合渲染**，只保留 5 列；
+ * 上游模板里从来没有这些列，多出来的就是「遗留的抖音字段」。
+ *
+ * ⚠️ 缺省（`platform` 未传）按抖音处理，与 `pickXmlSections` 的「漏传方向安全」一致：
+ * 漏传最多是多几列空值，而不是把抖音已有数据藏起来。
+ */
+const DOUYIN_PLATFORM = "DouYin";
+/** 平台是否启用抖音专属列与属性 */
+const isDouyinTemplate = (platform?: string) => platform == null || platform === DOUYIN_PLATFORM;
 // 礼物表 5 个 <img> 与贡献榜首列头像共用的属性（贡献榜复用它，保持表内图标等高）。
 // onerror 只移除自身：单元格仍在（列不会错位），但不留破图，也不会重复发请求。
 // 这是整份模板里**唯一**的内联脚本（弹幕表的 `<script>` 后处理已于 2026-11-05 移除，
@@ -86,13 +101,17 @@ const XML_KEY_PK = `<z:key name="pkByBattle" match="pk" use="string(@battle_id)"
 /** 礼物图标 + 头像反查 key */
 const XML_KEY_GIFT = `<z:key name="giftIconByGift" match="gift[@icon]" use="concat(@giftid,'|',@giftname)"/><z:key name="giftAvatarByUser" match="gift[@a]" use="concat(@uid,'|',@user)"/>`;
 /** 贡献榜头像反查 key：头像内联在首见 `<rank>/<u>` 上 */
-const XML_KEY_RANK = `<z:key name="rankAvatarByUser" match="rank/u[@a]" use="concat(@uid,'|',@nick)"/>`;
+const XML_KEY_RANK = `<z:key name="rankAvatarByUser" match="rank/u[@a or @frame]" use="concat(@uid,'|',@nick)"/>`;
+/** 弹幕徽章反查 key：徽章地址内联在首见 `<d @badges>` 上，按 (uid,昵称) 反查 */
+const XML_KEY_BADGE = `<z:key name="badgeByUser" match="d[@badges] | gift[@badges]" use="concat(@uid,'|',@user)"/>`;
 /** 主模板开头 */
 const XML_TPL_OPEN = `<z:template match="/">`;
 /** 礼物表是否写过头像（文档级判据，提成变量避免 O(n²)） */
 const XML_VAR_AV = `<z:variable name="hasAv" select="count(/i/gift[@a]) &gt; 0"/>`;
 /** 礼物表是否写过图标（首见礼物内联 `@icon`） */
 const XML_VAR_GI = `<z:variable name="hasGi" select="count(/i/gift[@icon]) &gt; 0"/>`;
+/** 弹幕表是否写过徽章（首见 `<d>` 内联 `@badges`），弹幕段恒在故无条件输出 */
+const XML_VAR_BADGE = `<z:variable name="hasBadges" select="count(/i/d[@badges] | /i/gift[@badges]) &gt; 0"/>`;
 /** html 骨架：title / style / 说明文案 + 信息表（房间号、主播名、弹幕） */
 const XML_SKELETON = `<html><meta name="viewport" content="width=device-width"/><title>弹幕文件 <z:value-of select="/i/metadata/user_name/text()"/></title><style>body{margin:0}h1,h2,p,table{margin-left:5px}table{border-spacing:0}td,th{border:1px solid grey;padding:1px 5px}th{position:sticky;top:0;background:#4098de}summary{cursor:pointer;font-weight:bold}tr:hover{background:#d9f4ff}div{overflow:auto;max-height:80vh;max-width:100vw;width:fit-content}tr.cur td{background:#fff8e1}</style><h1>弹幕XML文件</h1><p>本文件不支持在 IE 浏览器里预览，请使用 Chrome Firefox Edge 等浏览器。</p><p>文件用法参考文档 <a href="https://rec.danmuji.org/user/danmaku/">https://rec.danmuji.org/user/danmaku/</a></p><table><tr><td>房间号</td><td><z:value-of select="/i/metadata/room_id/text()"/></td></tr><tr><td>主播名</td><td><z:value-of select="/i/metadata/user_name/text()"/></td></tr><tr><td><a href="#d">弹幕</a></td><td>共<z:value-of select="count(/i/d)"/>条记录</td></tr>`;
 /** 导航：上船 */
@@ -107,26 +126,52 @@ const XML_NAV_ROOM = `<z:if test="/i/room"><tr><td><a href="#room">在线人数<
 const XML_NAV_RANK = `<z:if test="/i/rank"><tr><td><a href="#rank">贡献榜前 3</a></td><td>共<z:value-of select="count(/i/rank)"/>次变化</td></tr></z:if>`;
 /** 导航：PK */
 const XML_NAV_PK = `<z:if test="/i/pk"><tr><td><a href="#pk">PK</a></td><td>共<z:value-of select="count(/i/pk)"/>条记录</td></tr></z:if>`;
-/** 弹幕段（常驻）：关掉导航表 + 弹幕表 */
-const XML_BODY_D = `</table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th><th>出现时间</th><th>用户ID</th><th>弹幕</th><th>等级</th><th>粉丝团</th><th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="substring-before(@p,',')"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td><td><z:value-of select="@p"/></td></tr></z:for-each></table></div>`;
+/**
+ * 弹幕段（常驻）：关掉导航表 + 弹幕表。
+ *
+ * 抖音版 8 列（徽章 / 等级 / 粉丝团夹在中间），非抖音版 5 列 —— 与上游逐列一致。
+ * `douyin=false` 时 `$hasBadges` 与 `badgeImages` 也一并从头部移除（见 `buildXmlHeader`），
+ * 这里必须同步不引用它们：只留引用不留声明是 XSLT **编译期硬失败**（整页报错，不是静默降级）。
+ */
+const xmlBodyD = (douyin: boolean) =>
+  `</table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th>${douyin ? `<z:if test="$hasBadges"><th>徽章</th></z:if>` : ""}<th>出现时间</th><th>用户ID</th><th>弹幕</th>${douyin ? `<th>等级</th><th>粉丝团</th>` : ""}<th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td>${douyin ? `<z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if>` : ""}<td><z:call-template name="fmtTs"><z:with-param name="ts" select="substring-before(@p,',')"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td>${douyin ? `<td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td>` : ""}<td><z:value-of select="@p"/></td></tr></z:for-each></table></div>`;
 /** 段落：上船 */
 const XML_SEC_GUARD = `<z:if test="/i/guard"><h2 id="guard">舰长购买</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>舰长等级</th><th>购买数量</th><th>出现时间</th></tr><z:for-each select="/i/guard"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@level"/></td><td><z:value-of select="@count"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：SC */
 const XML_SEC_SC = `<z:if test="/i/sc"><h2 id="sc">SuperChat 醒目留言</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>内容</th><th>显示时长</th><th>价格</th><th>出现时间</th></tr><z:for-each select="/i/sc"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td><td><z:value-of select="@time"/></td><td><z:value-of select="@price"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：礼物 */
-const XML_SEC_GIFT = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><z:if test="$hasAv"><th>头像</th></z:if><th>用户名</th><th>用户ID</th><z:if test="$hasGi"><th>图标</th></z:if><th>礼物名</th><th>礼物数量</th><th>出现时间</th><th>等级</th><th>粉丝团</th></tr><z:for-each select="/i/gift"><tr><z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><z:if test="$hasGi"><td><z:variable name="gu" select="key('giftIconByGift',concat(@giftid,'|',@giftname))/@icon"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td></tr></z:for-each></table></div></z:if>`;
+const XML_SEC_GIFT = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><z:if test="$hasAv"><th>头像</th></z:if><th>用户名</th><z:if test="$hasBadges"><th>徽章</th></z:if><th>用户ID</th><z:if test="$hasGi"><th>图标</th></z:if><th>礼物名</th><th>礼物数量</th><th>出现时间</th><th>等级</th><th>粉丝团</th></tr><z:for-each select="/i/gift"><tr><z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@user"/></td><z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if><td><z:value-of select="@uid"/></td><z:if test="$hasGi"><td><z:variable name="gu" select="key('giftIconByGift',concat(@giftid,'|',@giftname))/@icon"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td></tr></z:for-each></table></div></z:if>`;
+/**
+ * 段落：礼物（非抖音平台）。
+ *
+ * 逐列对齐上游 `renmu123` 的礼物表：用户名 / 用户ID / 礼物名 / 礼物数量 / 出现时间。
+ * 头像、图标、徽章、等级、粉丝团五列全部依赖抖音字段（`sender.avatar` 相对 uri、
+ * `imageUri`、`PublicAreaBadgeInfo`），其他平台没有对应数据，因此不渲染也不写入（见
+ * `generateXmlContent` 的 `douyin` 分支）。抖音那份 `XML_SEC_GIFT` 保持原样，不受此处影响。
+ */
+const XML_SEC_GIFT_BASE = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>礼物名</th><th>礼物数量</th><th>出现时间</th></tr><z:for-each select="/i/gift"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：在线人数 */
 const XML_SEC_ROOM = `<z:if test="/i/room"><h2 id="room">在线人数</h2><div><details><z:if test="count(/i/room) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/room)"/> 次，只记人数变化）</summary><table><tr><th>变化时间</th><th>在线人数</th></tr><z:for-each select="/i/room"><tr><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@online"/></td></tr></z:for-each></table></details></div></z:if>`;
 /** 段落：贡献榜 */
-const XML_SEC_RANK = `<z:if test="/i/rank"><h2 id="rank">贡献榜前 3</h2><div><details><z:if test="count(/i/rank) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/rank)"/> 次，成员、名次或贡献值有变化才写入，末行即当前榜）</summary><table><tr><th>变化时间</th><th>第 1 名</th><th>第 2 名</th><th>第 3 名</th></tr><z:for-each select="/i/rank"><tr><z:if test="position() = last()"><z:attribute name="class">cur</z:attribute></z:if><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><z:variable name="u1" select="u[1]"/><z:variable name="u2" select="u[2]"/><z:variable name="u3" select="u[3]"/><td><z:if test="\$u1"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template><z:if test="string(\$u1/@score)"><br/><small style="color:#666;font-size:11px"><z:value-of select="\$u1/@score"/></small></z:if></z:if></td><td><z:if test="\$u2"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template><z:if test="string(\$u2/@score)"><br/><small style="color:#666;font-size:11px"><z:value-of select="\$u2/@score"/></small></z:if></z:if></td><td><z:if test="\$u3"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template><z:if test="string(\$u3/@score)"><br/><small style="color:#666;font-size:11px"><z:value-of select="\$u3/@score"/></small></z:if></z:if></td></tr></z:for-each></table></details></div></z:if>`;
+const XML_SEC_RANK = `<z:if test="/i/rank"><h2 id="rank">贡献榜前 3</h2><div><details><z:if test="count(/i/rank) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/rank)"/> 次，成员或名次有变化才写入，末行即当前榜）</summary><table><tr><th>变化时间</th><th>第 1 名</th><th>第 2 名</th><th>第 3 名</th></tr><z:for-each select="/i/rank"><tr><z:if test="position() = last()"><z:attribute name="class">cur</z:attribute></z:if><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><z:variable name="u1" select="u[1]"/><z:variable name="u2" select="u[2]"/><z:variable name="u3" select="u[3]"/><td><z:if test="\$u1"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template></z:if></td><td><z:if test="\$u2"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template></z:if></td><td><z:if test="\$u3"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template></z:if></td></tr></z:for-each></table></details></div></z:if>`;
 /** 段落：PK */
 const XML_SEC_PK = `<z:if test="/i/pk"><h2 id="pk">PK分数</h2><z:for-each select="/i/pk[generate-id()=generate-id(key('pkByBattle',string(@battle_id))[1])]"><z:variable name="pkRows" select="key('pkByBattle',string(@battle_id))"/><z:variable name="pkBid" select="string(@battle_id)"/><z:variable name="pkMeta" select="key('pkbByBattle',$pkBid)"/><z:variable name="pkFin" select="key('pkfByBattle',$pkBid)"/><z:variable name="hasTeam" select="$pkRows/player/@team_rank | $pkRows/player/@team_score | $pkFin/player/@team | $pkFin/player/@team_rank | $pkFin/player/@team_score"/><details><summary><z:if test="@battle_id"><z:attribute name="title">battle_id <z:value-of select="@battle_id"/></z:attribute></z:if>PK 场次 <z:value-of select="position()"/><z:if test="not(@battle_id)"><z:text>（未识别场次：缺 battle_id，按时间顺序合并显示）</z:text></z:if><z:if test="$pkMeta/@ts"><z:text> · 开始 </z:text><z:call-template name="fmtTs"><z:with-param name="ts" select="$pkMeta/@ts"/></z:call-template></z:if><z:if test="$pkMeta/@dur"><z:text> · 时长 </z:text><z:value-of select="$pkMeta/@dur"/><z:text> 秒</z:text></z:if></summary><div><table><tr><th>PK时间</th><th>主播</th><th>主播ID</th><th>分数</th><th>排名</th><z:if test="$hasTeam"><th>团队分数</th><th>团队排名</th></z:if></tr><z:for-each select="$pkRows"><z:for-each select="player"><tr><td><z:if test="position()=1"><z:call-template name="fmtTs"><z:with-param name="ts" select="../@ts"/></z:call-template></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:call-template name="pkScore"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:call-template name="pkTeamScore"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td><td><z:call-template name="pkTeamRank"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td></z:if></tr></z:for-each></z:for-each><z:if test="$pkFin/player[@score or @rank or @team or @team_score or @team_rank]"><z:for-each select="$pkFin/player"><tr><td><z:if test="position()=1"><z:text>结束</z:text></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:call-template name="pkScore"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:call-template name="pkTeamScore"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td><td><z:call-template name="pkTeamRank"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td></z:if></tr></z:for-each></z:if></table></div></details></z:for-each></z:if>`;
 /** 主模板收尾 */
 const XML_MAIN_CLOSE = `</html></z:template>`;
 /** 具名模板 fmtTs：唯一的秒数→`HH:MM:SS.mmm` 实现（弹幕段也用，故恒在） */
 const XML_FMTTS = `<z:template name="fmtTs"><z:param name="ts"/><z:value-of select="format-number(floor($ts div 3600),'00')"/><z:text>:</z:text><z:value-of select="format-number(floor(($ts mod 3600) div 60),'00')"/><z:text>:</z:text><z:value-of select="format-number($ts mod 60,'00.000')"/></z:template>`;
+/**
+ * 徽章图标递归模板：XSLT 1.0 没有 split()，靠 `substring-before/after` 逐段拆 `键=uri|…`。
+ *
+ * - `concat($raw,'|')` 保证最后一段（本身不含分隔符）也能被 `substring-before` 取出；
+ * - `substring-after($raw,'|')` 在无 `|` 时返回空串，正好作为递归终止条件；
+ * - 104 个实测 uri 全部以 `webcast/` 开头，统一走 p3 的 `~tplv-obj.webp`（保留 alpha）；
+ * - 键 12 且有 `@starGuard` 时，只给该枚徽章图加 `title` 悬浮名字，不再叠加白字
+ *   （星守护图本身 90×48、右侧留白有限，12px 白字遇长名字会溢出压到相邻列）；无图则不出孤名。
+ */
+const XML_BADGE_IMAGES = `<z:template name="badgeImages"><z:param name="raw"/><z:param name="starGuard"/><z:if test="string($raw)"><z:variable name="entry" select="substring-before(concat($raw,'|'),'|')"/><z:variable name="rest" select="substring-after($raw,'|')"/><z:variable name="bk" select="substring-before($entry,'=')"/><z:variable name="uri" select="substring-after($entry,'=')"/><z:choose><z:when test="$bk='12' and string($starGuard)"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:2px" title="{$starGuard}" src="https://p3-webcast.douyinpic.com/img/{$uri}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:2px" src="https://p3-webcast.douyinpic.com/img/{$uri}~tplv-obj.webp"/></z:otherwise></z:choose><z:call-template name="badgeImages"><z:with-param name="raw" select="$rest"/><z:with-param name="starGuard" select="$starGuard"/></z:call-template></z:if></z:template>`;
 /** 具名模板 rankAvatar */
-const XML_RANK_AVATAR = `<z:template name="rankAvatar"><z:param name="uid"/><z:param name="nick"/><z:variable name="ra" select="key('rankAvatarByUser',concat($uid,'|',$nick))/@a"/><z:if test="string($ra)"><z:choose><z:when test="starts-with($ra,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}"/></z:when><z:when test="starts-with($ra,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$ra}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$ra}.jpeg"/></z:otherwise></z:choose></z:if></z:template>`;
+const XML_RANK_AVATAR = `<z:template name="rankAvatar"><z:param name="uid"/><z:param name="nick"/><z:variable name="rh" select="key('rankAvatarByUser',concat($uid,'|',$nick))[1]"/><z:variable name="ra" select="$rh/@a"/><z:variable name="rf" select="$rh/@frame"/><z:if test="string($ra) or string($rf)"><span style="position:relative;display:inline-block;vertical-align:middle;margin-right:4px"><z:if test="string($ra)"><z:choose><z:when test="starts-with($ra,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$ra}"/></z:when><z:when test="starts-with($ra,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$ra}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$ra}.jpeg"/></z:otherwise></z:choose></z:if><z:if test="string($rf)"><img ${GIFT_IMG_ATTRS} style="position:absolute;left:0;top:0" src="https://p3-webcast.douyinpic.com/img/{$rf}~tplv-obj.webp"/></z:if></span></z:if></z:template>`;
 /** 具名模板 pkPlayer */
 const XML_PK_PLAYER = `<z:template name="pkPlayer"><z:param name="bid"/><z:param name="uid"/><z:variable name="p1" select="key('pkbByBattle',$bid)/player[@uid=$uid]"/><z:variable name="p2" select="key('pkfByBattle',$bid)/player[@uid=$uid]"/><z:variable name="a3" select="key('pkUserByUid',$uid)[1]/@a"/><z:variable name="av"><z:choose><z:when test="string($p1/@a)"><z:value-of select="$p1/@a"/></z:when><z:when test="string($p2/@a)"><z:value-of select="$p2/@a"/></z:when><z:otherwise><z:value-of select="$a3"/></z:otherwise></z:choose></z:variable><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if><z:variable name="n1" select="$p1/@nick"/><z:variable name="n2" select="$p2/@nick"/><z:variable name="n3" select="key('pkUserByUid',$uid)[1]/@nick"/><z:choose><z:when test="string($n1)"><z:value-of select="$n1"/></z:when><z:when test="string($n2)"><z:value-of select="$n2"/></z:when><z:when test="string($n3)"><z:value-of select="$n3"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
 /**
@@ -185,13 +230,22 @@ interface SectionNeeds {
  * 与平台能力（如抖音无 `<guard>` 消息路径）推导，而不是按数据。
  *
  * ⚠️ 三条「必须同生共死」的依赖，违反任何一条都是 XSLT **编译期硬失败**（浏览器直接报错，不是静默降级）：
- * - `fmtTs` ← 弹幕段（恒在），故此处无条件输出
+ * - `fmtTs` / `badgeImages` / `badgeByUser` / `$hasBadges` ← 弹幕段（恒在），故此处无条件输出
  * - `rankAvatar` / `rankNick` ← rank；`pkPlayer` / `pkScore` / `pkTeamScore` / `pkTeamRank` / `pkUserByUid` ← pk；`giftIconByGift` / `giftAvatarByUser` / `$hasAv` / `$hasGi` ← gift
  * - `expandLimit` ← room ∪ rank
  * 新增一种节点/段落时，type、本函数、以及调用方的 mask 三处要一起改。
+ *
+ * `platform` 只影响**列集合**，不影响段：抖音保留徽章/等级/粉丝团/头像/图标五列，
+ * 其余平台按上游 `renmu123` 的 5 列输出（见 `DOUYIN_PLATFORM`）。
+ * 抖音专属的 key / 变量 / `badgeImages` 模板必须与引用同生共死 —— `douyin=false` 时
+ * 四者全部不输出，否则 XSLT 编译期直接报错。缺省（不传 platform）按抖音处理。
  */
-export function buildXmlHeader(sections: readonly XmlSection[] = ALL_XML_SECTIONS): string {
+export function buildXmlHeader(
+  sections: readonly XmlSection[] = ALL_XML_SECTIONS,
+  platform?: string,
+): string {
   const on = new Set(sections);
+  const douyin = isDouyinTemplate(platform);
   const needs: SectionNeeds = {
     gift: on.has("gift"),
     room: on.has("room"),
@@ -202,10 +256,12 @@ export function buildXmlHeader(sections: readonly XmlSection[] = ALL_XML_SECTION
     XML_HEAD,
     needs.room || needs.rank ? XML_VAR_EXPAND : "",
     needs.pk ? XML_KEY_PK : "",
-    needs.gift ? XML_KEY_GIFT : "",
+    douyin && needs.gift ? XML_KEY_GIFT : "",
     needs.rank ? XML_KEY_RANK : "",
+    douyin ? XML_KEY_BADGE : "",
     XML_TPL_OPEN,
-    needs.gift ? XML_VAR_AV + XML_VAR_GI : "",
+    douyin && needs.gift ? XML_VAR_AV + XML_VAR_GI : "",
+    douyin ? XML_VAR_BADGE : "",
     XML_SKELETON,
     on.has("guard") ? XML_NAV_GUARD : "",
     on.has("sc") ? XML_NAV_SC : "",
@@ -213,15 +269,16 @@ export function buildXmlHeader(sections: readonly XmlSection[] = ALL_XML_SECTION
     needs.room ? XML_NAV_ROOM : "",
     needs.rank ? XML_NAV_RANK : "",
     needs.pk ? XML_NAV_PK : "",
-    XML_BODY_D,
+    xmlBodyD(douyin),
     on.has("guard") ? XML_SEC_GUARD : "",
     on.has("sc") ? XML_SEC_SC : "",
-    needs.gift ? XML_SEC_GIFT : "",
+    needs.gift ? (douyin ? XML_SEC_GIFT : XML_SEC_GIFT_BASE) : "",
     needs.room ? XML_SEC_ROOM : "",
     needs.rank ? XML_SEC_RANK : "",
     needs.pk ? XML_SEC_PK : "",
     XML_MAIN_CLOSE,
     XML_FMTTS,
+    douyin ? XML_BADGE_IMAGES : "",
     needs.rank ? XML_RANK_AVATAR : "",
     needs.pk ? XML_PK_PLAYER + XML_PK_SCORE + XML_PK_TEAM_SCORE + XML_PK_TEAM_RANK : "",
     needs.rank ? XML_RANK_NICK : "",
@@ -325,12 +382,18 @@ export interface XmlStreamController {
   getStats: () => XmlStreamStats;
 }
 
+/**
+ * @param platform 平台 id（`provider.id`）。只有 `"DouYin"` 会启用抖音专属列与属性，
+ *   其余平台按上游列集合产出；不传按抖音处理（漏传方向安全，见 `DOUYIN_PLATFORM`）。
+ */
 export function createRecordExtraDataController(
   savePath: string,
   sections: readonly XmlSection[] = ALL_XML_SECTIONS,
+  platform?: string,
 ): XmlStreamController {
+  const douyin = isDouyinTemplate(platform);
   const data: XmlStreamData = {
-    header: buildXmlHeader(sections),
+    header: buildXmlHeader(sections, platform),
     meta: {
       recordStartTimestamp: Date.now(),
     },
@@ -402,6 +465,9 @@ export function createRecordExtraDataController(
   /** 用户头像首见键：`avatarKey(uid, 昵称)` -> 相对路径。键为什么不是 uid 单独一个，见 `avatarKey`。
    * 只用于判断「本场是否已写过」，头像本身就地写在首见礼物的 `@a` 上，不另建 `<ui>` 表。 */
   const userAvatars = new Map<string, string>();
+  /** 弹幕徽章首见键：`avatarKey(uid, 昵称)`，与礼物头像/贡献榜头像共用同一套身份键规则。
+   * 徽章地址就地写在首见 `<d>` 的 `@badges` / `@starGuard` 上，XSL 用 `badgeByUser` 反查。 */
+  const badgeKeys = new Set<string>();
 
   const getStats = (): XmlStreamStats => ({
     danmaNum,
@@ -473,10 +539,11 @@ export function createRecordExtraDataController(
    */
   let lastRank: string | null = null;
   /**
-   * 贡献榜头像首见键：`(uid, 昵称)`。头像内联在首见 `<rank>/<u>` 的 `@a` 上。
+   * 贡献榜头像/头像框首见键：`(uid, 昵称)`。头像内联在 `@a`、头像框在 `@frame`，各自独立判定。
    * 键的口径见 {@link avatarKey}（含昵称是匿名 uid 逼出来的，不是冗余）。
    */
   const rankAvatarKeys = new Set<string>();
+  const rankFrameKeys = new Set<string>();
 
   /**
    * 串行化写入链。`setInterval` 触发的批次写入**不被 await**：若它还在 `await appendFile`
@@ -503,6 +570,8 @@ export function createRecordExtraDataController(
         newLastOnline,
         newLastRank,
         newRankAvatarKeys,
+        newRankFrameKeys,
+        newBadgeKeys,
       } = generateXmlContent(
         data.meta,
         messagesToWrite,
@@ -511,6 +580,9 @@ export function createRecordExtraDataController(
         lastOnline,
         lastRank,
         rankAvatarKeys,
+        rankFrameKeys,
+        badgeKeys,
+        douyin,
       );
       if (!hasPersistedHeader) {
         await initializeFile(xml);
@@ -524,6 +596,8 @@ export function createRecordExtraDataController(
       for (const iconKey of newGiftIconKeys) giftIconKeys.add(iconKey);
       for (const [userKey, uri] of newUserAvatars) userAvatars.set(userKey, uri);
       for (const userKey of newRankAvatarKeys) rankAvatarKeys.add(userKey);
+      for (const userKey of newRankFrameKeys) rankFrameKeys.add(userKey);
+      for (const userKey of newBadgeKeys) badgeKeys.add(userKey);
     } catch (error) {
       console.error("写入XML文件失败:", error);
       data.pendingMessages = [...messagesToWrite, ...data.pendingMessages];
@@ -621,6 +695,8 @@ export function createRecordExtraDataController(
     giftIconKeys.clear();
     userAvatars.clear();
     rankAvatarKeys.clear();
+    rankFrameKeys.clear();
+    badgeKeys.clear();
     lastOnline = null;
     // 去重基准与 `lastOnline` 同性质：flush 后不再接受新消息，复位只为两者保持一致。
     lastRank = null;
@@ -748,6 +824,10 @@ function generateXmlContent(
   lastOnline: string | null,
   lastRank: string | null,
   rankAvatarKeys: ReadonlySet<string>,
+  rankFrameKeys: ReadonlySet<string>,
+  badgeKeys: ReadonlySet<string>,
+  /** 平台是否启用抖音专属属性（`@level` / `@club_level` / `@badges` / `@starGuard` / `@icon` / `@a`） */
+  douyin: boolean,
 ): {
   xml: string;
   newGiftIconKeys: Set<string>;
@@ -755,18 +835,25 @@ function generateXmlContent(
   newLastOnline: string | null;
   newLastRank: string | null;
   newRankAvatarKeys: Set<string>;
+  newRankFrameKeys: Set<string>;
+  newBadgeKeys: Set<string>;
 } {
   const builder = new XMLBuilder({
     ignoreAttributes: false,
     attributeNamePrefix: "@@",
     format: true,
   });
+  /** 本批徽章首见键（跨批集合是入参 badgeKeys）；comment 映射就要用，必须先声明 */
+  const newBadgeKeys = new Set<string>();
 
   const comments = messages
     .filter((item) => item.type === "comment")
     .map((ele) => {
       const progress = Math.max((ele.timestamp - metadata.recordStartTimestamp) / 1000, 0);
-      const attrs = {
+      // 显式索引签名：`@@badges` / `@@starGuard` 是按「首见」动态补的，不在字面量里。
+      // 不写的话，消费方（`exports.types` 指向 src，用**录制器自己的** tsconfig 编译本文件，
+      // `noImplicitAny: true`）会报 TS7053 —— 本包的 tsconfig 把 noImplicitAny 关了，看不出来。
+      const attrs: Record<string, string | number> = {
         "@@p": "",
         "@@progress": progress,
         "@@mode": String(ele.mode ?? 1),
@@ -782,9 +869,30 @@ function generateXmlContent(
         "@@user": String(ele.sender?.name ?? ""),
         "@@uid": String(ele?.sender?.uid ?? ""),
         "@@timestamp": String(ele.timestamp),
-        "@@level": String(ele?.sender?.extra?.level ?? "0"),
-        "@@club_level": String(ele?.sender?.extra?.clubLevel ?? "0"),
+        // 等级/粉丝团是抖音 `PublicAreaBadgeInfo` 的产物，非抖音平台不写：
+        // 写了也只是恒 "0" 的空列（B站/虎牙根本没有 sender.extra），属于遗留字段。
+        ...(douyin
+          ? {
+              "@@level": String(ele?.sender?.extra?.level ?? "0"),
+              "@@club_level": String(ele?.sender?.extra?.clubLevel ?? "0"),
+            }
+          : {}),
       };
+      // 徽章地址只在「该 (uid,昵称) 首条带徽章的弹幕」上内联：跨批看 badgeKeys，批内看 newBadgeKeys。
+      // 只判跨批时，同一 10 秒窗口内第二条会覆盖首见；跨批集合在写盘成功后才提交，
+      // 写失败重试时不会误判「已写过」而漏掉内联属性（同礼物图标的双层判定）。
+      const extra = ele?.sender?.extra;
+      const badgeUris = douyin ? extra?.badgeUris : undefined;
+      if (typeof badgeUris === "string" && badgeUris) {
+        const uid = String(ele?.sender?.uid ?? "");
+        const userKey = uid ? avatarKey(uid, String(ele.sender?.name ?? "")) : "";
+        if (userKey && !badgeKeys.has(userKey) && !newBadgeKeys.has(userKey)) {
+          newBadgeKeys.add(userKey);
+          attrs["@@badges"] = badgeUris;
+          const starGuard = extra?.starGuardName;
+          if (typeof starGuard === "string" && starGuard) attrs["@@starGuard"] = starGuard;
+        }
+      }
       attrs["@@p"] = [
         attrs["@@progress"],
         attrs["@@mode"],
@@ -796,15 +904,23 @@ function generateXmlContent(
         attrs["@@uid"],
         attrs["@@weight"],
       ].join(",");
-      return pick(attrs, [
-        "@@p",
-        "#text",
-        "@@user",
-        "@@uid",
-        "@@timestamp",
-        "@@level",
-        "@@club_level",
-      ]);
+      return pick(
+        attrs,
+        douyin
+          ? [
+              "@@p",
+              "#text",
+              "@@user",
+              "@@uid",
+              "@@timestamp",
+              "@@level",
+              "@@club_level",
+              "@@starGuard",
+              "@@badges",
+            ]
+          : // 非抖音：与上游 `renmu123` 逐属性一致（p / text / user / uid / timestamp）
+            ["@@p", "#text", "@@user", "@@uid", "@@timestamp"],
+      );
     });
 
   // 本批首次出现的图标键与头像首见记录。礼物图按 (giftId, 礼物名)，头像按 (uid, 昵称)。
@@ -827,7 +943,7 @@ function generateXmlContent(
       // 是否取到首见就成了 flush 时机的隐式结果。
       // 不按 giftId 是否为空分流：空 id 的键是 `|礼物名`，天然与数字 id 的键不撞（见 giftIconKey）。
       let icon = "";
-      if (ele.imageUri && !giftIconKeys.has(iconKey) && !newGiftIconKeys.has(iconKey)) {
+      if (douyin && ele.imageUri && !giftIconKeys.has(iconKey) && !newGiftIconKeys.has(iconKey)) {
         newGiftIconKeys.add(iconKey);
         icon = ele.imageUri;
       }
@@ -838,6 +954,7 @@ function generateXmlContent(
       // XSL 用 `key('giftAvatarByUser',concat(@uid,'|',@user))[1]` 反查首见，见 `XML_KEY_GIFT` 与 `XML_SEC_GIFT`。
       let avatar = "";
       if (
+        douyin &&
         userKey &&
         ele.sender?.avatar &&
         !userAvatars.has(userKey) &&
@@ -845,6 +962,24 @@ function generateXmlContent(
       ) {
         newUserAvatars.set(userKey, ele.sender.avatar);
         avatar = ele.sender.avatar;
+      }
+      // 徽章与弹幕共用 badgeKeys/newBadgeKeys：同一 (uid,昵称) 全场只内联一次。
+      // 礼物可能先于弹幕出现，因此礼物也要能成为首见载体；XSL 的 badgeByUser 同时匹配 d 与 gift。
+      const badgeExtra = ele?.sender?.extra;
+      const badgeUris = douyin ? badgeExtra?.badgeUris : undefined;
+      let badges = "";
+      let starGuard = "";
+      if (
+        typeof badgeUris === "string" &&
+        badgeUris &&
+        userKey &&
+        !badgeKeys.has(userKey) &&
+        !newBadgeKeys.has(userKey)
+      ) {
+        newBadgeKeys.add(userKey);
+        badges = badgeUris;
+        const sg = badgeExtra?.starGuardName;
+        if (typeof sg === "string" && sg) starGuard = sg;
       }
       return {
         "@@ts": progress,
@@ -854,12 +989,22 @@ function generateXmlContent(
         "@@user": userName,
         "@@uid": uid,
         "@@timestamp": String(ele.timestamp),
-        "@@level": String(ele?.sender?.extra?.level ?? "0"),
-        "@@club_level": String(ele?.sender?.extra?.clubLevel ?? "0"),
+        // 以下全部是抖音专属：等级/粉丝团来自 `PublicAreaBadgeInfo`，`@giftid` 只服务于
+        // 图标反查键，`@icon`/`@a` 是抖音相对 uri 的首见内联。非抖音一律不写，
+        // 产物属性集与上游 `renmu123` 逐项一致（ts/giftname/giftcount/price/user/uid/timestamp）。
+        ...(douyin
+          ? {
+              "@@level": String(ele?.sender?.extra?.level ?? "0"),
+              "@@club_level": String(ele?.sender?.extra?.clubLevel ?? "0"),
+            }
+          : {}),
+        // 与弹幕同款属性顺序：club_level → starGuard → badges
+        ...(starGuard ? { "@@starGuard": starGuard } : {}),
+        ...(badges ? { "@@badges": badges } : {}),
         // 查图标的键由 giftid 与 giftname 共同拼成（见 giftIconKey），缺 giftid 就退回「只按名字」，
         // 同名不同 id 会串图 —— 所以有值时一定要写。为空（wire 里没这个字段）才省掉这两个字节：
         // XPath 里不存在的属性按空串参与 concat，键仍是 `|礼物名`，与首见礼物的 `@icon` 对得上。
-        ...(giftId ? { "@@giftid": giftId } : {}),
+        ...(douyin && giftId ? { "@@giftid": giftId } : {}),
         // 图标与头像都只在首见那条上出现，XSL 按复合键反查（不是逐条都写）。
         ...(icon ? { "@@icon": icon } : {}),
         ...(avatar ? { "@@a": avatar } : {}),
@@ -994,24 +1139,24 @@ function generateXmlContent(
     newLastOnline = ele.online;
   }
 
-  // 贡献榜：**只写「与上次记录不一致」的那一次** —— 判定是整条保序 `(uid, 昵称, 贡献值)` 序列，
-  // 所以换人、名次变动（含轮转、换回）、同一 uid 改名、榜上某人涨分都算「不一致」。
-  // 把贡献值并进键是刻意的：XSL 每行都显示该快照时刻的数值，若只在名单变化时才写，
-  // 末行会长期停在几分钟前的旧金额 —— 那比不显示更糟。代价是「涨分但名次不变」也会多一行。
+  // 贡献榜：**只写「与上次记录不一致」的那一次** —— 判定是整条保序 `(uid, 昵称, 头像框)` 序列，
+  // 所以换人、名次变动（含轮转、换回）、改名、头像框变化都算「不一致」。
+  // 不再把贡献值并进键：数据源已切到字段 2（`ranks`），它不带金额，XSL 也不再显示金额。
+  // 头像框必须进键：若某人首条无框、后续才有框而键不含它，那一条会被去重吃掉，框永远写不进 XML。
   // 键必须保序（见控制器 `lastRank`）：排序后轮转会被判成没变。
   // 同内容重推（服务端按 ~1.4 s 节拍广播）在这里被吃光；首个快照总是写（lastRank 为 null）。
   const rankSnapshots: Array<{
     "@@ts": number;
-    u: Array<{ "@@uid": string; "@@nick"?: string; "@@score"?: string; "@@a"?: string }>;
+    u: Array<{ "@@uid": string; "@@nick"?: string; "@@a"?: string; "@@frame"?: string }>;
   }> = [];
   const newRankAvatarKeys = new Set<string>();
+  const newRankFrameKeys = new Set<string>();
   let newLastRank = lastRank;
   for (const ele of messages) {
     if (ele.type !== "room_rank") continue;
     // 用 JSON 而不是 `join("|")`：昵称是用户可控的，`|` 既可能出现在昵称里、
     // 又是 `avatarKey` 的内部隔符，拼串会造出「不同快照 = 同一键」的假相等。
-    // 贡献值同样并入键：缺值统一成空串，避免 undefined 在 JSON 里变成 null 而制造两种键。
-    const key = JSON.stringify(ele.users.map((user) => [user.uid, user.nick, user.score ?? ""]));
+    const key = JSON.stringify(ele.users.map((user) => [user.uid, user.nick, user.frameUri ?? ""]));
     if (key === newLastRank) continue;
     newLastRank = key;
     const progress = Math.max((ele.timestamp - metadata.recordStartTimestamp) / 1000, 0);
@@ -1026,14 +1171,19 @@ function generateXmlContent(
           newRankAvatarKeys.add(userKey);
           avatar = user.avatarUri;
         }
+        // 头像框与头像各自首见：旧产物没有 `@frame`，不能借头像的首见位置推断框是否已写。
+        let frame = "";
+        if (user.frameUri && !rankFrameKeys.has(userKey) && !newRankFrameKeys.has(userKey)) {
+          newRankFrameKeys.add(userKey);
+          frame = user.frameUri;
+        }
         // ⚠️ `@nick` 是 XSL 侧 `rankAvatarByUser` 键的组成部分（`concat(@uid,'|',@nick)`），
-        // 删掉会让头像查不到；昵称显示本身已不再查表，缺昵称时直接回退 uid。
-        // `@score` 缺省时整个属性省掉：XSL 用 string(@score) 判空，写 "" 与不写等价但更占体积。
+        // 删掉会让头像/头像框查不到；昵称显示本身已不再查表，缺昵称时直接回退 uid。
         return {
           "@@uid": user.uid,
           ...(user.nick ? { "@@nick": user.nick } : {}),
-          ...(user.score ? { "@@score": user.score } : {}),
           ...(avatar ? { "@@a": avatar } : {}),
+          ...(frame ? { "@@frame": frame } : {}),
         };
       }),
     });
@@ -1067,6 +1217,8 @@ function generateXmlContent(
     newLastOnline,
     newLastRank,
     newRankAvatarKeys,
+    newRankFrameKeys,
+    newBadgeKeys,
   };
 }
 

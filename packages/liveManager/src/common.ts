@@ -106,11 +106,9 @@ export interface RoomStats {
 /**
  * 直播间贡献榜（前三名）快照。
  *
- * 取值来自 `WebcastRoomRankMessage` 的**字段 3**（proto 名 `audience_ranks`，实测 9 条），
- * 由 `buildRoomRankMessage` **截前 3 名**后交付：字段 3 是唯一带贡献值（`score`）的通道，
- * 字段 2 的 `ranks` 只有 3 条 user、没有任何金额，仅作兜底。
- * 名次仍靠**数组顺序**（index 0 = 第 1 名）：字段 3 虽然带显式 `rank`，实测与下标恒等，不额外落一份。
- * ⚠️ 条目级 `RoomRank.scoreStr(2)` / `profileHidden(3)` 实测 204/204 从未下发，别按它们读。
+ * 取值来自 `WebcastRoomRankMessage` 的**字段 2**（proto 名 `ranks`，实测恒 3 条），
+ * 由 `buildRoomRankMessage` 原样交付。按需求放弃金额展示，不再读带 `score` 的字段 3。
+ * 名次靠**数组顺序**（index 0 = 第 1 名）。头像框取 `user.Border.icon.uri`，与头像同样首见内联。
  * ⚠️ 服务端把它当**状态广播**：同一份快照按 ~1.4 s 节拍重推，甚至换新 msgId 而内容逐字不变
  * （实测 30 s 收到 21 条，只有 3 个 msgId 且三者内容相同）。去重见控制器的 `lastRank`。
  */
@@ -123,8 +121,8 @@ export interface RoomRank {
     nick: string;
     /** 头像相对路径（实测全是 `100x100/aweme-avatar/…`，无扩展名，由消费方拼 CDN 前缀） */
     avatarUri?: string;
-    /** 贡献值原样十进制串（音浪），**不做万/亿格式化**；来源缺失时该属性缺席，显示层须能留空 */
-    score?: string;
+    /** 头像框相对路径（实测 `webcast/…png`，由消费方拼 `~tplv-obj.webp` 前缀） */
+    frameUri?: string;
   }[];
 }
 
