@@ -46,6 +46,8 @@ export interface RecorderCreateOpts<E extends AnyObject = UnknownObject> {
   saveGiftIcon?: boolean;
   // 保存送礼用户头像（仅抖音）
   saveGiftAvatar?: boolean;
+  // 保存徽章与等级（仅抖音）
+  saveBadge?: boolean;
   // 保存高能弹幕
   saveSCDanma?: boolean;
   /** 保存封面 */
@@ -140,6 +142,7 @@ export type SerializedRecorder<E extends AnyObject> = PickRequired<RecorderCreat
     | "saveRoomRank"
     | "saveGiftIcon"
     | "saveGiftAvatar"
+    | "saveBadge"
     | "disableProvideCommentsWhenRecording"
     | "liveInfo"
     | "uid"

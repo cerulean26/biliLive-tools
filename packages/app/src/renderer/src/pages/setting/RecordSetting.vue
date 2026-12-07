@@ -717,6 +717,22 @@
               :disabled="config.recorder.disableProvideCommentsWhenRecording"
             />
           </n-form-item>
+          <n-form-item
+            :class="{
+              'form-item-disabled': config.recorder.disableProvideCommentsWhenRecording,
+            }"
+          >
+            <template #label>
+              <Tip
+                text="徽章与等级"
+                tip="把用户徽章、用户等级与粉丝团等级记录到 XML，供录制预览显示。粉丝团熄灭时仍记录等级，预览中标为灰色。关闭后弹幕表与礼物表的「徽章」「等级」「粉丝团」三列一起隐藏"
+              ></Tip>
+            </template>
+            <n-switch
+              v-model:value="config.recorder.saveBadge"
+              :disabled="config.recorder.disableProvideCommentsWhenRecording"
+            />
+          </n-form-item>
           <div v-if="giftAssetsHintVisible" class="disabled-hint">
             需先在<span class="goto-link" @click="gotoGiftDanmaSetting">「基础设置」</span
             >开启「保存礼物」，否则以下两项收不到礼物数据

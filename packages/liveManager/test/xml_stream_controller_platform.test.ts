@@ -75,6 +75,10 @@ describe("模板列集合按平台分叉", () => {
       expect(header, platform).not.toContain("$hasBadges");
       expect(header, platform).not.toContain("$hasAv");
       expect(header, platform).not.toContain("$hasGi");
+      expect(header, platform).not.toContain("$hasLevel");
+      expect(header, platform).not.toContain("$hasClub");
+      // 灰态标记是抖音专属，非抖音模板连样式分支都不能留
+      expect(header, platform).not.toContain("club_state");
       // 弹幕表 5 列 + 礼物表 5 列
       expect(header, platform).toContain(
         "<th>用户名</th><th>出现时间</th><th>用户ID</th><th>弹幕</th><th>参数</th>",
@@ -160,6 +164,17 @@ describe("非抖音产物不写抖音专属属性", () => {
         extra: { level: "25", clubLevel: "11", badgeUris: "6=webcast/a.png" },
       },
     });
+    // 灰态粉丝团（写法 B）：等级照写，另附 `club_state="gray"` 供模板置灰
+    controller.addMessage({
+      type: "comment",
+      timestamp: start + 1500,
+      text: "灰",
+      sender: {
+        uid: "2",
+        name: "乙",
+        extra: { level: "14", clubLevel: "3", clubState: "gray" },
+      },
+    });
     controller.addMessage({
       type: "give_gift",
       timestamp: start + 2000,
@@ -172,21 +187,90 @@ describe("非抖音产物不写抖音专属属性", () => {
         uid: "1",
         name: "甲",
         avatar: "webcast/y.png",
-        extra: { level: "25", clubLevel: "11" },
+        // 礼物侧同样支持灰态：与弹幕共用属性写入路径
+        extra: { level: "25", clubLevel: "11", clubState: "gray" },
       },
     });
     await controller.flush();
 
     const xml = await fs.readFile(savePath, "utf8");
-    const [d] = attrsOf(xml, "d");
+    const [d, grayD] = attrsOf(xml, "d");
     expect(d.level).toBe("25");
     expect(d.club_level).toBe("11");
     expect(d.badges).toBe("6=webcast/a.png");
+    // 公开粉丝团不写 club_state：缺省即公开
+    expect(d).not.toHaveProperty("club_state");
+    // 灰态：等级照写（写法 B），另带 club_state 供模板置灰
+    expect(grayD.level).toBe("14");
+    expect(grayD.club_level).toBe("3");
+    expect(grayD.club_state).toBe("gray");
     const [gift] = attrsOf(xml, "gift");
     expect(gift.level).toBe("25");
     expect(gift.club_level).toBe("11");
+    expect(gift.club_state).toBe("gray");
     expect(gift.a).toBe("webcast/y.png");
     expect(gift.icon).toBe("webcast/x.png");
     expect(gift.giftid).toBe("1");
+  });
+});
+
+describe("saveBadge 关闭后的产物（采集层返回空 extra）", () => {
+  it("抖音也不写等级/粉丝团/徽章，两列随 $hasLevel/$hasClub 消失", async () => {
+    const { controller, savePath, start } = await makeController("DouYin");
+    // `pickBadgeAssets(info, { saveBadge: false })` 的返回值就是这个空对象
+    controller.addMessage({
+      type: "comment",
+      timestamp: start + 1000,
+      text: "hi",
+      sender: { uid: "1", name: "甲", extra: {} },
+    });
+    controller.addMessage({
+      type: "give_gift",
+      timestamp: start + 2000,
+      name: "小心心",
+      count: 1,
+      price: 1,
+      giftId: "1",
+      imageUri: "webcast/x.png",
+      sender: { uid: "1", name: "甲", avatar: "webcast/y.png", extra: {} },
+    });
+    await controller.flush();
+
+    const xml = await fs.readFile(savePath, "utf8");
+    const [d] = attrsOf(xml, "d");
+    // ⛔ 曾经这里有 `?? "0"` 兜底，关掉开关会写出一排 level="0"；空属性集才是正确形态
+    for (const key of ["level", "club_level", "badges", "starGuard"]) {
+      expect(d, `<d> 不应有 ${key}`).not.toHaveProperty(key);
+    }
+    const [gift] = attrsOf(xml, "gift");
+    for (const key of ["level", "club_level", "badges", "starGuard"]) {
+      expect(gift, `<gift> 不应有 ${key}`).not.toHaveProperty(key);
+    }
+    // 头像与图标开关没动，仍应保留
+    expect(gift.a).toBe("webcast/y.png");
+    expect(gift.icon).toBe("webcast/x.png");
+  });
+
+  it("等级属性缺失时，无徽章用户不再出现 0 占位", async () => {
+    const { controller, savePath, start } = await makeController("DouYin");
+    // 一条有等级、一条没有（平台没下发键 6）：后者不该被兜底成 "0"
+    controller.addMessage({
+      type: "comment",
+      timestamp: start + 1000,
+      text: "有等级",
+      sender: { uid: "1", name: "甲", extra: { level: "25" } },
+    });
+    controller.addMessage({
+      type: "comment",
+      timestamp: start + 2000,
+      text: "无等级",
+      sender: { uid: "2", name: "乙", extra: {} },
+    });
+    await controller.flush();
+
+    const xml = await fs.readFile(savePath, "utf8");
+    const ds = attrsOf(xml, "d");
+    expect(ds[0].level).toBe("25");
+    expect(ds[1]).not.toHaveProperty("level");
   });
 });

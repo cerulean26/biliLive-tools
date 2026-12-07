@@ -111,8 +111,8 @@ describe("模板内容一致性", () => {
  * 2. 64 种段组合下，`call-template` / `key()` / 顶层变量的引用都能在同串里找到定义；
  * 3. 每段的导航行与段落由同一个位控制（不能出现「导航有链接、点进去没段落」）。
  */
-const GOLDEN_SHA = "99cb7e9b2baeeb17d8e194483c57c765c44a14e53e7362b412ed6abd0ff77fd3";
-const GOLDEN_BYTES = 20345;
+const GOLDEN_SHA = "facae7e32551df23e85bf45909b1b683977363f3b23a6d8a9284399048f1274a";
+const GOLDEN_BYTES = 21070;
 
 /** 引用 → 声明的兜底扫描：缺一个就是 XSLT 编译期错误，浏览器整页显示错误而不是表格。 */
 function assertResolvable(header: string, label: string) {
@@ -124,7 +124,7 @@ function assertResolvable(header: string, label: string) {
   const keyRefs = new Set([...header.matchAll(/key\('([^']+)'/g)].map((m) => m[1]));
   for (const k of keyRefs) expect(keyDecls.has(k), `${label}: key('${k}') 无声明`).toBe(true);
 
-  for (const v of ["expandLimit", "hasAv", "hasGi", "hasBadges"]) {
+  for (const v of ["expandLimit", "hasAv", "hasGi", "hasBadges", "hasLevel", "hasClub"]) {
     expect(
       header.includes(`<z:variable name="${v}"`),
       `${label}: 变量 $${v} 引用与声明不一致`,
@@ -174,7 +174,7 @@ describe("buildXmlHeader 按需裁剪", () => {
     expect(min).toContain('<z:if test="$hasBadges">');
     expect(min).not.toContain('<z:if test="/i/');
     // 全量头部 → 只剩弹幕；这个数字是「按需裁剪」的实际收益
-    expect(Buffer.byteLength(min)).toBe(3760);
+    expect(Buffer.byteLength(min)).toBe(4210);
   });
 
   it("头部以换行结尾，数据不会贴在 </RecorderXmlStyle> 后面", async () => {

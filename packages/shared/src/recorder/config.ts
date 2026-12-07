@@ -242,6 +242,7 @@ export default class RecorderConfig {
       saveRoomRank: getValue("saveRoomRank") ?? true,
       saveGiftIcon: getValue("saveGiftIcon") ?? true,
       saveGiftAvatar: getValue("saveGiftAvatar") ?? true,
+      saveBadge: getValue("saveBadge") ?? true,
       saveSCDanma: getValue("saveSCDanma") ?? true,
       saveDanmaStats2DB: getValue("saveDanmaStats2DB") ?? false,
       saveCover: getValue("saveCover") ?? false,

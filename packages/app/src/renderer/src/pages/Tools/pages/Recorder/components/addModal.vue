@@ -836,6 +836,17 @@
               v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
             >
               <template #label>
+                <span class="inline-flex"> 徽章与等级 </span>
+              </template>
+              <n-switch v-model:value="config.saveBadge" :disabled="globalFieldsObj.saveBadge" />
+              <n-checkbox v-model:checked="globalFieldsObj.saveBadge" class="global-checkbox"
+                >全局</n-checkbox
+              >
+            </n-form-item>
+            <n-form-item
+              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
+            >
+              <template #label>
                 <span class="inline-flex"> 礼物图片 </span>
               </template>
               <n-switch
@@ -990,6 +1001,7 @@ const globalFieldsObj = ref<Record<NonNullable<Recorder["noGlobalFollowFields"]>
     saveRoomRank: true,
     saveGiftIcon: true,
     saveGiftAvatar: true,
+    saveBadge: true,
     saveSCDanma: true,
     saveDanmaStats2DB: true,
     segment: true,
@@ -1125,6 +1137,7 @@ const initGlobalFields = () => {
     saveRoomRank: !(config.value?.noGlobalFollowFields ?? []).includes("saveRoomRank"),
     saveGiftIcon: !(config.value?.noGlobalFollowFields ?? []).includes("saveGiftIcon"),
     saveGiftAvatar: !(config.value?.noGlobalFollowFields ?? []).includes("saveGiftAvatar"),
+    saveBadge: !(config.value?.noGlobalFollowFields ?? []).includes("saveBadge"),
     saveSCDanma: !(config.value?.noGlobalFollowFields ?? []).includes("saveSCDanma"),
     saveDanmaStats2DB: !(config.value?.noGlobalFollowFields ?? []).includes("saveDanmaStats2DB"),
     segment: !(config.value?.noGlobalFollowFields ?? []).includes("segment"),
@@ -1216,6 +1229,9 @@ watch(
     }
     if (val.saveGiftAvatar) {
       config.value.saveGiftAvatar = appConfig.value.recorder.saveGiftAvatar;
+    }
+    if (val.saveBadge) {
+      config.value.saveBadge = appConfig.value.recorder.saveBadge;
     }
     if (val.saveSCDanma) {
       config.value.saveSCDanma = appConfig.value.recorder.saveSCDanma;

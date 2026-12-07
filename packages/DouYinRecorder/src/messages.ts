@@ -475,10 +475,25 @@ export interface BadgeAssets {
   badgeUris?: string;
   /** 键 12 的 `content.name`（星守护名字）；无名字或 uri 为空时不写 */
   starGuardName?: string;
-  /** 键 6 的 `content.level`，缺省 "0" */
-  level: string;
-  /** 键 12 的 `content.level`，缺省 "0"；粉丝团熄灭时无键 12，故为 "0" */
-  clubLevel: string;
+  /** 键 6 的 `content.level`；平台没下发该键时**不存在**（不再写 "0" 占位） */
+  level?: string;
+  /**
+   * 键 12 的 `content.level`。
+   *
+   * 灰态粉丝团（平台不下发键 12）改取 `FansClub.data.level`，同时置 `clubState`；
+   * 无粉丝团时仍然不存在。
+   */
+  clubLevel?: string;
+  /**
+   * 粉丝团灰态标记：只有「公域徽章无键 12 + `FansClub.data.level > 0` +
+   * `userFansClubStatus === 2`（proto 字段 `user_fans_club_status`，运行时驼峰；实测 2=熄灭）」
+   * 三者同时成立才写 `"gray"`。
+   *
+   * 目的是让产物能区分「灰态」与「没有粉丝团」—— 两者在 `PublicAreaBadgeInfo`
+   * 层面同形（都无键 12），唯一差别在 `FansClub.data`。此时 `clubLevel` 取
+   * `FansClub.data.level`，预览以灰色数字展示（写法 B）。
+   */
+  clubState?: "gray";
 }
 
 const BADGE_KEY_LEVEL = "6";
@@ -513,15 +528,37 @@ export function decodeBadgeMapKey(raw: string): string {
  *   645/10,392 条里与之不同，不能按 map 顺序）；`badgeList` 缺失时降级用 map 枚举序
  *   （纯数字键由 JS 引擎按数值升序枚举，不等于写入序 —— 这是降级路径的固有行为）。
  * - `uri` 含 `|` 或 `=` 会破坏 `@badges` 编码，整枚跳过（实测 104 个 uri 均未命中）。
- * - `level` / `clubLevel` 分别取键 6 / 12 的 `content.level`，**缺省 "0"**：
- *   粉丝团熄灭时平台不下发键 12，不能沿用 `FansClub.data.level`（那是非公开灰态值）。
+ * - `level` / `clubLevel` 分别取键 6 / 12 的 `content.level`，**没有就留空**；
+ *   不写 "0" 占位 —— 那会让「无数据」和「等级为 0」在产物里不可区分。
+ * - 灰态粉丝团（写法 B）：平台熄灭粉丝团时不下发键 12，但 `FansClub.data` 仍带等级。
+ *   此时从 `options.fansClub` 补 `clubLevel` 并置 `clubState = "gray"`，让预览能用灰色
+ *   数字区分「灰态」与「没有粉丝团」（两者在 `PublicAreaBadgeInfo` 层面同形）。
+ *   只认实测枚举 `userFansClubStatus === 2`（字段名以运行时为准，⛔ 不是 `status`）；
+ *   其它值宁可留空，不误标灰态。
+ *   键 12 存在时不走这条 —— 公开等级以 `content.level` 为准，不被 `FansClub` 覆盖。
  * - `starGuardName` 只取键 12 的 `content.name`，且该枚 uri 必须有效，避免无图的孤字。
  *   名字单独放一个属性，不塞进 `@badges`，以免与分隔符冲突。
+ * - `options.saveBadge === false` 时五项**全部不产出**（出口过滤，不是入口短路）：
+ *   解析逻辑与开关无关，只有「写不写」受它控制；将来若只想关徽章图、保留等级，改这里即可。
  *
  * 抽成纯函数便于单测 —— 三条 comment 路径都在事件回调里，无法直接覆盖。
  */
-export function pickBadgeAssets(info: PublicBadgeInfoLike | undefined | null): BadgeAssets {
-  const result: BadgeAssets = { level: "0", clubLevel: "0" };
+export function pickBadgeAssets(
+  info: PublicBadgeInfoLike | undefined | null,
+  options?: {
+    saveBadge?: boolean;
+    /**
+     * `FansClub.data` 原样传入。字段名必须是运行时的 `userFansClubStatus`
+     * （⛔ 不是 `status`：`status` 在 data 上不存在，读它恒为 undefined，
+     * 灰态分支会静默失效 —— 2026-12-07 14:58 产物实测踩过）。
+     */
+    fansClub?: {
+      level?: number | string | null;
+      userFansClubStatus?: number | string | null;
+    };
+  },
+): BadgeAssets {
+  const result: BadgeAssets = {};
   const map = info?.badgeInfoMap;
   if (!map) return result;
 
@@ -569,7 +606,24 @@ export function pickBadgeAssets(info: PublicBadgeInfoLike | undefined | null): B
     parts.push(`${key}=${uri}`);
   }
 
+  // 灰态粉丝团（写法 B）：公域徽章没有键 12，但 `FansClub.data` 仍有等级。
+  // 判定顺序与产物语义一一对应：键 12 在 → 公开，用 `content.level`；
+  // 键 12 不在 + level>0 + userFansClubStatus=2 → 灰态，补等级并打标；其余 → 无粉丝团，两者都不写。
+  if (!decoded.has(BADGE_KEY_FANS_CLUB)) {
+    const grayLevel = nonEmptyString(options?.fansClub?.level);
+    // ⛔ 字段名是 `userFansClubStatus`：data 上没有 `status`，读错恒为 undefined，
+    // 灰态分支会静默失效（2026-12-07 14:58 产物实测踩过）。
+    const grayStatus = Number(options?.fansClub?.userFansClubStatus);
+    if (grayLevel && Number(grayLevel) > 0 && grayStatus === 2) {
+      result.clubLevel = grayLevel;
+      result.clubState = "gray";
+    }
+  }
+
   if (parts.length > 0) result.badgeUris = parts.join("|");
   if (starGuardName) result.starGuardName = starGuardName;
+  // 出口过滤：五项一起丢弃。入口短路也能达到同样效果，但一旦将来要「只关徽章图、
+  // 保留等级」，出口过滤只需把下面这一行换成只删两个键，入口短路要重构整个函数。
+  if (options?.saveBadge === false) return {};
   return result;
 }

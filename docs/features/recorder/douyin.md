@@ -49,9 +49,29 @@ mobile 接口在直播状态检测和取流时仍不会应用 Cookie。
 
 ## XML 附加字段
 
-抖音弹幕 `<d>` 与礼物 `<gift>` 会写入 `level` / `club_level`，分别对应用户等级与粉丝团等级；缺失时显示 `0`。网页预览的弹幕表和礼物表也会显示「等级」「粉丝团」两列。
+抖音弹幕 `<d>` 与礼物 `<gift>` 会写入 `level` / `club_level`，分别对应用户等级与粉丝团等级。**没有值时整个属性不写**（不再写 `0` 占位），预览对应单元格留空；整场都没有某属性时，该列按存在性自动隐藏。网页预览的弹幕表和礼物表会显示「等级」「粉丝团」两列。
 
-弹幕 `<d>` 与礼物 `<gift>` 的 `level` / `club_level` 均来自公域徽章数据（`PublicAreaBadgeInfo` 中键 `6` / `12` 的 `content.level`），只在信息**公开**时有值；粉丝团熄灭时 `club_level` 为 `0`，不会写入非公开的灰态等级。
+`level` 取公域徽章 `PublicAreaBadgeInfo` 键 `6` 的 `content.level`。`club_level` 分两种来源：
+
+- **公开**：键 `12` 的 `content.level`，此时不写 `club_state`；
+- **灰态**（粉丝团熄灭）：平台不下发键 `12`，改取 `FansClub.data.level`，并写 `club_state="gray"`，预览以灰色数字展示。判定要求 `FansClub.data.level > 0` 且 `userFansClubStatus === 2`（proto 字段 `user_fans_club_status`，运行时是驼峰；实测 2=熄灭），其它值不写，避免误标；
+- **无粉丝团**：`FansClub.data` 无 `level`，`club_level` 与 `club_state` 都不写 —— 与灰态据此区分。
+
+灰态等级属于平台未公开数据，只在用户主动开启「徽章与等级」时记录；关闭该开关时 `level` / `club_level` / `club_state` / `badges` / `starGuard` 五项全部不写。
+
+### 等级取值边界
+
+`level` 与 `club_level` 的取值范围由平台固定：**用户等级 1–75，粉丝团 1–20**。
+
+实测方式是用 CDN 图片资源的存在性反推（2026-12-07）：
+
+- `new_user_grade_level_v1_{n}`：`n=0` 与 `n≥76` 均 404，`1–75` 全部 200；
+- `new_shining_level_{n}`：同一等级的另一组图，`75` 有、`76` 无，边界一致；
+- `ranklist_fansclub_pop_super_badge_{n}`（普通版与 `_xmp` 版）：`20` 有、`21` 无，`0` 无。
+
+CDN 对不存在的路径返回 404 与 44 字节 JSON，不是兜底图，该判据可靠。12 份转储、1.5 万条消息的观测值为等级 `1–68`、粉丝团 `1–20`（20 个整数全齐）；等级没出现 69–75 是观众层级偏差，不代表上界更低。
+
+代码**不对等级做范围校验**：产物里是字符串，预览模板只判属性是否存在。将来若要做脏数据检查，建议只告警不拦截 —— 平台改版会连图片资源一起换，旧产物必须仍能正常读取。
 
 新录制的弹幕与礼物还会保存公域徽章图片：
 

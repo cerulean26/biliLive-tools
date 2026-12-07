@@ -409,7 +409,7 @@ describe("礼物图标与头像首见内联", () => {
     );
     const thConds = [...section.matchAll(/<z:if test="([^"]*)"><th>/g)].map((m) => m[1]);
     const tdConds = [...section.matchAll(/<z:if test="([^"]*)"><td>/g)].map((m) => m[1]);
-    expect(thConds).toEqual(["$hasAv", "$hasBadges", "$hasGi"]);
+    expect(thConds).toEqual(["$hasAv", "$hasBadges", "$hasGi", "$hasLevel", "$hasClub"]);
     // 只包 th：表头 7 列、行 9 列，整表错位；只包 td：表头多出两个永远为空的格子
     expect(tdConds).toEqual(thConds);
   });

@@ -62,6 +62,7 @@ export function defaultToJSON<E extends AnyObject>(
       "saveRoomRank",
       "saveGiftIcon",
       "saveGiftAvatar",
+      "saveBadge",
       "disableProvideCommentsWhenRecording",
       "liveInfo",
       "uid",

@@ -169,6 +169,13 @@ const globalFollowCases = [
     providerIds: allProviderIds,
   },
   {
+    title: "徽章与等级：saveBadge",
+    key: "saveBadge",
+    globalValue: true,
+    localValue: false,
+    providerIds: allProviderIds,
+  },
+  {
     title: "服务端时间戳：useServerTimestamp",
     key: "useServerTimestamp",
     globalValue: false,
@@ -368,7 +375,7 @@ describe("RecorderConfig", () => {
       expect(recorderConfig.get("dy")?.rawLogChat).toBe(false);
     });
 
-    it("礼物图片/送礼者头像：全局配置缺键时回退为 true（老配置升级后仍带图）", () => {
+    it("礼物图片/送礼者头像/徽章：全局配置缺键时回退为 true（老配置升级后仍带图）", () => {
       mockAppConfig.get.mockImplementation((key: string) => {
         if (key === "recorder") {
           return {};
@@ -382,6 +389,7 @@ describe("RecorderConfig", () => {
       const cfg = recorderConfig.get("dy");
       expect(cfg?.saveGiftIcon).toBe(true);
       expect(cfg?.saveGiftAvatar).toBe(true);
+      expect(cfg?.saveBadge).toBe(true);
     });
 
     describe("流编码：codecName", () => {

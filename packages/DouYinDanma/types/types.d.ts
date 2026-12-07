@@ -38,9 +38,20 @@ interface User {
     level?: string;
     newImIconWithLevel?: Image;
   };
+  /**
+   * 粉丝团私有视图。字段名以运行时实测为准（`userFansClubStatus`，不是 `status`）：
+   * 键实测为 `level` / `userFansClubStatus` / `badge` / `anchorId`，公开时另有 `clubName`。
+   * `level` 运行时是 number（类型曾误写 string），两种都按非空字符串归一。
+   */
   FansClub?: {
     data?: {
-      level?: string;
+      level?: string | number;
+      /** 1 = 公开，2 = 熄灭（灰态）；其它值实测未见，按未知处理 */
+      userFansClubStatus?: number | string;
+      badge?: { icons?: Record<string, { uri?: string }> };
+      /** 粉丝团名，只在 status=1 时下发；实测与键 12 的 `content.name` 相等 */
+      clubName?: string;
+      anchorId?: string;
     };
   };
   /** 头像框装扮，不是弹幕段位徽章 */

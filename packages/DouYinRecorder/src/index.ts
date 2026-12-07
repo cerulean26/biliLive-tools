@@ -541,7 +541,13 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         uid: msg.user.id,
         name: msg.user.nickName,
         // 等级与粉丝团等级改从公域徽章取（灰态粉丝团不下发键 12，避免泄露非公开等级）
-        extra: { ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo) },
+        extra: {
+          ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo, {
+            saveBadge: this.saveBadge,
+            // 灰态粉丝团：公域徽章不下发键 12，等级只能从 `FansClub.data` 补（写法 B）
+            fansClub: msg.user.FansClub?.data ?? undefined,
+          }),
+        },
       },
     };
     this.emit("Message", comment);
@@ -560,7 +566,13 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       sender: {
         uid: msg.user.id,
         name: msg.user.nickName,
-        extra: { ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo) },
+        extra: {
+          ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo, {
+            saveBadge: this.saveBadge,
+            // 灰态粉丝团：公域徽章不下发键 12，等级只能从 `FansClub.data` 补（写法 B）
+            fansClub: msg.user.FansClub?.data ?? undefined,
+          }),
+        },
       },
     };
     this.emit("Message", comment);
@@ -578,7 +590,13 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       sender: {
         uid: msg.user.id,
         name: msg.user.nickName,
-        extra: { ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo) },
+        extra: {
+          ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo, {
+            saveBadge: this.saveBadge,
+            // 灰态粉丝团：公域徽章不下发键 12，等级只能从 `FansClub.data` 补（写法 B）
+            fansClub: msg.user.FansClub?.data ?? undefined,
+          }),
+        },
       },
     };
     this.emit("Message", comment);
@@ -620,7 +638,13 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
         // 头像相对路径（100x100/aweme-avatar/xxx，无扩展名），抖音只下发 AvatarThumb
         ...(avatar ? { avatar } : {}),
         // 与弹幕同源：灰态粉丝团不下发键 12，避免把非公开等级写进礼物表
-        extra: { ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo) },
+        extra: {
+          ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo, {
+            saveBadge: this.saveBadge,
+            // 灰态粉丝团：公域徽章不下发键 12，等级只能从 `FansClub.data` 补（写法 B）
+            fansClub: msg.user.FansClub?.data ?? undefined,
+          }),
+        },
       },
     };
 

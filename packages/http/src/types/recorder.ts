@@ -110,6 +110,7 @@ export type UpdateRecorderArgs = Pick<
   | "saveRoomRank"
   | "saveGiftIcon"
   | "saveGiftAvatar"
+  | "saveBadge"
   | "saveSCDanma"
   | "saveDanmaStats2DB"
   | "segment"

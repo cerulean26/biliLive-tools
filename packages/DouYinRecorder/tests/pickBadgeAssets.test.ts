@@ -8,7 +8,9 @@ import { decodeBadgeMapKey, pickBadgeAssets, type PublicBadgeInfoLike } from "..
  * 三条 comment 路径都在事件回调里，无法直接覆盖；抽纯函数后，以下不变量才可断言：
  * - 五类徽章全取、按 `badgeList` 解码序，不按 map 插入序；
  * - 键 12 的 `content.name` 是星守护名字，无名字为普通粉丝团；
- * - 等级/粉丝团等级取 `content.level`，缺省 "0"（粉丝团熄灭时不泄露灰态等级）；
+ * - 等级/粉丝团等级取 `content.level`，没有就不产出；
+ * - 灰态粉丝团（写法 B）：无键 12 但有 `FansClub.data.level` 且 `status=2` 时补
+ *   `clubLevel` 并置 `clubState="gray"`，与「无粉丝团」区分；
  * - 两种 map 键形态（8.x 十进制串 / 7.x 8 字节小端哈希串）都能还原。
  */
 
@@ -130,13 +132,72 @@ describe("pickBadgeAssets:: 星守护与灰态", () => {
     expect(out.clubLevel).toBe("20");
   });
 
-  it("粉丝团熄灭（无键 12）时 clubLevel 为 0，不产生星守护字段", () => {
+  it("粉丝团熄灭（无键 12）时不产出 clubLevel，不产生星守护字段", () => {
     const out = pickBadgeAssets(
       info([["6", { uri: "webcast/new_user_grade_level_v1_24.png", content: { level: "24" } }]]),
     );
     expect(out.level).toBe("24");
-    expect(out.clubLevel).toBe("0");
+    expect("clubLevel" in out).toBe(false);
     expect("starGuardName" in out).toBe(false);
+  });
+
+  it("灰态：无键 12 但有 FansClub.level 且 userFansClubStatus=2 时补 clubLevel 并标 gray", () => {
+    const out = pickBadgeAssets(
+      info([["6", { uri: "webcast/new_user_grade_level_v1_14.png", content: { level: "14" } }]]),
+      // 字段名是 `userFansClubStatus`（data 上没有 `status`）；值用字符串 "2"，
+      // pbjs 的 int32 是数字，但 dump 回放可能给字符串
+      { fansClub: { level: 3, userFansClubStatus: "2" } },
+    );
+    expect(out.level).toBe("14");
+    expect(out.clubLevel).toBe("3");
+    expect(out.clubState).toBe("gray");
+    // 灰态没有键 12，故不产出粉丝团徽章与星守护名字
+    expect(out.badgeUris).toBe("6=webcast/new_user_grade_level_v1_14.png");
+    expect("starGuardName" in out).toBe(false);
+  });
+
+  it("原样传真实 FansClub.data 结构（level/userFansClubStatus/badge/anchorId）也能判出灰态", () => {
+    // 入参形态取自 2026-12-07 14:58 场的真实 dump，防止字段名再次漂移：
+    // 曾经把 `userFansClubStatus` 写成 `status`，编译与单测全绿、运行时静默失效。
+    const realData = {
+      level: 3,
+      userFansClubStatus: 2,
+      badge: { icons: { "2": { uri: "webcast/ranklist_fansclub_pop_gray_super_badge_3.png" } } },
+      anchorId: "65305021017",
+    };
+    const out = pickBadgeAssets(
+      info([["6", { uri: "webcast/new_user_grade_level_v1_7.png", content: { level: "7" } }]]),
+      { fansClub: realData },
+    );
+    expect(out.clubLevel).toBe("3");
+    expect(out.clubState).toBe("gray");
+  });
+
+  it("键 12 存在时以 content.level 为准，不写 clubState（不被 FansClub 覆盖）", () => {
+    const out = pickBadgeAssets(
+      info([
+        [
+          "12",
+          { uri: "webcast/ranklist_fansclub_pop_super_badge_10.png", content: { level: "10" } },
+        ],
+      ]),
+      { fansClub: { level: 99, userFansClubStatus: 2 } },
+    );
+    expect(out.clubLevel).toBe("10");
+    expect("clubState" in out).toBe(false);
+  });
+
+  it("userFansClubStatus≠2 或 level=0 时不写 —— 与「无粉丝团」保持同形", () => {
+    const base = info([["6", { uri: "webcast/a.png", content: { level: "1" } }]]);
+    for (const fansClub of [
+      { level: 3, userFansClubStatus: 1 },
+      { level: 0, userFansClubStatus: 2 },
+      { level: undefined, userFansClubStatus: 2 },
+    ]) {
+      const out = pickBadgeAssets(base, { fansClub });
+      expect("clubLevel" in out, JSON.stringify(fansClub)).toBe(false);
+      expect("clubState" in out, JSON.stringify(fansClub)).toBe(false);
+    }
   });
 
   it("键 12 有 name 但 uri 为空时不写名字（避免无图孤字）", () => {
@@ -151,12 +212,14 @@ describe("pickBadgeAssets:: 星守护与灰态", () => {
 });
 
 describe("pickBadgeAssets:: 空值与异常", () => {
-  it("无 PublicAreaBadgeInfo / 空 map 返回双 0，不产生徽章字段", () => {
+  it("无 PublicAreaBadgeInfo / 空 map 返回空对象，不写 0 占位", () => {
     for (const value of [undefined, null, {}, { badgeInfoMap: {} }]) {
       const out = pickBadgeAssets(value as PublicBadgeInfoLike | undefined | null);
-      expect(out).toEqual({ level: "0", clubLevel: "0" });
+      expect(out).toEqual({});
       expect("badgeUris" in out).toBe(false);
       expect("starGuardName" in out).toBe(false);
+      expect("level" in out).toBe(false);
+      expect("clubLevel" in out).toBe(false);
     }
   });
 
@@ -189,5 +252,42 @@ describe("pickBadgeAssets:: 空值与异常", () => {
       ),
     );
     expect(out.badgeUris).toBe("6=webcast/new_user_grade_level_v1_25.png");
+  });
+});
+
+describe("pickBadgeAssets:: saveBadge 开关", () => {
+  const full = () =>
+    info([
+      ["6", { uri: "webcast/new_user_grade_level_v1_25.png", content: { level: "25" } }],
+      [
+        "12",
+        {
+          uri: "webcast/star_guard_advanced_badge_20_xmp.png",
+          content: { level: "20", name: "只嘟儿" },
+        },
+      ],
+    ]);
+
+  it("关闭时四项全部不产出（含等级与粉丝团等级，不留 0 占位）", () => {
+    const out = pickBadgeAssets(full(), { saveBadge: false });
+    expect(out).toEqual({});
+    expect("level" in out).toBe(false);
+    expect("clubLevel" in out).toBe(false);
+  });
+
+  it("关闭时灰态标记也一并丢弃", () => {
+    const out = pickBadgeAssets(
+      info([["6", { uri: "webcast/new_user_grade_level_v1_25.png", content: { level: "25" } }]]),
+      { saveBadge: false, fansClub: { level: 3, userFansClubStatus: 2 } },
+    );
+    expect(out).toEqual({});
+  });
+
+  it("缺省与显式 true 输出相同 —— 老配置无此键时行为不变", () => {
+    const byDefault = pickBadgeAssets(full());
+    expect(byDefault).toEqual(pickBadgeAssets(full(), { saveBadge: true }));
+    expect(byDefault.level).toBe("25");
+    expect(byDefault.clubLevel).toBe("20");
+    expect(byDefault.badgeUris).toContain("12=");
   });
 });

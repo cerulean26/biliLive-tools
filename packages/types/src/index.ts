@@ -72,6 +72,7 @@ export const recorderNoGlobalFollowFields: Array<
   "saveRoomRank",
   "saveGiftIcon",
   "saveGiftAvatar",
+  "saveBadge",
   "saveDanmaStats2DB",
   "segment",
   "uid",
@@ -513,6 +514,8 @@ export interface GlobalRecorder {
   saveGiftIcon?: boolean;
   /** 保存送礼用户头像（仅抖音，写入 `gift` 的 `a` 属性） */
   saveGiftAvatar?: boolean;
+  /** 保存徽章与等级（仅抖音，写入 `d`/`gift` 的 `badges`、`starGuard`、`level`、`club_level`） */
+  saveBadge?: boolean;
   /** 保存高能弹幕 */
   saveSCDanma?: boolean;
   /** 弹幕是否使用服务端时间戳 */
@@ -596,6 +599,8 @@ export interface Recorder {
   saveGiftIcon?: boolean;
   /** 保存送礼用户头像（仅抖音，写入 `gift` 的 `a` 属性） */
   saveGiftAvatar?: boolean;
+  /** 保存徽章与等级（仅抖音，写入 `d`/`gift` 的 `badges`、`starGuard`、`level`、`club_level`） */
+  saveBadge?: boolean;
   /** 弹幕是否使用服务端时间戳 */
   useServerTimestamp: boolean;
   /** 保存高能弹幕 */

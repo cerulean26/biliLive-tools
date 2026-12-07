@@ -112,6 +112,15 @@ const XML_VAR_AV = `<z:variable name="hasAv" select="count(/i/gift[@a]) &gt; 0"/
 const XML_VAR_GI = `<z:variable name="hasGi" select="count(/i/gift[@icon]) &gt; 0"/>`;
 /** 弹幕表是否写过徽章（首见 `<d>` 内联 `@badges`），弹幕段恒在故无条件输出 */
 const XML_VAR_BADGE = `<z:variable name="hasBadges" select="count(/i/d[@badges] | /i/gift[@badges]) &gt; 0"/>`;
+/** 是否写过用户等级：`saveBadge` 关闭后整场没有 `@level`，两列随之隐藏 */
+const XML_VAR_LEVEL = `<z:variable name="hasLevel" select="count(/i/d[@level] | /i/gift[@level]) &gt; 0"/>`;
+/**
+ * 是否写过粉丝团等级。
+ *
+ * 灰态粉丝团（写法 B）也会写 `@club_level`（取自 `FansClub.data.level`）并附 `@club_state`，
+ * 所以判据只看 `@club_level` 即可覆盖「公开 + 灰态」；无粉丝团两者都不写，列照常隐藏。
+ */
+const XML_VAR_CLUB = `<z:variable name="hasClub" select="count(/i/d[@club_level] | /i/gift[@club_level]) &gt; 0"/>`;
 /** html 骨架：title / style / 说明文案 + 信息表（房间号、主播名、弹幕） */
 const XML_SKELETON = `<html><meta name="viewport" content="width=device-width"/><title>弹幕文件 <z:value-of select="/i/metadata/user_name/text()"/></title><style>body{margin:0}h1,h2,p,table{margin-left:5px}table{border-spacing:0}td,th{border:1px solid grey;padding:1px 5px}th{position:sticky;top:0;background:#4098de}summary{cursor:pointer;font-weight:bold}tr:hover{background:#d9f4ff}div{overflow:auto;max-height:80vh;max-width:100vw;width:fit-content}tr.cur td{background:#fff8e1}</style><h1>弹幕XML文件</h1><p>本文件不支持在 IE 浏览器里预览，请使用 Chrome Firefox Edge 等浏览器。</p><p>文件用法参考文档 <a href="https://rec.danmuji.org/user/danmaku/">https://rec.danmuji.org/user/danmaku/</a></p><table><tr><td>房间号</td><td><z:value-of select="/i/metadata/room_id/text()"/></td></tr><tr><td>主播名</td><td><z:value-of select="/i/metadata/user_name/text()"/></td></tr><tr><td><a href="#d">弹幕</a></td><td>共<z:value-of select="count(/i/d)"/>条记录</td></tr>`;
 /** 导航：上船 */
@@ -129,18 +138,20 @@ const XML_NAV_PK = `<z:if test="/i/pk"><tr><td><a href="#pk">PK</a></td><td>共<
 /**
  * 弹幕段（常驻）：关掉导航表 + 弹幕表。
  *
- * 抖音版 8 列（徽章 / 等级 / 粉丝团夹在中间），非抖音版 5 列 —— 与上游逐列一致。
- * `douyin=false` 时 `$hasBadges` 与 `badgeImages` 也一并从头部移除（见 `buildXmlHeader`），
- * 这里必须同步不引用它们：只留引用不留声明是 XSLT **编译期硬失败**（整页报错，不是静默降级）。
+ * 抖音版最多 8 列（徽章 / 等级 / 粉丝团夹在中间，各自按属性存在性显示），
+ * 非抖音版 5 列 —— 与上游逐列一致。
+ * `douyin=false` 时 `$hasBadges` / `$hasLevel` / `$hasClub` 与 `badgeImages` 也一并从头部
+ * 移除（见 `buildXmlHeader`），这里必须同步不引用它们：只留引用不留声明是 XSLT
+ * **编译期硬失败**（整页报错，不是静默降级）。
  */
 const xmlBodyD = (douyin: boolean) =>
-  `</table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th>${douyin ? `<z:if test="$hasBadges"><th>徽章</th></z:if>` : ""}<th>出现时间</th><th>用户ID</th><th>弹幕</th>${douyin ? `<th>等级</th><th>粉丝团</th>` : ""}<th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td>${douyin ? `<z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if>` : ""}<td><z:call-template name="fmtTs"><z:with-param name="ts" select="substring-before(@p,',')"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td>${douyin ? `<td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td>` : ""}<td><z:value-of select="@p"/></td></tr></z:for-each></table></div>`;
+  `</table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th>${douyin ? `<z:if test="$hasBadges"><th>徽章</th></z:if>` : ""}<th>出现时间</th><th>用户ID</th><th>弹幕</th>${douyin ? `<z:if test="$hasLevel"><th>等级</th></z:if><z:if test="$hasClub"><th>粉丝团</th></z:if>` : ""}<th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td>${douyin ? `<z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if>` : ""}<td><z:call-template name="fmtTs"><z:with-param name="ts" select="substring-before(@p,',')"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td>${douyin ? `<z:if test="$hasLevel"><td><z:value-of select="@level"/></td></z:if><z:if test="$hasClub"><td><z:choose><z:when test="@club_state='gray'"><span style="color:#999"><z:value-of select="@club_level"/></span></z:when><z:otherwise><z:value-of select="@club_level"/></z:otherwise></z:choose></td></z:if>` : ""}<td><z:value-of select="@p"/></td></tr></z:for-each></table></div>`;
 /** 段落：上船 */
 const XML_SEC_GUARD = `<z:if test="/i/guard"><h2 id="guard">舰长购买</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>舰长等级</th><th>购买数量</th><th>出现时间</th></tr><z:for-each select="/i/guard"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@level"/></td><td><z:value-of select="@count"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：SC */
 const XML_SEC_SC = `<z:if test="/i/sc"><h2 id="sc">SuperChat 醒目留言</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>内容</th><th>显示时长</th><th>价格</th><th>出现时间</th></tr><z:for-each select="/i/sc"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td><td><z:value-of select="@time"/></td><td><z:value-of select="@price"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：礼物 */
-const XML_SEC_GIFT = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><z:if test="$hasAv"><th>头像</th></z:if><th>用户名</th><z:if test="$hasBadges"><th>徽章</th></z:if><th>用户ID</th><z:if test="$hasGi"><th>图标</th></z:if><th>礼物名</th><th>礼物数量</th><th>出现时间</th><th>等级</th><th>粉丝团</th></tr><z:for-each select="/i/gift"><tr><z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@user"/></td><z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if><td><z:value-of select="@uid"/></td><z:if test="$hasGi"><td><z:variable name="gu" select="key('giftIconByGift',concat(@giftid,'|',@giftname))/@icon"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@level"/></td><td><z:value-of select="@club_level"/></td></tr></z:for-each></table></div></z:if>`;
+const XML_SEC_GIFT = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><z:if test="$hasAv"><th>头像</th></z:if><th>用户名</th><z:if test="$hasBadges"><th>徽章</th></z:if><th>用户ID</th><z:if test="$hasGi"><th>图标</th></z:if><th>礼物名</th><th>礼物数量</th><th>出现时间</th><z:if test="$hasLevel"><th>等级</th></z:if><z:if test="$hasClub"><th>粉丝团</th></z:if></tr><z:for-each select="/i/gift"><tr><z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@user"/></td><z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if><td><z:value-of select="@uid"/></td><z:if test="$hasGi"><td><z:variable name="gu" select="key('giftIconByGift',concat(@giftid,'|',@giftname))/@icon"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><z:if test="$hasLevel"><td><z:value-of select="@level"/></td></z:if><z:if test="$hasClub"><td><z:choose><z:when test="@club_state='gray'"><span style="color:#999"><z:value-of select="@club_level"/></span></z:when><z:otherwise><z:value-of select="@club_level"/></z:otherwise></z:choose></td></z:if></tr></z:for-each></table></div></z:if>`;
 /**
  * 段落：礼物（非抖音平台）。
  *
@@ -261,7 +272,7 @@ export function buildXmlHeader(
     douyin ? XML_KEY_BADGE : "",
     XML_TPL_OPEN,
     douyin && needs.gift ? XML_VAR_AV + XML_VAR_GI : "",
-    douyin ? XML_VAR_BADGE : "",
+    douyin ? XML_VAR_BADGE + XML_VAR_LEVEL + XML_VAR_CLUB : "",
     XML_SKELETON,
     on.has("guard") ? XML_NAV_GUARD : "",
     on.has("sc") ? XML_NAV_SC : "",
@@ -826,7 +837,7 @@ function generateXmlContent(
   rankAvatarKeys: ReadonlySet<string>,
   rankFrameKeys: ReadonlySet<string>,
   badgeKeys: ReadonlySet<string>,
-  /** 平台是否启用抖音专属属性（`@level` / `@club_level` / `@badges` / `@starGuard` / `@icon` / `@a`） */
+  /** 平台是否启用抖音专属属性（`@level` / `@club_level` / `@club_state` / `@badges` / `@starGuard` / `@icon` / `@a`） */
   douyin: boolean,
 ): {
   xml: string;
@@ -850,6 +861,8 @@ function generateXmlContent(
     .filter((item) => item.type === "comment")
     .map((ele) => {
       const progress = Math.max((ele.timestamp - metadata.recordStartTimestamp) / 1000, 0);
+      // 等级/粉丝团与徽章都来自这里；提前取出来，避免属性字面量里重复写可选链
+      const extra = ele?.sender?.extra;
       // 显式索引签名：`@@badges` / `@@starGuard` 是按「首见」动态补的，不在字面量里。
       // 不写的话，消费方（`exports.types` 指向 src，用**录制器自己的** tsconfig 编译本文件，
       // `noImplicitAny: true`）会报 TS7053 —— 本包的 tsconfig 把 noImplicitAny 关了，看不出来。
@@ -869,19 +882,21 @@ function generateXmlContent(
         "@@user": String(ele.sender?.name ?? ""),
         "@@uid": String(ele?.sender?.uid ?? ""),
         "@@timestamp": String(ele.timestamp),
-        // 等级/粉丝团是抖音 `PublicAreaBadgeInfo` 的产物，非抖音平台不写：
-        // 写了也只是恒 "0" 的空列（B站/虎牙根本没有 sender.extra），属于遗留字段。
-        ...(douyin
-          ? {
-              "@@level": String(ele?.sender?.extra?.level ?? "0"),
-              "@@club_level": String(ele?.sender?.extra?.clubLevel ?? "0"),
-            }
+        // 等级/粉丝团是抖音 `PublicAreaBadgeInfo` 的产物，非抖音平台不写（写了也只是空列）。
+        // 有值才写：`saveBadge` 关闭后采集层不产出这两项，属性整场不存在，XSL 的
+        // `$hasLevel` / `$hasClub` 据此隐藏两列。⛔ 别恢复 `?? "0"` 兜底 —— 那样关闭后
+        // 会留下一排 0，比不关更糟（B站产物曾因同一兜底出现整列 0）。
+        ...(douyin && typeof extra?.level === "string" ? { "@@level": extra.level } : {}),
+        ...(douyin && typeof extra?.clubLevel === "string"
+          ? { "@@club_level": extra.clubLevel }
           : {}),
+        // 灰态标记：仅灰态粉丝团写 `gray`（此时 `@club_level` 取自 `FansClub.data.level`），
+        // 缺省即「公开」或「无粉丝团」—— 两者用 `@club_level` 是否存在区分。
+        ...(douyin && extra?.clubState === "gray" ? { "@@club_state": "gray" } : {}),
       };
       // 徽章地址只在「该 (uid,昵称) 首条带徽章的弹幕」上内联：跨批看 badgeKeys，批内看 newBadgeKeys。
       // 只判跨批时，同一 10 秒窗口内第二条会覆盖首见；跨批集合在写盘成功后才提交，
       // 写失败重试时不会误判「已写过」而漏掉内联属性（同礼物图标的双层判定）。
-      const extra = ele?.sender?.extra;
       const badgeUris = douyin ? extra?.badgeUris : undefined;
       if (typeof badgeUris === "string" && badgeUris) {
         const uid = String(ele?.sender?.uid ?? "");
@@ -915,6 +930,7 @@ function generateXmlContent(
               "@@timestamp",
               "@@level",
               "@@club_level",
+              "@@club_state",
               "@@starGuard",
               "@@badges",
             ]
@@ -992,13 +1008,14 @@ function generateXmlContent(
         // 以下全部是抖音专属：等级/粉丝团来自 `PublicAreaBadgeInfo`，`@giftid` 只服务于
         // 图标反查键，`@icon`/`@a` 是抖音相对 uri 的首见内联。非抖音一律不写，
         // 产物属性集与上游 `renmu123` 逐项一致（ts/giftname/giftcount/price/user/uid/timestamp）。
-        ...(douyin
-          ? {
-              "@@level": String(ele?.sender?.extra?.level ?? "0"),
-              "@@club_level": String(ele?.sender?.extra?.clubLevel ?? "0"),
-            }
+        // 有值才写，与弹幕同款（`saveBadge` 关闭后属性整场不存在，见 `$hasLevel` / `$hasClub`）。
+        ...(douyin && typeof badgeExtra?.level === "string" ? { "@@level": badgeExtra.level } : {}),
+        ...(douyin && typeof badgeExtra?.clubLevel === "string"
+          ? { "@@club_level": badgeExtra.clubLevel }
           : {}),
-        // 与弹幕同款属性顺序：club_level → starGuard → badges
+        // 与弹幕同款：灰态才写，`@club_level` 此时来自 `FansClub.data.level`
+        ...(douyin && badgeExtra?.clubState === "gray" ? { "@@club_state": "gray" } : {}),
+        // 与弹幕同款属性顺序：club_level → club_state → starGuard → badges
         ...(starGuard ? { "@@starGuard": starGuard } : {}),
         ...(badges ? { "@@badges": badges } : {}),
         // 查图标的键由 giftid 与 giftname 共同拼成（见 giftIconKey），缺 giftid 就退回「只按名字」，
