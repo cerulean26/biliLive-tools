@@ -1,9 +1,6 @@
 name: build and push docker
 
 on:
-  push:
-    tags:
-      - "*"
   workflow_dispatch:
 
 jobs:

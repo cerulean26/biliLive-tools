@@ -1,9 +1,6 @@
 name: build and push webui
 
 on:
-  push:
-    tags:
-      - "*"
   workflow_dispatch:
 
 jobs:
