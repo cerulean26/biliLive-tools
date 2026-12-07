@@ -319,6 +319,12 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       }),
       // 抖音是唯一启用徽章/等级/粉丝团/头像/图标列的平台
       xmlPlatform: provider.id,
+      // 三个外观开关决定样式表是否为这些列生成模板；undefined 视为开（排除语义）
+      xmlAppearance: {
+        saveBadge: this.saveBadge,
+        saveGiftIcon: this.saveGiftIcon,
+        saveGiftAvatar: this.saveGiftAvatar,
+      },
       videoFormat: this.videoFormat ?? "auto",
       debugLevel: this.debugLevel ?? "none",
       onlyAudio: stream.onlyAudio,

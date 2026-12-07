@@ -2,7 +2,11 @@ import { EventEmitter } from "node:events";
 
 import type { VideoFormat } from "../index.js";
 import type { FormatName } from "./index.js";
-import type { XmlSection, XmlStreamController } from "../xml_stream_controller.js";
+import type {
+  XmlAppearanceOptions,
+  XmlSection,
+  XmlStreamController,
+} from "../xml_stream_controller.js";
 import type { VideoFileCompletedPayload, XmlFileCompletedPayload } from "./streamManager.js";
 
 export type Segment = number | string | undefined;
@@ -35,6 +39,12 @@ export interface BaseRecorderOptions {
    * 缺省（不传）按抖音处理 —— 漏传方向安全，不会把抖音已有列藏起来。
    */
   xmlPlatform?: string;
+  /**
+   * 抖音「预览数据」三个外观开关（徽章与等级 / 礼物图片 / 送礼用户头像），
+   * 决定样式表是否生成对应的列模板。与 `xmlSections` / `xmlPlatform` 一样只透传。
+   * 缺省 = 全开 —— 漏传方向安全，不会把已有数据藏起来。
+   */
+  xmlAppearance?: XmlAppearanceOptions;
   formatName: FormatName;
   debugLevel?: "none" | "basic" | "verbose";
   headers?: {

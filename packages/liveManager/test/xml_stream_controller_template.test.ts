@@ -250,3 +250,105 @@ describe("pickXmlSections", () => {
     expect(GOLDEN_BYTES - Buffer.byteLength(buildXmlHeader(got))).toBeGreaterThan(2000);
   });
 });
+
+/**
+ * 抖音「预览数据」外观开关：关闭时生成期整块不写对应模板。
+ * 变量声明、列 th/td 包裹、反查 key、具名模板必须同生共死 —— 只留引用不留声明
+ * 会让 XSLT 编译期硬失败（整页报错），所以每组组合都过 assertResolvable。
+ */
+describe("buildXmlHeader 外观开关", () => {
+  const allOn = { saveBadge: true, saveGiftIcon: true, saveGiftAvatar: true };
+  const allOff = { saveBadge: false, saveGiftIcon: false, saveGiftAvatar: false };
+
+  it("全开与缺省逐字节一致（漏传方向安全）", () => {
+    const base = buildXmlHeader();
+    expect(buildXmlHeader([...ALL_XML_SECTIONS], "DouYin", allOn)).toBe(base);
+    expect(buildXmlHeader([...ALL_XML_SECTIONS], "DouYin", {})).toBe(base);
+  });
+
+  it("关闭时变量、列包裹、key、具名模板整块消失，表格骨架仍在", () => {
+    const h = buildXmlHeader([...ALL_XML_SECTIONS], "DouYin", allOff);
+    for (const v of ["hasAv", "hasGi", "hasBadges", "hasLevel", "hasClub"]) {
+      expect(h).not.toContain(`<z:variable name="${v}"`);
+      expect(h).not.toContain(`$${v}`);
+    }
+    expect(h).not.toContain('<z:if test="$hasAv">');
+    expect(h).not.toContain('key name="giftAvatarByUser"');
+    expect(h).not.toContain('key name="giftIconByGift"');
+    expect(h).not.toContain('key name="badgeByUser"');
+    expect(h).not.toContain('<z:template name="badgeImages"');
+    // 裁的是列，不是段：两张表与各自的固定列必须还在
+    expect(h).toContain('<h2 id="gift">礼物</h2>');
+    expect(h).toContain('<h2 id="d">弹幕</h2>');
+    expect(h).toContain("<th>用户名</th><th>用户ID</th><th>礼物名</th>");
+    // 非抖音的 5 列模板不能被外观开关误伤
+    expect(buildXmlHeader([...ALL_XML_SECTIONS], "Bilibili", allOff)).toContain(
+      "<th>用户名</th><th>用户ID</th><th>礼物名</th>",
+    );
+  });
+
+  it("三个开关彼此独立", () => {
+    const offBadge = buildXmlHeader([...ALL_XML_SECTIONS], "DouYin", { saveBadge: false });
+    expect(offBadge).not.toContain('<z:variable name="hasBadges"');
+    expect(offBadge).not.toContain('key name="badgeByUser"');
+    expect(offBadge).toContain('<z:variable name="hasAv"');
+    expect(offBadge).toContain('<z:variable name="hasGi"');
+    expect(offBadge).toContain('key name="giftAvatarByUser"');
+
+    const offIcon = buildXmlHeader([...ALL_XML_SECTIONS], "DouYin", { saveGiftIcon: false });
+    expect(offIcon).not.toContain('<z:variable name="hasGi"');
+    expect(offIcon).not.toContain('key name="giftIconByGift"');
+    expect(offIcon).toContain('<z:variable name="hasBadges"');
+    expect(offIcon).toContain('key name="giftAvatarByUser"');
+
+    const offAvatar = buildXmlHeader([...ALL_XML_SECTIONS], "DouYin", { saveGiftAvatar: false });
+    expect(offAvatar).not.toContain('<z:variable name="hasAv"');
+    expect(offAvatar).not.toContain('key name="giftAvatarByUser"');
+    expect(offAvatar).toContain('<z:variable name="hasGi"');
+    expect(offAvatar).toContain('key name="badgeByUser"');
+  });
+
+  it("8 种组合下引用都能解析", () => {
+    for (const saveBadge of [true, false]) {
+      for (const saveGiftIcon of [true, false]) {
+        for (const saveGiftAvatar of [true, false]) {
+          const appearance = { saveBadge, saveGiftIcon, saveGiftAvatar };
+          assertResolvable(
+            buildXmlHeader([...ALL_XML_SECTIONS], "DouYin", appearance),
+            JSON.stringify(appearance),
+          );
+        }
+      }
+    }
+  });
+
+  it("非抖音平台不受外观开关影响", () => {
+    const base = buildXmlHeader([...ALL_XML_SECTIONS], "Bilibili");
+    expect(buildXmlHeader([...ALL_XML_SECTIONS], "Bilibili", allOff)).toBe(base);
+  });
+
+  it("工厂把外观开关透传到产物头部", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "xml-appearance-"));
+    tempDirs.push(tempDir);
+    const savePath = path.join(tempDir, "record.xml");
+    const controller = createRecordExtraDataController(
+      savePath,
+      [...ALL_XML_SECTIONS],
+      "DouYin",
+      allOff,
+    );
+    await controller.flush();
+    const xml = await fs.readFile(savePath, "utf8");
+    expect(xml).not.toContain('<z:variable name="hasBadges"');
+    expect(xml).not.toContain('<z:variable name="hasAv"');
+    expect(xml).not.toContain('key name="badgeByUser"');
+    expect(xml).toContain('<h2 id="gift">礼物</h2>');
+  });
+
+  it("三个外观开关关掉后的实际体积收益", () => {
+    const on = buildXmlHeader([...ALL_XML_SECTIONS], "DouYin", allOn);
+    const off = buildXmlHeader([...ALL_XML_SECTIONS], "DouYin", allOff);
+    // 列包裹 + key + 具名模板 + 变量一起裁掉，收益应明显大于 1 KB
+    expect(Buffer.byteLength(on) - Buffer.byteLength(off)).toBeGreaterThan(1000);
+  });
+});

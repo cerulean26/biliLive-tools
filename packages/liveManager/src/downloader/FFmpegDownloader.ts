@@ -76,6 +76,7 @@ export class FFmpegDownloader extends EventEmitter implements IDownloader {
       },
       opts.xmlSections,
       opts.xmlPlatform,
+      opts.xmlAppearance,
     );
     this.timeoutChecker = utils.createTimeoutChecker(
       () => this.onEnd("ffmpeg timeout"),

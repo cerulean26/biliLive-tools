@@ -98,8 +98,10 @@ const XML_HEAD = `<?xml version="1.0" encoding="utf-8"?>\n<?xml-stylesheet type=
 const XML_VAR_EXPAND = `<z:variable name="expandLimit" select="50"/>`;
 /** PK 分组、开赛/收尾反查与选手档案 key */
 const XML_KEY_PK = `<z:key name="pkByBattle" match="pk" use="string(@battle_id)"/><z:key name="pkbByBattle" match="pkb" use="string(@battle_id)"/><z:key name="pkfByBattle" match="pkf" use="string(@battle_id)"/><z:key name="pkUserByUid" match="pk_users/user" use="@uid"/>`;
-/** 礼物图标 + 头像反查 key */
-const XML_KEY_GIFT = `<z:key name="giftIconByGift" match="gift[@icon]" use="concat(@giftid,'|',@giftname)"/><z:key name="giftAvatarByUser" match="gift[@a]" use="concat(@uid,'|',@user)"/>`;
+/** 礼物图标反查 key（saveGiftIcon 关闭时不输出） */
+const XML_KEY_GIFT_ICON = `<z:key name="giftIconByGift" match="gift[@icon]" use="concat(@giftid,'|',@giftname)"/>`;
+/** 送礼用户头像反查 key（saveGiftAvatar 关闭时不输出） */
+const XML_KEY_GIFT_AVATAR = `<z:key name="giftAvatarByUser" match="gift[@a]" use="concat(@uid,'|',@user)"/>`;
 /** 贡献榜头像反查 key：头像内联在首见 `<rank>/<u>` 上 */
 const XML_KEY_RANK = `<z:key name="rankAvatarByUser" match="rank/u[@a or @frame]" use="concat(@uid,'|',@nick)"/>`;
 /** 弹幕徽章反查 key：徽章地址内联在首见 `<d @badges>` 上，按 (uid,昵称) 反查 */
@@ -144,21 +146,61 @@ const XML_NAV_PK = `<z:if test="/i/pk"><tr><td><a href="#pk">PK</a></td><td>共<
  * 移除（见 `buildXmlHeader`），这里必须同步不引用它们：只留引用不留声明是 XSLT
  * **编译期硬失败**（整页报错，不是静默降级）。
  */
-const xmlBodyD = (douyin: boolean) =>
-  `</table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th>${douyin ? `<z:if test="$hasBadges"><th>徽章</th></z:if>` : ""}<th>出现时间</th><th>用户ID</th><th>弹幕</th>${douyin ? `<z:if test="$hasLevel"><th>等级</th></z:if><z:if test="$hasClub"><th>粉丝团</th></z:if>` : ""}<th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td>${douyin ? `<z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if>` : ""}<td><z:call-template name="fmtTs"><z:with-param name="ts" select="substring-before(@p,',')"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td>${douyin ? `<z:if test="$hasLevel"><td><z:value-of select="@level"/></td></z:if><z:if test="$hasClub"><td><z:choose><z:when test="@club_state='gray'"><span style="color:#999"><z:value-of select="@club_level"/></span></z:when><z:otherwise><z:value-of select="@club_level"/></z:otherwise></z:choose></td></z:if>` : ""}<td><z:value-of select="@p"/></td></tr></z:for-each></table></div>`;
+const xmlBodyD = (douyin: boolean, showBadge: boolean) => {
+  const badgeHead = douyin && showBadge ? `<z:if test="$hasBadges"><th>徽章</th></z:if>` : "";
+  const levelClubHead =
+    douyin && showBadge
+      ? `<z:if test="$hasLevel"><th>等级</th></z:if><z:if test="$hasClub"><th>粉丝团</th></z:if>`
+      : "";
+  const badgeCell =
+    douyin && showBadge
+      ? `<z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if>`
+      : "";
+  const levelClubCell =
+    douyin && showBadge
+      ? `<z:if test="$hasLevel"><td><z:value-of select="@level"/></td></z:if><z:if test="$hasClub"><td><z:choose><z:when test="@club_state='gray'"><span style="color:#999"><z:value-of select="@club_level"/></span></z:when><z:otherwise><z:value-of select="@club_level"/></z:otherwise></z:choose></td></z:if>`
+      : "";
+  return `</table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th>${badgeHead}<th>出现时间</th><th>用户ID</th><th>弹幕</th>${levelClubHead}<th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td>${badgeCell}<td><z:call-template name="fmtTs"><z:with-param name="ts" select="substring-before(@p,',')"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td>${levelClubCell}<td><z:value-of select="@p"/></td></tr></z:for-each></table></div>`;
+};
 /** 段落：上船 */
 const XML_SEC_GUARD = `<z:if test="/i/guard"><h2 id="guard">舰长购买</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>舰长等级</th><th>购买数量</th><th>出现时间</th></tr><z:for-each select="/i/guard"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@level"/></td><td><z:value-of select="@count"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：SC */
 const XML_SEC_SC = `<z:if test="/i/sc"><h2 id="sc">SuperChat 醒目留言</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>内容</th><th>显示时长</th><th>价格</th><th>出现时间</th></tr><z:for-each select="/i/sc"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td><td><z:value-of select="@time"/></td><td><z:value-of select="@price"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：礼物 */
-const XML_SEC_GIFT = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><z:if test="$hasAv"><th>头像</th></z:if><th>用户名</th><z:if test="$hasBadges"><th>徽章</th></z:if><th>用户ID</th><z:if test="$hasGi"><th>图标</th></z:if><th>礼物名</th><th>礼物数量</th><th>出现时间</th><z:if test="$hasLevel"><th>等级</th></z:if><z:if test="$hasClub"><th>粉丝团</th></z:if></tr><z:for-each select="/i/gift"><tr><z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@user"/></td><z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if><td><z:value-of select="@uid"/></td><z:if test="$hasGi"><td><z:variable name="gu" select="key('giftIconByGift',concat(@giftid,'|',@giftname))/@icon"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><z:if test="$hasLevel"><td><z:value-of select="@level"/></td></z:if><z:if test="$hasClub"><td><z:choose><z:when test="@club_state='gray'"><span style="color:#999"><z:value-of select="@club_level"/></span></z:when><z:otherwise><z:value-of select="@club_level"/></z:otherwise></z:choose></td></z:if></tr></z:for-each></table></div></z:if>`;
+const xmlSecGift = (
+  showBadge: boolean,
+  showGiftIcon: boolean,
+  showGiftAvatar: boolean,
+) => {
+  const avatarHead = showGiftAvatar ? `<z:if test="$hasAv"><th>头像</th></z:if>` : "";
+  const badgeHead = showBadge ? `<z:if test="$hasBadges"><th>徽章</th></z:if>` : "";
+  const iconHead = showGiftIcon ? `<z:if test="$hasGi"><th>图标</th></z:if>` : "";
+  const levelHead = showBadge ? `<z:if test="$hasLevel"><th>等级</th></z:if>` : "";
+  const clubHead = showBadge ? `<z:if test="$hasClub"><th>粉丝团</th></z:if>` : "";
+  const avatarCell = showGiftAvatar
+    ? `<z:if test="$hasAv"><td><z:variable name="av" select="key('giftAvatarByUser',concat(@uid,'|',@user))[1]/@a"/><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if>`
+    : "";
+  const badgeCell = showBadge
+    ? `<z:if test="$hasBadges"><td><z:variable name="bgFirst" select="key('badgeByUser',concat(@uid,'|',@user))[1]"/><z:if test="string($bgFirst/@badges)"><z:call-template name="badgeImages"><z:with-param name="raw" select="$bgFirst/@badges"/><z:with-param name="starGuard" select="$bgFirst/@starGuard"/></z:call-template></z:if></td></z:if>`
+    : "";
+  const iconCell = showGiftIcon
+    ? `<z:if test="$hasGi"><td><z:variable name="gu" select="key('giftIconByGift',concat(@giftid,'|',@giftname))/@icon"/><z:if test="string($gu)"><z:choose><z:when test="starts-with($gu,'webcast/')"><img ${GIFT_IMG_ATTRS} src="https://p3-webcast.douyinpic.com/img/{$gu}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} src="https://p11.douyinpic.com/aweme/{$gu}.jpeg"/></z:otherwise></z:choose></z:if></td></z:if>`
+    : "";
+  const levelCell = showBadge
+    ? `<z:if test="$hasLevel"><td><z:value-of select="@level"/></td></z:if>`
+    : "";
+  const clubCell = showBadge
+    ? `<z:if test="$hasClub"><td><z:choose><z:when test="@club_state='gray'"><span style="color:#999"><z:value-of select="@club_level"/></span></z:when><z:otherwise><z:value-of select="@club_level"/></z:otherwise></z:choose></td></z:if>`
+    : "";
+  return `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr>${avatarHead}<th>用户名</th>${badgeHead}<th>用户ID</th>${iconHead}<th>礼物名</th><th>礼物数量</th><th>出现时间</th>${levelHead}${clubHead}</tr><z:for-each select="/i/gift"><tr>${avatarCell}<td><z:value-of select="@user"/></td>${badgeCell}<td><z:value-of select="@uid"/></td>${iconCell}<td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td>${levelCell}${clubCell}</tr></z:for-each></table></div></z:if>`;
+};
 /**
  * 段落：礼物（非抖音平台）。
  *
  * 逐列对齐上游 `renmu123` 的礼物表：用户名 / 用户ID / 礼物名 / 礼物数量 / 出现时间。
  * 头像、图标、徽章、等级、粉丝团五列全部依赖抖音字段（`sender.avatar` 相对 uri、
  * `imageUri`、`PublicAreaBadgeInfo`），其他平台没有对应数据，因此不渲染也不写入（见
- * `generateXmlContent` 的 `douyin` 分支）。抖音那份 `XML_SEC_GIFT` 保持原样，不受此处影响。
+ * `generateXmlContent` 的 `douyin` 分支）。抖音那份 `xmlSecGift` 保持原样，不受此处影响。
  */
 const XML_SEC_GIFT_BASE = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>礼物名</th><th>礼物数量</th><th>出现时间</th></tr><z:for-each select="/i/gift"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：在线人数 */
@@ -224,6 +266,19 @@ export const ALL_XML_SECTIONS: readonly XmlSection[] = [
   "pk",
 ];
 
+/**
+ * 抖音「预览数据」外观开关：对应 UI 的徽章与等级 / 礼物图片 / 送礼用户头像。
+ *
+ * 语义与 `pickXmlSections` 一致 —— **排除**，只有显式 `false` 才裁剪，缺省保留：
+ * 漏传方向安全（多写几字节模板），不会「数据写进去了却没列渲染」。
+ * 非抖音平台不适用（列集合本来就是上游 5 列，不引用这些变量/key/模板）。
+ */
+export interface XmlAppearanceOptions {
+  saveBadge?: boolean;
+  saveGiftIcon?: boolean;
+  saveGiftAvatar?: boolean;
+}
+
 interface SectionNeeds {
   /** 弹幕段恒在，fmtTs 因此恒在；其余具名模板/键/变量按段依赖 */
   gift: boolean;
@@ -254,9 +309,14 @@ interface SectionNeeds {
 export function buildXmlHeader(
   sections: readonly XmlSection[] = ALL_XML_SECTIONS,
   platform?: string,
+  appearance?: XmlAppearanceOptions,
 ): string {
   const on = new Set(sections);
   const douyin = isDouyinTemplate(platform);
+  // 排除语义：只有显式 false 才裁剪，缺省保留（漏传方向安全）
+  const showBadge = appearance?.saveBadge !== false;
+  const showGiftIcon = appearance?.saveGiftIcon !== false;
+  const showGiftAvatar = appearance?.saveGiftAvatar !== false;
   const needs: SectionNeeds = {
     gift: on.has("gift"),
     room: on.has("room"),
@@ -267,12 +327,14 @@ export function buildXmlHeader(
     XML_HEAD,
     needs.room || needs.rank ? XML_VAR_EXPAND : "",
     needs.pk ? XML_KEY_PK : "",
-    douyin && needs.gift ? XML_KEY_GIFT : "",
+    douyin && needs.gift && showGiftIcon ? XML_KEY_GIFT_ICON : "",
+    douyin && needs.gift && showGiftAvatar ? XML_KEY_GIFT_AVATAR : "",
     needs.rank ? XML_KEY_RANK : "",
-    douyin ? XML_KEY_BADGE : "",
+    douyin && showBadge ? XML_KEY_BADGE : "",
     XML_TPL_OPEN,
-    douyin && needs.gift ? XML_VAR_AV + XML_VAR_GI : "",
-    douyin ? XML_VAR_BADGE + XML_VAR_LEVEL + XML_VAR_CLUB : "",
+    douyin && needs.gift && showGiftAvatar ? XML_VAR_AV : "",
+    douyin && needs.gift && showGiftIcon ? XML_VAR_GI : "",
+    douyin && showBadge ? XML_VAR_BADGE + XML_VAR_LEVEL + XML_VAR_CLUB : "",
     XML_SKELETON,
     on.has("guard") ? XML_NAV_GUARD : "",
     on.has("sc") ? XML_NAV_SC : "",
@@ -280,16 +342,20 @@ export function buildXmlHeader(
     needs.room ? XML_NAV_ROOM : "",
     needs.rank ? XML_NAV_RANK : "",
     needs.pk ? XML_NAV_PK : "",
-    xmlBodyD(douyin),
+    xmlBodyD(douyin, showBadge),
     on.has("guard") ? XML_SEC_GUARD : "",
     on.has("sc") ? XML_SEC_SC : "",
-    needs.gift ? (douyin ? XML_SEC_GIFT : XML_SEC_GIFT_BASE) : "",
+    needs.gift
+      ? douyin
+        ? xmlSecGift(showBadge, showGiftIcon, showGiftAvatar)
+        : XML_SEC_GIFT_BASE
+      : "",
     needs.room ? XML_SEC_ROOM : "",
     needs.rank ? XML_SEC_RANK : "",
     needs.pk ? XML_SEC_PK : "",
     XML_MAIN_CLOSE,
     XML_FMTTS,
-    douyin ? XML_BADGE_IMAGES : "",
+    douyin && showBadge ? XML_BADGE_IMAGES : "",
     needs.rank ? XML_RANK_AVATAR : "",
     needs.pk ? XML_PK_PLAYER + XML_PK_SCORE + XML_PK_TEAM_SCORE + XML_PK_TEAM_RANK : "",
     needs.rank ? XML_RANK_NICK : "",
@@ -330,7 +396,7 @@ const DANMA_STATS_INTERVAL = 10;
  * 这是降级不是等价：空 id 的产物在该礼物名上失去同名区分能力（同名不同 id 共用首见图）。
  * 实测 4 份产物 0 命中 —— 抖音正常都下发该字段，此路只在字段缺失时兜底。
  *
- * ⚠️ XSL 侧用 `concat(@giftid,'|',@giftname)` 复现同一个键（见 `XML_KEY_GIFT` 的 `giftIconByGift`），
+ * ⚠️ XSL 侧用 `concat(@giftid,'|',@giftname)` 复现同一个键（见 `XML_KEY_GIFT_ICON` 的 `giftIconByGift`），
  * 两侧必须同步改；只改一侧时 `key()` 返回空集，图标会**静默全部消失**，不报错。
  */
 const giftIconKey = (giftId: string, name: string) => `${giftId}|${name}`;
@@ -401,10 +467,11 @@ export function createRecordExtraDataController(
   savePath: string,
   sections: readonly XmlSection[] = ALL_XML_SECTIONS,
   platform?: string,
+  appearance?: XmlAppearanceOptions,
 ): XmlStreamController {
   const douyin = isDouyinTemplate(platform);
   const data: XmlStreamData = {
-    header: buildXmlHeader(sections, platform),
+    header: buildXmlHeader(sections, platform, appearance),
     meta: {
       recordStartTimestamp: Date.now(),
     },
@@ -967,7 +1034,7 @@ function generateXmlContent(
       // `<ui i="" p=""></ui>` 骨架再写一遍（约 39 B/行），而 uid 在这条礼物上本来就有。
       // 实测 2175 条礼物 / 1791 个用户，建表反而比逐条多占 9.9 KB、比就地写多占 49 KB。
       const userKey = uid ? avatarKey(uid, userName) : "";
-      // XSL 用 `key('giftAvatarByUser',concat(@uid,'|',@user))[1]` 反查首见，见 `XML_KEY_GIFT` 与 `XML_SEC_GIFT`。
+      // XSL 用 `key('giftAvatarByUser',concat(@uid,'|',@user))[1]` 反查首见，见 `XML_KEY_GIFT_AVATAR` 与 `xmlSecGift`。
       let avatar = "";
       if (
         douyin &&

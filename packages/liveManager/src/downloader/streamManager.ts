@@ -15,7 +15,11 @@ import {
 
 import type { RecorderCreateOpts } from "../recorder.js";
 import type { TrueVideoFormat } from "../index.js";
-import type { XmlSection, XmlStreamStats } from "../xml_stream_controller.js";
+import type {
+  XmlAppearanceOptions,
+  XmlSection,
+  XmlStreamStats,
+} from "../xml_stream_controller.js";
 
 export type GetSavePath = (data: {
   startTime: number;
@@ -49,6 +53,8 @@ export class Segment extends EventEmitter {
   xmlSections?: readonly XmlSection[];
   /** 平台 id（`provider.id`），决定样式表用抖音列集合还是上游列集合。同上只为透传。 */
   xmlPlatform?: string;
+  /** 抖音三个外观开关，同样只为透传；缺省 = 全开。 */
+  xmlAppearance?: XmlAppearanceOptions;
   options?: { firstStartTime: number };
 
   constructor(
@@ -59,6 +65,7 @@ export class Segment extends EventEmitter {
       firstStartTime: number;
       xmlSections?: readonly XmlSection[];
       xmlPlatform?: string;
+      xmlAppearance?: XmlAppearanceOptions;
     },
   ) {
     super();
@@ -68,6 +75,7 @@ export class Segment extends EventEmitter {
     this.options = options;
     this.xmlSections = options?.xmlSections;
     this.xmlPlatform = options?.xmlPlatform;
+    this.xmlAppearance = options?.xmlAppearance;
   }
 
   private getVideoFileCompletedPayload(): VideoFileCompletedPayload {
@@ -162,6 +170,7 @@ export class Segment extends EventEmitter {
         `${this.outputVideoFilePath}.xml`,
         this.xmlSections,
         this.xmlPlatform,
+        this.xmlAppearance,
       );
     }
 
@@ -220,6 +229,7 @@ export class StreamManager extends EventEmitter {
     },
     xmlSections?: readonly XmlSection[],
     xmlPlatform?: string,
+    xmlAppearance?: XmlAppearanceOptions,
   ) {
     super();
     const startTime = Date.now();
@@ -243,6 +253,7 @@ export class StreamManager extends EventEmitter {
         firstStartTime: startTime,
         xmlSections,
         xmlPlatform,
+        xmlAppearance,
       });
       this.segment.on("DebugLog", (data) => {
         this.emit("DebugLog", data);
@@ -264,6 +275,7 @@ export class StreamManager extends EventEmitter {
           extraDataSavePath,
           xmlSections,
           xmlPlatform,
+          xmlAppearance,
         );
       }
     }

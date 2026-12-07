@@ -160,6 +160,7 @@ export class BililiveDownloader extends EventEmitter implements IDownloader {
       },
       opts.xmlSections,
       opts.xmlPlatform,
+      opts.xmlAppearance,
     );
     this.timeoutChecker = utils.createTimeoutChecker(
       () => {

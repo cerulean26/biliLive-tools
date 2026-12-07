@@ -91,6 +91,7 @@ describe("mesioDownloader", () => {
         expect.objectContaining({ onUpdateLiveInfo: mockOnUpdateLiveInfo }),
         undefined, // xmlSections（未传 = 全量）
         undefined, // xmlPlatform（未传 = 按抖音处理）
+        undefined, // xmlAppearance（未传 = 全开）
       );
     });
 
@@ -107,6 +108,7 @@ describe("mesioDownloader", () => {
         expect.objectContaining({ onUpdateLiveInfo: mockOnUpdateLiveInfo }),
         undefined, // xmlSections（未传 = 全量）
         undefined, // xmlPlatform（未传 = 按抖音处理）
+        undefined, // xmlAppearance（未传 = 全开）
       );
     });
 
