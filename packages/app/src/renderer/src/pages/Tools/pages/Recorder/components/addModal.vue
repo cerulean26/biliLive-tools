@@ -794,84 +794,6 @@
               >
             </n-form-item>
             <n-form-item
-              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
-            >
-              <template #label>
-                <span class="inline-flex"> 保存PK分数 </span>
-              </template>
-              <n-switch v-model:value="config.savePk" :disabled="globalFieldsObj.savePk" />
-              <n-checkbox v-model:checked="globalFieldsObj.savePk" class="global-checkbox"
-                >全局</n-checkbox
-              >
-            </n-form-item>
-            <n-form-item
-              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
-            >
-              <template #label>
-                <span class="inline-flex"> 在线人数 </span>
-              </template>
-              <n-switch
-                v-model:value="config.saveRoomStats"
-                :disabled="globalFieldsObj.saveRoomStats"
-              />
-              <n-checkbox v-model:checked="globalFieldsObj.saveRoomStats" class="global-checkbox"
-                >全局</n-checkbox
-              >
-            </n-form-item>
-            <n-form-item
-              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
-            >
-              <template #label>
-                <span class="inline-flex"> 贡献榜前 3 </span>
-              </template>
-              <n-switch
-                v-model:value="config.saveRoomRank"
-                :disabled="globalFieldsObj.saveRoomRank"
-              />
-              <n-checkbox v-model:checked="globalFieldsObj.saveRoomRank" class="global-checkbox"
-                >全局</n-checkbox
-              >
-            </n-form-item>
-            <n-form-item
-              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
-            >
-              <template #label>
-                <span class="inline-flex"> 徽章与等级 </span>
-              </template>
-              <n-switch v-model:value="config.saveBadge" :disabled="globalFieldsObj.saveBadge" />
-              <n-checkbox v-model:checked="globalFieldsObj.saveBadge" class="global-checkbox"
-                >全局</n-checkbox
-              >
-            </n-form-item>
-            <n-form-item
-              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
-            >
-              <template #label>
-                <span class="inline-flex"> 礼物图片 </span>
-              </template>
-              <n-switch
-                v-model:value="config.saveGiftIcon"
-                :disabled="globalFieldsObj.saveGiftIcon || !config.saveGiftDanma"
-              />
-              <n-checkbox v-model:checked="globalFieldsObj.saveGiftIcon" class="global-checkbox"
-                >全局</n-checkbox
-              >
-            </n-form-item>
-            <n-form-item
-              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
-            >
-              <template #label>
-                <span class="inline-flex"> 送礼用户头像 </span>
-              </template>
-              <n-switch
-                v-model:value="config.saveGiftAvatar"
-                :disabled="globalFieldsObj.saveGiftAvatar || !config.saveGiftDanma"
-              />
-              <n-checkbox v-model:checked="globalFieldsObj.saveGiftAvatar" class="global-checkbox"
-                >全局</n-checkbox
-              >
-            </n-form-item>
-            <n-form-item
               v-if="
                 !config.disableProvideCommentsWhenRecording &&
                 ['Bilibili', 'DouYu'].includes(config.providerId)
@@ -924,6 +846,107 @@
               <n-checkbox
                 v-model:checked="globalFieldsObj.saveDanmaStats2DB"
                 class="global-checkbox"
+                >全局</n-checkbox
+              >
+            </n-form-item>
+            <h2
+              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
+            >
+              预览数据
+            </h2>
+            <n-form-item
+              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
+            >
+              <template #label>
+                <Tip
+                  text="PK分数"
+                  tip="记录 PK 快照，预览按场次显示分数与排名"
+                ></Tip>
+              </template>
+              <n-switch v-model:value="config.savePk" :disabled="globalFieldsObj.savePk" />
+              <n-checkbox v-model:checked="globalFieldsObj.savePk" class="global-checkbox"
+                >全局</n-checkbox
+              >
+            </n-form-item>
+            <n-form-item
+              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
+            >
+              <template #label>
+                <Tip
+                  text="在线人数"
+                  tip="记录在线人数变化，仅在数值变动时采样；活跃直播间产物更大"
+                ></Tip>
+              </template>
+              <n-switch
+                v-model:value="config.saveRoomStats"
+                :disabled="globalFieldsObj.saveRoomStats"
+              />
+              <n-checkbox v-model:checked="globalFieldsObj.saveRoomStats" class="global-checkbox"
+                >全局</n-checkbox
+              >
+            </n-form-item>
+            <n-form-item
+              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
+            >
+              <template #label>
+                <Tip
+                  text="贡献榜前 3"
+                  tip="记录贡献榜前 3 名（昵称/头像/头像框，不含金额）；成员、名次、昵称或头像框变化时才追加一行"
+                ></Tip>
+              </template>
+              <n-switch
+                v-model:value="config.saveRoomRank"
+                :disabled="globalFieldsObj.saveRoomRank"
+              />
+              <n-checkbox v-model:checked="globalFieldsObj.saveRoomRank" class="global-checkbox"
+                >全局</n-checkbox
+              >
+            </n-form-item>
+            <n-form-item
+              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
+            >
+              <template #label>
+                <Tip
+                  text="徽章与等级"
+                  tip="记录弹幕与礼物中的徽章、用户等级与粉丝团等级；粉丝团熄灭时粉丝团等级仍记录并标灰"
+                ></Tip>
+              </template>
+              <n-switch v-model:value="config.saveBadge" :disabled="globalFieldsObj.saveBadge" />
+              <n-checkbox v-model:checked="globalFieldsObj.saveBadge" class="global-checkbox"
+                >全局</n-checkbox
+              >
+            </n-form-item>
+            <n-form-item
+              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
+            >
+              <template #label>
+                <Tip
+                  text="礼物图片"
+                  tip="记录礼物图标，供预览显示"
+                ></Tip>
+              </template>
+              <n-switch
+                v-model:value="config.saveGiftIcon"
+                :disabled="globalFieldsObj.saveGiftIcon || !config.saveGiftDanma"
+              />
+              <n-checkbox v-model:checked="globalFieldsObj.saveGiftIcon" class="global-checkbox"
+                >全局</n-checkbox
+              >
+            </n-form-item>
+            <n-form-item
+              v-if="!config.disableProvideCommentsWhenRecording && config.providerId === 'DouYin'"
+            >
+              <template #label>
+                <Tip
+                  text="送礼用户头像"
+                  tip="记录送礼者头像，供预览显示"
+                ></Tip>
+              </template>
+              <n-switch
+                v-model:value="config.saveGiftAvatar"
+                :disabled="globalFieldsObj.saveGiftAvatar || !config.saveGiftDanma"
+              />
+              <n-checkbox v-model:checked="globalFieldsObj.saveGiftAvatar" class="global-checkbox"
                 >全局</n-checkbox
               >
             </n-form-item>
@@ -1362,4 +1385,5 @@ h2 {
   margin: 0;
   margin-bottom: 4px;
 }
+
 </style>

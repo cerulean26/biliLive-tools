@@ -667,7 +667,7 @@
           </n-form-item>
 
           <div class="divider"></div>
-          <h3>弹幕</h3>
+          <h3>预览数据</h3>
           <div v-if="config.recorder.disableProvideCommentsWhenRecording" class="disabled-hint">
             需先在<span class="goto-link" @click="gotoCommentRecordSetting">「基础设置」</span
             >开启「弹幕录制」，否则以下开关收不到弹幕数据
@@ -678,7 +678,10 @@
             }"
           >
             <template #label>
-              <span class="inline-flex"> 保存PK分数 </span>
+              <Tip
+                text="PK分数"
+                tip="记录 PK 快照，预览按场次显示分数与排名"
+              ></Tip>
             </template>
             <n-switch
               v-model:value="config.recorder.savePk"
@@ -693,7 +696,7 @@
             <template #label>
               <Tip
                 text="在线人数"
-                tip="把在线人数的变化记录到 XML，供录制预览查看。只记录数值发生变化的采样点，因此活跃直播间的数据量会更大"
+                tip="记录在线人数变化，仅在数值变动时采样；活跃直播间产物更大"
               ></Tip>
             </template>
             <n-switch
@@ -709,7 +712,7 @@
             <template #label>
               <Tip
                 text="贡献榜前 3"
-                tip="把贡献榜前 3 名成员及其贡献值记录到 XML，供录制预览查看。成员、名次或贡献值有变化时才写入一行，名次稳定的直播间数据量很小"
+                tip="记录贡献榜前 3 名（昵称/头像/头像框，不含金额）；成员、名次、昵称或头像框变化时才追加一行"
               ></Tip>
             </template>
             <n-switch
@@ -725,7 +728,7 @@
             <template #label>
               <Tip
                 text="徽章与等级"
-                tip="把用户徽章、用户等级与粉丝团等级记录到 XML，供录制预览显示。粉丝团熄灭时仍记录等级，预览中标为灰色。关闭后弹幕表与礼物表的「徽章」「等级」「粉丝团」三列一起隐藏"
+                tip="记录弹幕与礼物中的徽章、用户等级与粉丝团等级；粉丝团熄灭时粉丝团等级仍记录并标灰"
               ></Tip>
             </template>
             <n-switch
@@ -741,7 +744,7 @@
             <template #label>
               <Tip
                 text="礼物图片"
-                tip="把礼物图标地址记录到 XML，供录制预览显示。关闭后预览的礼物表「图标」列为空"
+                tip="记录礼物图标，供预览显示"
               ></Tip>
             </template>
             <n-switch v-model:value="config.recorder.saveGiftIcon" :disabled="giftAssetsDisabled" />
@@ -750,7 +753,7 @@
             <template #label>
               <Tip
                 text="送礼用户头像"
-                tip="把送礼者头像地址记录到 XML，供录制预览显示。关闭后预览的礼物表「头像」列为空"
+                tip="记录送礼者头像，供预览显示"
               ></Tip>
             </template>
             <n-switch
@@ -776,7 +779,7 @@
             <template #label>
               <Tip
                 text="弹幕原始报文"
-                tip="把普通弹幕、特权飘屏和全屏飘屏原始消息按行写入「视频名_chat_raw.jsonl」"
+                tip="记录弹幕原始消息（含特权飘屏、全屏飘屏）到「视频名_chat_raw.jsonl」"
               ></Tip>
             </template>
             <n-switch
@@ -792,7 +795,7 @@
             <template #label>
               <Tip
                 text="PK 原始报文"
-                tip="把 PK 原始消息按行写入「视频名_pk_raw.jsonl」。单场约几百 KB，含昵称补齐所需的 userInfos"
+                tip="记录 PK 原始消息到「视频名_pk_raw.jsonl」，含昵称补齐所需的 userInfos"
               ></Tip>
             </template>
             <n-switch
@@ -808,7 +811,7 @@
             <template #label>
               <Tip
                 text="在线人数原始报文"
-                tip="写入「视频名_room_raw.jsonl」。人数消息约 0.6 秒一条（约 5700 条/小时），文件增长较快"
+                tip="记录在线人数原始消息到「视频名_room_raw.jsonl」"
               ></Tip>
             </template>
             <n-switch
@@ -824,7 +827,7 @@
             <template #label>
               <Tip
                 text="贡献榜原始报文"
-                tip="写入「视频名_rank_raw.jsonl」。约 2 秒一条（约 1800 条/小时）"
+                tip="记录贡献榜原始消息到「视频名_rank_raw.jsonl」"
               ></Tip>
             </template>
             <n-switch
@@ -840,7 +843,7 @@
             <template #label>
               <Tip
                 text="礼物原始报文"
-                tip="写入「视频名_gift_raw.jsonl」。礼物是全场条数最多的消息，单行约 2 KB，单场可达数 MB"
+                tip="记录礼物原始消息到「视频名_gift_raw.jsonl」"
               ></Tip>
             </template>
             <n-switch
