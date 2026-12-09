@@ -28,7 +28,8 @@
 
 # 在线文档
 
-文档地址：https://docs.irenmu.com
+- 官方文档：https://docs.irenmu.com
+- 本 fork 文档：https://cerulean26.github.io/biliLive-tools/
 
 # 更新历史
 

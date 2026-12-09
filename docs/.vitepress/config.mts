@@ -101,9 +101,6 @@ export default defineConfig({
             { text: "FFmpeg配置", link: "/features/ffmpeg" },
             { text: "B站上传", link: "/features/bilibili-upload" },
             { text: "XML弹幕转换", link: "/features/danmaku-convert" },
-            { text: "抖音PK分数", link: "/features/douyin-pk" },
-            { text: "抖音礼物图片", link: "/features/douyin-gift-images" },
-            { text: "抖音在线人数与贡献榜", link: "/features/douyin-room-info" },
             { text: "排障与调试", link: "/features/debug" },
             { text: "视频切片", link: "/features/video-clip" },
             { text: "文件同步", link: "/features/file-sync" },
@@ -111,6 +108,17 @@ export default defineConfig({
             { text: "通知", link: "/features/notification" },
             { text: "视频解析与下载", link: "/api/download" },
             { text: "AI功能", link: "/features/ai" },
+          ],
+        },
+        {
+          text: "抖音专题",
+          items: [
+            { text: "用户徽章与等级", link: "/features/douyin/badges" },
+            { text: "PK 分数", link: "/features/douyin/pk" },
+            { text: "礼物图片", link: "/features/douyin/gift-images" },
+            { text: "在线人数", link: "/features/douyin/room-info" },
+            { text: "贡献榜", link: "/features/douyin/rank" },
+            { text: "原始报文转储", link: "/features/douyin/debug" },
           ],
         },
         {

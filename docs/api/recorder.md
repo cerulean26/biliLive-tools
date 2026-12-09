@@ -102,7 +102,7 @@
 | saveGiftDanma                       | boolean | 否   | 保存礼物弹幕                                                                                                       |
 | savePk                              | boolean | 否   | 保存 PK 分数，仅抖音，默认 true                                                                                    |
 | saveRoomStats                       | boolean | 否   | 保存在线人数，仅抖音，默认 true                                                                                    |
-| saveRoomRank                        | boolean | 否   | 保存贡献榜前 3，仅抖音，默认 true                                                                                  |
+| saveRoomRank                        | boolean | 否   | 保存贡献榜，仅抖音，默认 true                                                                                     |
 | saveGiftIcon                        | boolean | 否   | 保存礼物图标，仅抖音，默认 true                                                                                    |
 | saveGiftAvatar                      | boolean | 否   | 保存送礼用户头像，仅抖音，默认 true                                                                                |
 | saveSCDanma                         | boolean | 否   | 保存SC弹幕                                                                                                         |
