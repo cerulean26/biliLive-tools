@@ -434,8 +434,8 @@ describe("贡献榜：XSL 模板接线", () => {
       expect(xml).toContain(`<z:template name="${t}">`);
     }
     // 分区与汇总表入口（2026-11-05 起有真实贡献值，文案回到「贡献榜」）
-    expect(xml).toContain(`<h2 id="rank">贡献榜前 3</h2>`);
-    expect(xml).toContain(`<a href="#rank">贡献榜前 3</a>`);
+    expect(xml).toContain(`<h2 id="rank">贡献榜</h2>`);
+    expect(xml).toContain(`<a href="#rank">贡献榜</a>`);
     // 与在线人数区块共用同一套壳：变化明细 + 按规模自适应展开（阈值只有 expandLimit 一处）
     expect(xml).toContain("<summary>变化明细（");
     expect(xml).toContain('test="count(/i/rank) &lt;= $expandLimit"');
