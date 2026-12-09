@@ -291,4 +291,84 @@ describe("Segment", () => {
       title: undefined,
     });
   });
+
+  it("并发 start 串行执行，rawFilename 与 filename 一一对应", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const onUpdateLiveInfo = vi.fn(async () => {
+      await gate;
+      return { title: "", cover: "" };
+    });
+    getSavePathMock = vi.fn(({ startTime }) => `mocked/path-${startTime}`);
+    segmentManager = new Segment(getSavePathMock, false, "ts", { firstStartTime: 1000 });
+    vi.spyOn(segmentManager, "emit");
+
+    const first = segmentManager.onSegmentStart("'first_PART000.flv'", { onUpdateLiveInfo });
+    const second = segmentManager.onSegmentStart("'first_PART001.flv'", { onUpdateLiveInfo });
+
+    expect(segmentManager.emit).not.toHaveBeenCalledWith("videoFileCreated", expect.anything());
+
+    release();
+    await Promise.all([first, second]);
+
+    const created = vi
+      .mocked(segmentManager.emit)
+      .mock.calls.filter(([event]) => event === "videoFileCreated")
+      .map(([, payload]) => payload as { rawFilename: string; filename: string });
+
+    expect(created).toHaveLength(2);
+    expect(created[0]).toMatchObject({
+      rawFilename: "first_PART000.flv",
+      filename: "mocked/path-1000.ts",
+    });
+    expect(created[1]).toMatchObject({
+      rawFilename: "first_PART001.flv",
+      filename: expect.stringMatching(/^mocked\/path-\d+\.ts$/),
+    });
+    expect(created[1].filename).not.toBe(created[0].filename);
+    expect(fs.rename).toHaveBeenCalledTimes(1);
+    expect(fs.rename).toHaveBeenCalledWith("first_PART000.flv", "mocked/path-1000.ts");
+  });
+
+  it("收尾等待进行中的 start 完成后才 rename，不发早退告警", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const onUpdateLiveInfo = vi.fn(async () => {
+      await gate;
+      return {};
+    });
+    segmentManager = new Segment(getSavePathMock, false, "ts", { firstStartTime: 1000 });
+    vi.spyOn(segmentManager, "emit");
+
+    const start = segmentManager.onSegmentStart("'only_PART000.flv'", { onUpdateLiveInfo });
+    const end = segmentManager.handleSegmentEnd();
+
+    release();
+    await Promise.all([start, end]);
+
+    const events = vi.mocked(segmentManager.emit).mock.calls.map(([event]) => event);
+    expect(events.indexOf("videoFileCreated")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("videoFileCompleted")).toBeGreaterThan(
+      events.indexOf("videoFileCreated"),
+    );
+    expect(segmentManager.emit).not.toHaveBeenCalledWith(
+      "DebugLog",
+      expect.objectContaining({ text: "Should call onSegmentStart first" }),
+    );
+    expect(fs.rename).toHaveBeenCalledWith("only_PART000.flv", "mocked/path.ts");
+  });
+
+  it("停止后到达的分段启动被忽略", async () => {
+    segmentManager.markClosing();
+    await segmentManager.onSegmentStart("'late_PART002.flv'");
+    expect(segmentManager.emit).not.toHaveBeenCalledWith("videoFileCreated", expect.anything());
+    expect(segmentManager.emit).toHaveBeenCalledWith(
+      "DebugLog",
+      expect.objectContaining({ text: expect.stringContaining("late_PART002.flv") }),
+    );
+  });
 });

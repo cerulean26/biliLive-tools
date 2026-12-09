@@ -15,11 +15,7 @@ import {
 
 import type { RecorderCreateOpts } from "../recorder.js";
 import type { TrueVideoFormat } from "../index.js";
-import type {
-  XmlAppearanceOptions,
-  XmlSection,
-  XmlStreamStats,
-} from "../xml_stream_controller.js";
+import type { XmlAppearanceOptions, XmlSection, XmlStreamStats } from "../xml_stream_controller.js";
 
 export type GetSavePath = (data: {
   startTime: number;
@@ -56,6 +52,21 @@ export class Segment extends EventEmitter {
   /** 抖音三个外观开关，同样只为透传；缺省 = 全开。 */
   xmlAppearance?: XmlAppearanceOptions;
   options?: { firstStartTime: number };
+  /** 串行队列：保证并发到达的 start/end 按事件顺序执行，避免共享字段被交错覆盖 */
+  private taskQueue: Promise<void> = Promise.resolve();
+  /** 收到停止信号后不再接受新的分段启动（迟到的 stderr 行） */
+  private closing = false;
+
+  private enqueue(task: () => Promise<void>): Promise<void> {
+    const result = this.taskQueue.then(task, task);
+    this.taskQueue = result.catch(() => undefined);
+    return result;
+  }
+
+  /** 标记录制结束；此后到达的分段启动行会被忽略 */
+  markClosing() {
+    this.closing = true;
+  }
 
   constructor(
     getSavePath: GetSavePath,
@@ -94,7 +105,12 @@ export class Segment extends EventEmitter {
     });
   }
 
-  async handleSegmentEnd() {
+  /** 外部收尾入口：与 start 共用同一队列，保证等待中的 start 先完成 */
+  handleSegmentEnd(): Promise<void> {
+    return this.enqueue(() => this.closeCurrentSegment());
+  }
+
+  private async closeCurrentSegment() {
     if (!this.outputVideoFilePath) {
       this.emit("DebugLog", {
         type: "error",
@@ -124,12 +140,26 @@ export class Segment extends EventEmitter {
     }
   }
 
-  async onSegmentStart(
+  onSegmentStart(
+    stderrLine: string,
+    callBack?: { onUpdateLiveInfo: () => Promise<{ title?: string; cover?: string }> },
+  ): Promise<void> {
+    if (this.closing) {
+      this.emit("DebugLog", {
+        type: "info",
+        text: `Segment start ignored after close: ${stderrLine}`,
+      });
+      return Promise.resolve();
+    }
+    return this.enqueue(() => this.doSegmentStart(stderrLine, callBack));
+  }
+
+  private async doSegmentStart(
     stderrLine: string,
     callBack?: { onUpdateLiveInfo: () => Promise<{ title?: string; cover?: string }> },
   ) {
     if (!this.init) {
-      await this.handleSegmentEnd();
+      await this.closeCurrentSegment();
     }
     // 首次创建使用上次的时间戳，后续创建使用当前时间戳
     const startTime = this.init ? (this.options?.firstStartTime ?? Date.now()) : Date.now();
@@ -140,7 +170,7 @@ export class Segment extends EventEmitter {
     } = { title: "", cover: "" };
     if (callBack?.onUpdateLiveInfo) {
       try {
-        // TODO:这里存在bug，当调用onUpdateLiveInfo并在等待时，handleSegmentEnd被调用，那么会造成竞态导致数据错误，后续需要优化，需要保存segment状态
+        // start/end 已由 taskQueue 串行化；此处 await 期间不会再有别的 start 写入共享字段
         liveInfo = await callBack.onUpdateLiveInfo();
       } catch (err) {
         this.emit("DebugLog", {
@@ -311,6 +341,8 @@ export class StreamManager extends EventEmitter {
   }
 
   async handleVideoCompleted() {
+    // 停止信号到达后的迟到分段启动行不再创建文件；收尾本身仍走同一队列
+    this.segment?.markClosing();
     if (this.recorderType === "ffmpeg") {
       if (this.segment) {
         await this.segment.handleSegmentEnd();
