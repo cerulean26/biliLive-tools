@@ -197,6 +197,7 @@ describe("resolveRawLogSwitches:: 设置页开关与环境变量取或", () => {
  */
 describe("checkLiveStatusAndRecord 的接线", () => {
   const src = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const helperSrc = fs.readFileSync(new URL("../src/danmaMessages.ts", import.meta.url), "utf8");
 
   it("全关提示走 DebugLog 通道（console.log 在打包版没有任何出口）", () => {
     expect(src).toContain("if (disabledRawLogHint) reportRawLog(disabledRawLogHint);");
@@ -219,21 +220,16 @@ describe("checkLiveStatusAndRecord 的接线", () => {
   });
 
   it("三类弹幕消息都在 XML 门控之前进入原始转储", () => {
-    const chatSection = src.slice(src.indexOf('client.on("chat"'), src.indexOf('client.on("gift"'));
+    expect(src).toContain("onRaw: (tag, msg) => {");
+    expect(src).toContain('void appendChatRawLog(downloader.videoFilePath, tag, msg);');
+    expect(src).toContain('void appendGiftRawLog(downloader.videoFilePath, tag, msg);');
 
-    for (const event of ["chat", "privilegeScreenChat", "screenChat"] as const) {
-      const callbackStart = chatSection.indexOf(`client.on("${event}"`);
-      const appendAt = chatSection.indexOf(
-        `void appendChatRawLog(downloader.videoFilePath, "${event}", msg);`,
-      );
-      const controllerAt = chatSection.indexOf(
-        "const extraDataController = downloader.getExtraDataController();",
-        callbackStart,
-      );
+    for (const event of ["chat", "privilegeScreenChat", "screenChat", "gift"] as const) {
+      const rawAt = helperSrc.indexOf(`options.onRaw?.("${event}", msg);`);
+      const gateAt = helperSrc.indexOf("if (!canReceive()", rawAt);
 
-      expect(callbackStart).toBeGreaterThanOrEqual(0);
-      expect(appendAt).toBeGreaterThan(callbackStart);
-      expect(controllerAt).toBeGreaterThan(appendAt);
+      expect(rawAt).toBeGreaterThanOrEqual(0);
+      expect(gateAt).toBeGreaterThan(rawAt);
     }
   });
 });

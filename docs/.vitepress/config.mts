@@ -108,6 +108,7 @@ export default defineConfig({
             { text: "通知", link: "/features/notification" },
             { text: "视频解析与下载", link: "/api/download" },
             { text: "AI功能", link: "/features/ai" },
+            { text: "事件订阅", link: "/features/external-event" },
           ],
         },
         {

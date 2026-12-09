@@ -15,8 +15,7 @@ import type {
   RecorderCreateOpts,
   RecorderProvider,
   RecordHandle,
-  Comment,
-  GiveGift,
+  Message,
 } from "@bililive-tools/manager";
 
 import { getInfo, getStream } from "./stream.js";
@@ -45,6 +44,7 @@ import { resolveShortURL, parseUser, getUserNickname, toPkUserProfile } from "./
 import { buildBattleKey, createPkChannelTracker } from "./pkBattleTracker.js";
 
 import DouYinDanmaClient from "douyin-danma-listener";
+import { listenDanmaMessages } from "./danmaMessages.js";
 
 import type { APIType } from "./types.js";
 
@@ -106,6 +106,42 @@ function createRecorder(opts: RecorderCreateOpts): Recorder {
 
     getChannelURL() {
       return `https://live.douyin.com/${this.channelId}`;
+    },
+    async subscribeComments(listener: (message: Message) => void) {
+      const info = await getInfo(this.channelId, {
+        auth: this.cookieMode === "danma" ? undefined : this.auth,
+        api: this.api as APIType,
+        uid: this.uid,
+        numericUid: getNumericUid(this),
+        onDebug: createProbeLogger(this),
+      });
+      if (!info.living || !info.liveId) throw new Error("直播间未开播，无法订阅弹幕");
+
+      const client = new DouYinDanmaClient(info.liveId, {
+        cookie: this.cookieMode === "stream" ? undefined : this.auth,
+      });
+      const messages = listenDanmaMessages(
+        client,
+        { useServerTimestamp: this.useServerTimestamp },
+        listener,
+      );
+      client.on("error", (error) => {
+        this.emit("DebugLog", { type: "error", text: `弹幕连接失败: ${String(error)}` });
+      });
+      let subscribed = true;
+      const unsubscribe = () => {
+        if (!subscribed) return;
+        subscribed = false;
+        messages.dispose();
+        client.close();
+      };
+      try {
+        await client.connect();
+      } catch (error) {
+        unsubscribe();
+        throw error;
+      }
+      return unsubscribe;
     },
     checkLiveStatusAndRecord: singleton(checkLiveStatusAndRecord),
 
@@ -398,21 +434,9 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     this.emit("progress", progress);
   });
 
-  // 礼物消息缓存管理
-  const giftMessageCache = new Map<
-    string,
-    {
-      gift: GiveGift;
-      timer: NodeJS.Timeout;
-    }
-  >();
-
   // 录制期间不查昵称接口：PK 昵称与头像由 battle / battleFinish 的 `user_infos`
   // 随 `<pkb>` / `<pkf>` 就地写进 XML，并在 flush 时汇总成 `<pk_users>`。
   // 文件闭合后只对映射表里仍缺昵称的 uid 调接口补查。
-
-  // 礼物延迟处理时间(毫秒),可根据实际情况调整
-  const GIFT_DELAY = 5000;
 
   const client = new DouYinDanmaClient(this?.liveInfo?.liveId as string, {
     cookie: this.cookieMode === "stream" ? undefined : this.auth,
@@ -529,154 +553,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     extraDataController.addMessage(roomRankMessage);
   });
 
-  client.on("chat", (msg) => {
-    void appendChatRawLog(downloader.videoFilePath, "chat", msg);
-    const extraDataController = downloader.getExtraDataController();
-    if (!extraDataController) return;
-    let timestamp: number = Date.now();
-    if (this.useServerTimestamp && msg.eventTime) {
-      // 某些消息可能没有 eventTime 字段
-      timestamp = Number(msg.eventTime) * 1000;
-    }
-    const comment: Comment = {
-      type: "comment",
-      timestamp: timestamp,
-      text: msg.content,
-      color: "#ffffff",
-      sender: {
-        uid: msg.user.id,
-        name: msg.user.nickName,
-        // 等级与粉丝团等级改从公域徽章取（灰态粉丝团不下发键 12，避免泄露非公开等级）
-        extra: {
-          ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo, {
-            saveBadge: this.saveBadge,
-            // 灰态粉丝团：公域徽章不下发键 12，等级只能从 `FansClub.data` 补（写法 B）
-            fansClub: msg.user.FansClub?.data ?? undefined,
-          }),
-        },
-      },
-    };
-    this.emit("Message", comment);
-    extraDataController.addMessage(comment);
-  });
-  client.on("privilegeScreenChat", (msg) => {
-    void appendChatRawLog(downloader.videoFilePath, "privilegeScreenChat", msg);
-    const extraDataController = downloader.getExtraDataController();
-    if (!extraDataController) return;
-    const comment: Comment = {
-      type: "comment",
-      // 抖音飘屏没有时间戳数据，默认使用当前时间
-      timestamp: Date.now(),
-      text: msg.content,
-      color: "#e0c39c",
-      sender: {
-        uid: msg.user.id,
-        name: msg.user.nickName,
-        extra: {
-          ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo, {
-            saveBadge: this.saveBadge,
-            // 灰态粉丝团：公域徽章不下发键 12，等级只能从 `FansClub.data` 补（写法 B）
-            fansClub: msg.user.FansClub?.data ?? undefined,
-          }),
-        },
-      },
-    };
-    this.emit("Message", comment);
-    extraDataController.addMessage(comment);
-  });
-  client.on("screenChat", (msg) => {
-    void appendChatRawLog(downloader.videoFilePath, "screenChat", msg);
-    const extraDataController = downloader.getExtraDataController();
-    if (!extraDataController) return;
-    const comment: Comment = {
-      type: "comment",
-      timestamp: this.useServerTimestamp ? Number(msg.eventTime) / 1000000 : Date.now(),
-      text: msg.content,
-      color: "#d7f6fc",
-      sender: {
-        uid: msg.user.id,
-        name: msg.user.nickName,
-        extra: {
-          ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo, {
-            saveBadge: this.saveBadge,
-            // 灰态粉丝团：公域徽章不下发键 12，等级只能从 `FansClub.data` 补（写法 B）
-            fansClub: msg.user.FansClub?.data ?? undefined,
-          }),
-        },
-      },
-    };
-    this.emit("Message", comment);
-    extraDataController.addMessage(comment);
-  });
-  client.on("gift", (msg) => {
-    // 先落盘原始消息：刻意放在礼物开关判断**之前**，这样关闭「保存礼物」时
-    // 仍能拿到原始报文排查图片字段（转储默认关闭，见 `createGiftRawLogger`）
-    void appendGiftRawLog(downloader.videoFilePath, "gift", msg);
-    const extraDataController = downloader.getExtraDataController();
-    if (!extraDataController) return;
-    if (this.saveGiftDanma === false) return;
-
-    const serverTimestamp =
-      Number(msg.common.createTime) > 9999999999
-        ? Number(msg.common.createTime)
-        : Number(msg.common.createTime) * 1000;
-
-    // 图片与头像各受一个开关控制，关掉的那项直接不采集（见 pickGiftAssets）
-    const { imageUri, avatar } = pickGiftAssets(msg.gift.image?.uri, msg.user.AvatarThumb?.uri, {
-      saveIcon: this.saveGiftIcon,
-      saveAvatar: this.saveGiftAvatar,
-    });
-
-    const gift: GiveGift = {
-      type: "give_gift",
-      timestamp: this.useServerTimestamp ? serverTimestamp : Date.now(),
-      name: msg.gift.name,
-      price: msg.gift.diamondCount / 10 || 0,
-      count: Number(msg.totalCount ?? 1),
-      color: "#ffffff",
-      // 只存相对路径（webcast/xxx.png）：CDN 域名与模板参数由消费方拼接，避免域名轮换后数据失效
-      ...(imageUri ? { imageUri } : {}),
-      // 用 String()：proto 里 giftId 是 uint64，运行时是 Long 对象，不能直接当 number 用
-      giftId: String(msg.giftId ?? ""),
-      sender: {
-        uid: msg.user.id,
-        name: msg?.user?.nickName || "unknown",
-        // 头像相对路径（100x100/aweme-avatar/xxx，无扩展名），抖音只下发 AvatarThumb
-        ...(avatar ? { avatar } : {}),
-        // 与弹幕同源：灰态粉丝团不下发键 12，避免把非公开等级写进礼物表
-        extra: {
-          ...pickBadgeAssets(msg.user.PublicAreaBadgeInfo, {
-            saveBadge: this.saveBadge,
-            // 灰态粉丝团：公域徽章不下发键 12，等级只能从 `FansClub.data` 补（写法 B）
-            fansClub: msg.user.FansClub?.data ?? undefined,
-          }),
-        },
-      },
-    };
-
-    // 单独使用groupId并不可靠
-    const groupId = `${msg.groupId}_${msg.user.id}_${msg.giftId}`;
-
-    // 如果已存在相同 groupId 的礼物,清除旧的定时器
-    const existing = giftMessageCache.get(groupId);
-    if (existing) {
-      clearTimeout(existing.timer);
-    }
-
-    // 创建新的定时器
-    const timer = setTimeout(() => {
-      const cachedGift = giftMessageCache.get(groupId);
-      if (cachedGift) {
-        // 延迟时间到,添加最终的礼物消息
-        this.emit("Message", cachedGift.gift);
-        extraDataController.addMessage(cachedGift.gift);
-        giftMessageCache.delete(groupId);
-      }
-    }, GIFT_DELAY);
-
-    // 更新缓存
-    giftMessageCache.set(groupId, { gift, timer });
-  });
+  // chat / privilegeScreenChat / screenChat / gift 由 listenDanmaMessages 统一转换。
   client.on("linkMic", (msg) => {
     void appendPkRawLog(downloader.videoFilePath, "linkMic", msg);
     const extraDataController = downloader.getExtraDataController();
@@ -692,6 +569,75 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     if (!pkScore) return;
     extraDataController.addMessage(pkScore);
   });
+  const messages = listenDanmaMessages(
+    client,
+    {
+      useServerTimestamp: this.useServerTimestamp,
+      saveGiftDanma: this.saveGiftDanma,
+      canReceive: () => Boolean(downloader.getExtraDataController()),
+      captureGiftDelivery: () => {
+        const controller = downloader.getExtraDataController();
+        return (message) => {
+          this.emit("Message", message);
+          controller?.addMessage(message);
+        };
+      },
+      // 原始报文转储在所有开关判断之前，保持「关掉保存礼物仍能抓原始礼物」的语义。
+      onRaw: (tag, msg) => {
+        if (tag === "chat" || tag === "privilegeScreenChat" || tag === "screenChat") {
+          void appendChatRawLog(downloader.videoFilePath, tag, msg);
+        } else if (tag === "gift") {
+          void appendGiftRawLog(downloader.videoFilePath, tag, msg);
+        }
+      },
+      decorateComment: (comment, msg) => {
+        const sender = comment.sender ?? { name: msg.user?.nickName ?? "unknown" };
+        return {
+          ...comment,
+          sender: {
+            ...sender,
+            extra: {
+              ...(sender as any).extra,
+              ...pickBadgeAssets(msg.user?.PublicAreaBadgeInfo, {
+                saveBadge: this.saveBadge,
+                fansClub: msg.user?.FansClub?.data ?? undefined,
+              }),
+            },
+          },
+        };
+      },
+      decorateGift: (gift, msg) => {
+        const { imageUri, avatar } = pickGiftAssets(
+          msg.gift?.image?.uri,
+          msg.user?.AvatarThumb?.uri,
+          { saveIcon: this.saveGiftIcon, saveAvatar: this.saveGiftAvatar },
+        );
+        const sender = gift.sender ?? { name: msg.user?.nickName || "unknown" };
+        return {
+          ...gift,
+          ...(imageUri ? { imageUri } : {}),
+          giftId: String(msg.giftId ?? ""),
+          sender: {
+            ...sender,
+            ...(avatar ? { avatar } : {}),
+            extra: {
+              ...(sender as any).extra,
+              ...pickBadgeAssets(msg.user?.PublicAreaBadgeInfo, {
+                saveBadge: this.saveBadge,
+                fansClub: msg.user?.FansClub?.data ?? undefined,
+              }),
+            },
+          },
+        };
+      },
+    },
+    (message) => {
+      const extraDataController = downloader.getExtraDataController();
+      if (!extraDataController) return;
+      this.emit("Message", message);
+      extraDataController.addMessage(message);
+    },
+  );
   client.on("reconnect", (attempts: number) => {
     this.appendTimeline({ text: `弹幕连接断开，正在重试: ${attempts}` });
     this.emit("DebugLog", {
@@ -755,17 +701,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     this.emit("stateChange", { state: "stopping-record" });
 
     try {
-      // 清理所有礼物缓存定时器
-      for (const [_groupId, cached] of giftMessageCache.entries()) {
-        clearTimeout(cached.timer);
-        // 立即添加剩余的礼物消息
-        const extraDataController = downloader.getExtraDataController();
-        if (extraDataController) {
-          this.emit("Message", cached.gift);
-          extraDataController.addMessage(cached.gift);
-        }
-      }
-      giftMessageCache.clear();
+      // 礼物 pending 由共享层 flush；随后做 PK 场次统计。
+      messages.dispose(true);
 
       // PK 场次统计：核对「每场是否既有开局又有结局」。
       // 只数去重后的场次，不数消息条数 —— 结局消息成对到达，条数会翻倍且无意义。

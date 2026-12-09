@@ -9,6 +9,10 @@ export const getConfigPath = async () => {
   const binPath = app.isPackaged
     ? join(process.resourcesPath || "", "app.asar.unpacked", "resources", "bin") // 生产模式
     : join(__dirname2, "..", "..", "resources", "bin"); // 开发模式
+  const modelsPath = app.isPackaged
+    ? join(process.resourcesPath, "app.asar.unpacked", "resources", "models")
+    : join(app.getAppPath(), "resources", "models");
+  const YAMNET_MODEL_PATH = join(modelsPath, "yamnet.onnx");
 
   let userDataPath = app.getPath("userData");
   let APP_CONFIG_PATH = join(userDataPath, "appConfig.json");
@@ -61,5 +65,6 @@ export const getConfigPath = async () => {
     MESIO_PATH,
     BILILIVERECORDER_PATH,
     AUDIOWAVEFORM_PATH,
+    YAMNET_MODEL_PATH,
   };
 };
