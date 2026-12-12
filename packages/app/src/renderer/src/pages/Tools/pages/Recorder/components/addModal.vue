@@ -513,6 +513,23 @@
             </n-form-item>
             <n-form-item>
               <template #label>
+                <Tip
+                  :text="textInfo.douyin.useDistributionProbe.text"
+                  :tip="textInfo.douyin.useDistributionProbe.tip"
+                ></Tip>
+              </template>
+              <n-switch
+                v-model:value="config.useDistributionProbe"
+                :disabled="globalFieldsObj.useDistributionProbe"
+              />
+              <n-checkbox
+                v-model:checked="globalFieldsObj.useDistributionProbe"
+                class="global-checkbox"
+                >全局</n-checkbox
+              >
+            </n-form-item>
+            <n-form-item>
+              <template #label>
                 <Tip text="Cookie" tip="使用mobile接口时Cookie不会被应用"></Tip>
               </template>
               <n-input
@@ -1185,6 +1202,9 @@ const initGlobalFields = () => {
     useServerTimestamp: !(config.value?.noGlobalFollowFields ?? []).includes("useServerTimestamp"),
     debugLevel: !(config.value?.noGlobalFollowFields ?? []).includes("debugLevel"),
     api: !(config.value?.noGlobalFollowFields ?? []).includes("api"),
+    useDistributionProbe: !(config.value?.noGlobalFollowFields ?? []).includes(
+      "useDistributionProbe",
+    ),
   };
 };
 
@@ -1343,6 +1363,9 @@ watch(
       } else if (config.value.providerId === "TikTok") {
         config.value.api = appConfig.value.recorder.tiktok.api;
       }
+    }
+    if (val.useDistributionProbe && config.value.providerId === "DouYin") {
+      config.value.useDistributionProbe = appConfig.value.recorder.douyin.useDistributionProbe;
     }
     if (val.customHost) {
       config.value.customHost = appConfig.value.recorder.bilibili.customHost;

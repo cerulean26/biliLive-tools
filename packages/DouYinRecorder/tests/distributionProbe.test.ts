@@ -150,8 +150,8 @@ describe("checkUserLiveStatus", () => {
   });
 });
 
-describe("getRoomInfo(api: distribution)", () => {
-  const base = { auth: "ttwid=fake", api: "distribution" as const };
+describe("getRoomInfo(useDistributionProbe: true)", () => {
+  const base = { auth: "ttwid=fake", api: "web" as const, useDistributionProbe: true };
 
   it("判定未开播时走捷径，不再请求 web 接口", async () => {
     mockApi(idleResp);
@@ -159,7 +159,7 @@ describe("getRoomInfo(api: distribution)", () => {
     const info = await getRoomInfo("812195156626", { ...base, numericUid: "65305021017" });
 
     expect(info.living).toBe(false);
-    expect(info.api).toBe("distribution");
+    expect(info.api).toBe("web");
     expect(info.liveId).toBe("");
     // 核心价值：未开播时只花一次轻量请求
     expect(distCalls()).toBe(1);
@@ -223,5 +223,43 @@ describe("getRoomInfo(api: distribution)", () => {
     expect(distCalls()).toBe(0);
     expect(webCalls()).toBe(1);
     expect(info.api).toBe("web");
+  });
+
+  it("关闭开关时完全不发探针请求", async () => {
+    mockApi(idleResp);
+
+    const info = await getRoomInfo("812195156626", {
+      ...base,
+      useDistributionProbe: false,
+      numericUid: "65305021017",
+    });
+
+    expect(distCalls()).toBe(0);
+    expect(webCalls()).toBe(1);
+    expect(info.living).toBe(false);
+  });
+
+  it("探针与取流接口解耦：mobile 取流时仍在播则回落 mobile", async () => {
+    mockApi(liveResp());
+    getMock.mockImplementation(async (url: string) => {
+      requestedUrls.push(url);
+      if (url.startsWith(DIST_URL)) return { data: liveResp() };
+      if (url.startsWith("https://webcast.amemv.com/webcast/room/reflow/info/")) {
+        return { data: { data: { room: { status: 2, owner: { id_str: "65305021017" } } } } };
+      }
+      throw new Error(`未预期的请求: ${url}`);
+    });
+
+    const info = await getRoomInfo("812195156626", {
+      auth: "ttwid=fake",
+      api: "mobile",
+      useDistributionProbe: true,
+      numericUid: "65305021017",
+      uid: "MS4wLjABAAAAxyz",
+    });
+
+    expect(distCalls()).toBe(1);
+    expect(info.api).toBe("mobile");
+    expect(requestedUrls.some((u) => u.includes("reflow/info"))).toBe(true);
   });
 });

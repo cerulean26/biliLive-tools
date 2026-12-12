@@ -635,6 +635,8 @@ export async function getRoomInfo(
     uid?: string | number;
     /** 数字用户 ID，用于 distribution 探针；缺省时若 `uid` 是纯数字也会尝试使用 */
     numericUid?: string;
+    /** 是否启用 distribution 轻量在播探测；缺省为 false（取流阶段应传 false） */
+    useDistributionProbe?: boolean;
     /** 调试日志回调，仅在录制器开启调试模式时由调用方传入 */
     onDebug?: (text: string) => void;
   } = {},
@@ -663,9 +665,9 @@ export async function getRoomInfo(
     api = selectRandomAPI();
   }
 
-  // distribution 只做「是否在播」的轻量探测，拿不到流地址：
-  // 明确探到未开播才走捷径；在播、结果未知、探针失败都回落到 web 取完整信息。
-  if (api === "distribution") {
+  // distribution 只做「是否在播」的轻量探测，拿不到流地址，与取流接口无关：
+  // 明确探到未开播才走捷径；在播、结果未知、探针失败都按选定接口取完整信息。
+  if (opts.useDistributionProbe) {
     // 两处都要过校验：接口对含分隔符的 uid 不会报错，只会静默取第一个数字，
     // 脏值会被当成「某个合法房间未开播」，比解析失败更难发现
     const numericUid = normalizeNumericUid(opts.numericUid) ?? normalizeNumericUid(opts.uid);
@@ -675,20 +677,20 @@ export async function getRoomInfo(
       try {
         probe = await checkUserLiveStatus(numericUid);
       } catch (error) {
-        // 探针只是省请求的优化，失败绝不能中断检测：回落 web 照常拿完整信息
+        // 探针只是省请求的优化，失败绝不能中断检测：照常按选定接口取完整信息
         probe = {
           status: "unknown",
           reason: error instanceof Error ? error.message : String(error),
         };
       }
       if (probe.status === "unknown") {
-        opts.onDebug?.(`distribution 判定未知（${probe.reason}），回落 web`);
+        opts.onDebug?.(`distribution 判定未知（${probe.reason}），继续取流`);
       } else if (probe.status === "live") {
         opts.onDebug?.(
-          `distribution 判定在播：liveStatus=${probe.liveStatus} roomId=${probe.roomId}，回落 web 取流`,
+          `distribution 判定在播：liveStatus=${probe.liveStatus} roomId=${probe.roomId}，继续取流`,
         );
       } else {
-        opts.onDebug?.("distribution 判定未开播，跳过 web 请求");
+        opts.onDebug?.("distribution 判定未开播，跳过取流请求");
       }
       if (probe.status === "idle") {
         return {
@@ -704,13 +706,12 @@ export async function getRoomInfo(
           liveId: "",
           uid: opts.uid != null ? String(opts.uid) : "",
           numericUid,
-          api: "distribution",
+          api: api as RealAPIType,
         };
       }
     } else {
-      opts.onDebug?.("distribution 探针跳过：缺少数字 uid，回落 web");
+      opts.onDebug?.("distribution 探针跳过：缺少数字 uid，按选定接口取流");
     }
-    api = "web";
   }
 
   if (api === "mobile" || api === "userHTML") {

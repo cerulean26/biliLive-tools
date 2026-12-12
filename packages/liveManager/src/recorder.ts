@@ -64,6 +64,8 @@ export interface RecorderCreateOpts<E extends AnyObject = UnknownObject> {
   qualityRetry?: number;
   /** 抖音是否使用双屏直播流，开启后如果是双屏直播，那么就使用拼接的流，默认为true */
   doubleScreen?: boolean;
+  /** 抖音是否在取流前用 distribution 轻量探测在播状态；缺省视为开启 */
+  useDistributionProbe?: boolean;
   /** B站是否使用m3u8代理 */
   useM3U8Proxy?: boolean;
   /**B站m3u8代理url */
@@ -74,7 +76,7 @@ export interface RecorderCreateOpts<E extends AnyObject = UnknownObject> {
   formatName?: FormatName;
   /** 流编码 */
   codecName?: CodecName;
-  /** 选择使用的api，虎牙支持: auto,web,mp,wup，抖音支持：web,webHTML,mobile,userHTML,distribution */
+  /** 选择使用的api，虎牙支持: auto,web,mp,wup，抖音支持：web,webHTML,mobile,userHTML（轻量探活由 useDistributionProbe 独立控制） */
   api?:
     | "auto"
     | "web"

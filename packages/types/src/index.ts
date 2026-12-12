@@ -92,6 +92,7 @@ export const recorderNoGlobalFollowFields: Array<
   "proxy",
   "doubleScreen",
   "useServerTimestamp",
+  "useDistributionProbe",
 ];
 
 // 通用预设
@@ -449,8 +450,10 @@ interface DouyinRecorderConfig extends RecorderCheckConfig {
   formatName: FormatName;
   /** 是否使用双屏直播流 */
   doubleScreen: boolean;
-  /** 接口类型 */
-  api: "web" | "webHTML" | "mobile" | "userHTML" | "distribution" | "balance" | "random";
+  /** 是否启用 distribution 轻量在播探测（与取流接口正交） */
+  useDistributionProbe: boolean;
+  /** 接口类型（只用于取流；distribution 已拆为独立开关） */
+  api: "web" | "webHTML" | "mobile" | "userHTML" | "balance" | "random";
 }
 
 interface XhsRecorderConfig extends RecorderCheckConfig {
@@ -647,6 +650,8 @@ export interface Recorder {
   proxy?: string;
   /** 是否使用双屏直播流 */
   doubleScreen?: boolean;
+  /** 是否启用 distribution 轻量在播探测；缺省视为开启 */
+  useDistributionProbe?: boolean;
   /** 流格式优先级 */
   // formatPriorities: Array<"flv" | "hls">;
   /** 只录制音频 */

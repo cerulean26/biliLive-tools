@@ -1,11 +1,4 @@
-export type APIType =
-  | "web"
-  | "webHTML"
-  | "mobile"
-  | "userHTML"
-  | "balance"
-  | "random"
-  | "distribution";
+export type APIType = "web" | "webHTML" | "mobile" | "userHTML" | "balance" | "random";
 export type RealAPIType = Exclude<APIType, "balance" | "random">;
 
 export interface APIEndpoint {

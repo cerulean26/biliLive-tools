@@ -138,6 +138,11 @@ export default class RecorderConfig {
           } else {
             return [];
           }
+        } else if (key === "useDistributionProbe") {
+          if (setting.providerId === "DouYin") {
+            return get(globalConfig, "douyin.useDistributionProbe");
+          }
+          return undefined;
         } else if (key === "api") {
           if (setting.providerId === "DouYin") {
             return get(globalConfig, "douyin.api");
@@ -222,6 +227,12 @@ export default class RecorderConfig {
       }
     }
     let api = getValue("api") ?? "auto";
+    let useDistributionProbe = getValue("useDistributionProbe");
+    // 兼容旧配置：distribution 曾作为取流接口值，现已拆为独立开关
+    if (setting.providerId === "DouYin" && api === "distribution") {
+      api = "web";
+      useDistributionProbe = true;
+    }
 
     // 弹幕处理
     let disableProvideCommentsWhenRecording =
@@ -273,6 +284,7 @@ export default class RecorderConfig {
       doubleScreen: getValue("doubleScreen"),
       sourcePriorities: sourcePriorities,
       api: api,
+      useDistributionProbe: useDistributionProbe ?? true,
       proxy: getValue("proxy"),
     };
   }

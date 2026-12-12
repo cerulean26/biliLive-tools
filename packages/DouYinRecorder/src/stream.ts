@@ -12,6 +12,8 @@ export async function getInfo(
     uid?: string | number;
     /** 数字用户 ID，用于 distribution 探针 */
     numericUid?: string;
+    /** 是否启用 distribution 轻量在播探测；只用于 getInfo，取流阶段强制关闭 */
+    useDistributionProbe?: boolean;
     /** 调试日志回调，仅在录制器开启调试模式时由调用方传入 */
     onDebug?: (text: string) => void;
   },
@@ -79,8 +81,8 @@ export async function getStream(
   },
 ) {
   let api = opts.api ?? "web";
-  if (api === "userHTML" || api === "webHTML" || api === "distribution") {
-    // userHTML / webHTML / distribution 接口只能用于状态检测，取流回落到 web
+  if (api === "userHTML" || api === "webHTML") {
+    // 这两个接口只能用于状态检测，取流回落到 web
     api = "web";
   } else if (api === "random") {
     api = selectRandomAPI(["userHTML", "webHTML"]);
@@ -98,6 +100,8 @@ export async function getStream(
     auth: opts.auth,
     api: api,
     uid: opts.uid,
+    // 取流阶段房间已在播，探针只会白花一次请求；探测只在 getInfo 阶段做
+    useDistributionProbe: false,
   });
   if (!info.living) {
     throw new Error("It must be called getStream when living");

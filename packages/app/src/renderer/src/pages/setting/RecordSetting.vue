@@ -556,6 +556,15 @@
           </n-form-item>
           <n-form-item>
             <template #label>
+              <Tip
+                :text="textInfo.douyin.useDistributionProbe.text"
+                :tip="textInfo.douyin.useDistributionProbe.tip"
+              ></Tip>
+            </template>
+            <n-switch v-model:value="config.recorder.douyin.useDistributionProbe" />
+          </n-form-item>
+          <n-form-item>
+            <template #label>
               <Tip text="Cookie" tip="使用mobile接口时Cookie不会被应用"></Tip>
             </template>
             <n-input
