@@ -113,6 +113,7 @@ function createRecorder(opts: RecorderCreateOpts): Recorder {
         api: this.api as APIType,
         uid: this.uid,
         numericUid: getNumericUid(this),
+        useDistributionProbe: this.useDistributionProbe !== false,
         onDebug: createProbeLogger(this),
       });
       if (!info.living || !info.liveId) throw new Error("直播间未开播，无法订阅弹幕");

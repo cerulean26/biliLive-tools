@@ -1064,6 +1064,7 @@ const globalFieldsObj = ref<Record<NonNullable<Recorder["noGlobalFollowFields"]>
     useServerTimestamp: true,
     debugLevel: true,
     api: true,
+    useDistributionProbe: true,
   },
 );
 
