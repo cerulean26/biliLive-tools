@@ -75,10 +75,10 @@ function rememberNumericUid(recorder: Recorder, numericUid?: string) {
 }
 
 /**
- * distribution 探针的调试日志。仅在开启调试模式（`debugLevel !== "none"`）时输出，
- * 避免默认配置下每轮轮询都往应用日志里写字。
+ * 录制器侧的调试日志（distribution 探针、PK 昵称回填等）。仅在开启调试模式
+ * （`debugLevel !== "none"`）时输出，避免默认配置下往应用日志里写冗余信息。
  */
-function createProbeLogger(recorder: Recorder) {
+function createDebugLogger(recorder: Recorder) {
   return (text: string) => {
     if (!recorder.debugLevel || recorder.debugLevel === "none") return;
     recorder.emit("DebugLog", { type: "common", text });
@@ -114,7 +114,7 @@ function createRecorder(opts: RecorderCreateOpts): Recorder {
         uid: this.uid,
         numericUid: getNumericUid(this),
         useDistributionProbe: this.useDistributionProbe !== false,
-        onDebug: createProbeLogger(this),
+        onDebug: createDebugLogger(this),
       });
       if (!info.living || !info.liveId) throw new Error("直播间未开播，无法订阅弹幕");
 
@@ -157,7 +157,7 @@ function createRecorder(opts: RecorderCreateOpts): Recorder {
         uid: this.uid,
         numericUid: getNumericUid(this),
         useDistributionProbe: this.useDistributionProbe !== false,
-        onDebug: createProbeLogger(this),
+        onDebug: createDebugLogger(this),
       });
       rememberNumericUid(this, info.numericUid);
       return {
@@ -219,7 +219,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
           numericUid: getNumericUid(this),
           // 录制中房间必然在播，探针只会得出「在播」再取流，白花一次请求
           useDistributionProbe: false,
-          onDebug: createProbeLogger(this),
+          onDebug: createDebugLogger(this),
         }),
     );
     if (shouldStop) {
@@ -239,7 +239,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       uid: this.uid,
       numericUid: getNumericUid(this),
       useDistributionProbe: this.useDistributionProbe !== false,
-      onDebug: createProbeLogger(this),
+      onDebug: createDebugLogger(this),
     });
     this.liveInfo = liveInfo;
     rememberNumericUid(this, liveInfo.numericUid);
@@ -422,8 +422,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     if (this.savePk !== false && typeof data?.filename === "string") {
       void enqueuePkNicknameBackfill(data.filename, {
         query: queryPkProfileForBackfill,
-        // 日志进 DebugLog 通道（与上游一致：该通道无级别，落盘一律 info）
-        onLog: (text) => this.emit("DebugLog", { type: "common", text }),
+        // 与探针日志共用门控：仅 debugLevel !== "none" 时写入 DebugLog
+        onLog: createDebugLogger(this),
       });
     }
   });

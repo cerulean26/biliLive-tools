@@ -88,11 +88,12 @@ export async function backfillPkNicknames(
   /**
    * 结果留痕。
    *
-   * 录制器侧是 `void enqueuePkNicknameBackfill(...)`，返回值被丢弃 ⇒ 补全有没有生效、
-   * 还剩几个，**只能**从这条日志看出来。所以除 `no-missing` 外每种结果都必须打：
+   * 录制器侧是 `void enqueuePkNicknameBackfill(...)`，返回值被丢弃 ⇒ 开启调试模式时，
+   * 补全有没有生效、还剩几个，只能从这条日志看出来。所以除 `no-missing` 外每种结果都必须打：
    * 没有缺口的段（无 PK，或本地映射已覆盖全部选手）是绝大多数，打出来只是刷屏。
    *
-   * 级别沿用上游 `DebugLog` 通道的固定 info（该通道无级别概念）；失败原因已经写在
+   * 是否输出由调用方决定：录制器仅在 `debugLevel !== "none"` 时注入 `onLog`
+   * （见 `DouYinRecorder/src/index.ts` 的 `createDebugLogger`）；失败原因已经写在
    * 文案里，靠文案而不是靠级别区分。
    */
   const report = (result: PkNicknameBackfillResult): PkNicknameBackfillResult => {
