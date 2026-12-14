@@ -78,7 +78,7 @@ export function createPkChannelTracker() {
     acceptBattleFinish(key: string | null): boolean {
       return accept(key);
     },
-    /** 已记录的场次数（录制收尾的场次日志与测试用，见 index.ts） */
+    /** 已记录的场次数（仅供测试断言「不设容量上限」，生产代码不消费） */
     get size(): number {
       return handled.size;
     },

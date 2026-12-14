@@ -704,17 +704,8 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     this.emit("stateChange", { state: "stopping-record" });
 
     try {
-      // 礼物 pending 由共享层 flush；随后做 PK 场次统计。
+      // 礼物 pending 由共享层 flush。
       messages.dispose(true);
-
-      // PK 场次统计：核对「每场是否既有开局又有结局」。
-      // 只数去重后的场次，不数消息条数 —— 结局消息成对到达，条数会翻倍且无意义。
-      if (pkBattleTracker.size > 0 || pkFinishTracker.size > 0) {
-        this.emit("DebugLog", {
-          type: "common",
-          text: `[PK] 场次：开局 ${pkBattleTracker.size} 场，结局 ${pkFinishTracker.size} 场`,
-        });
-      }
     } catch (err) {
       this.emit("DebugLog", {
         type: "common",
