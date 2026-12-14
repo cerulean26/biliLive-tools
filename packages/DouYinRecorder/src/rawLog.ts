@@ -270,8 +270,9 @@ export function createRankRawLogger(
  * 礼物原始消息转储（调试用）。
  *
  * 目的：确认 `GiftStruct.image` / `icon` 是否下发、里面有哪些字段有值。
- * 注意 `dy.proto` 的 `Image.urlListList = 1` 目前是注释状态，运行时**拿不到 URL 列表**，
- * 只能看 `uri` / `openWebUrl` / `height` / `width` 这些字段。
+ * `Image.urlListList`（同图的多个绝对 URL）在 `dy.proto` 已声明、`proto.js` 已生成，转储里可解出；
+ * 项目仍只消费相对 `uri`（不选尺寸、不重复写域名，见 `douyin_api.ts` 的 `classifyProfileResponse`），
+ * 该列表只作排查参考。
  *
  * 与 PK 转储相互独立：独立实例、独立文件名（`_gift_raw.jsonl`），互不影响。
  * 其余行为（按输出文件隔离、覆盖写、失败只告警）与 `createPkRawLogger` 一致，详见其文档。

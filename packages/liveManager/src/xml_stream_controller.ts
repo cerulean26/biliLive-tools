@@ -12,15 +12,10 @@ import { buildPkUserMapXml, mergePkUserProfiles, type PkUserProfile } from "./pk
 const METADATA_PLACEHOLDER = "<!--METADATA_PLACEHOLDER-->";
 /**
  * 唯一拥有「抖音专属列」的平台 id（`provider.id`）。
- *
- * 徽章 / 等级 / 粉丝团 / 礼物头像 / 礼物图标这五样全部来自抖音的
- * `PublicAreaBadgeInfo` 与 `sender.avatar`(相对 uri) / `imageUri`，其他平台没有对应数据：
- * B站的 `sender.avatar` 是绝对 URL、且没有用户等级；斗鱼/虎牙只有昵称与头像。
- * 因此**非抖音平台一律按上游（renmu123）的列集合渲染**，只保留 5 列；
- * 上游模板里从来没有这些列，多出来的就是「遗留的抖音字段」。
- *
- * ⚠️ 缺省（`platform` 未传）按抖音处理，与 `pickXmlSections` 的「漏传方向安全」一致：
- * 漏传最多是多几列空值，而不是把抖音已有数据藏起来。
+ * 徽章/等级/粉丝团/礼物头像/礼物图标五项只来自抖音（`PublicAreaBadgeInfo`、相对 uri 的
+ * `sender.avatar`），B站 avatar 是绝对 URL 且无等级，斗鱼/虎牙只有昵称头像。
+ * ⇒ 非抖音一律按上游 `renmu123` 的 5 列渲染，多出来的列就是「遗留的抖音字段」。
+ * ⚠️ 缺省按抖音处理：漏传最多多几列空值，而不是把抖音已有数据藏起来。
  */
 const DOUYIN_PLATFORM = "DouYin";
 /** 平台是否启用抖音专属列与属性 */
@@ -31,67 +26,43 @@ const isDouyinTemplate = (platform?: string) => platform == null || platform ===
 // 见下方「时间与用户ID」一段）；若哪天被 CSP 拦掉，表现为图片破图残留，不影响表格结构。
 // 必须用反引号：prettier 的 singleQuote:false 会把单引号改写成双引号，属性里的引号就要转义。
 const GIFT_IMG_ATTRS = `height="24" loading="lazy" decoding="async" onerror="this.remove()"`;
-// 礼物表的「头像」「图标」两列按文档内容条件渲染：判据 `/i/gift[@a]`（该场是否写过任何头像）与
-// `/i/gift[@icon]`（是否写过任何图标）。关掉 saveGiftAvatar / saveGiftIcon 时对应属性整场不存在，
-// 两列随之消失，而不是留下两列全空的格子。
-// ⚠️ 每个 `<th>` 与它对应的 `<td>` **必须用同一个判据**：只包住 th 会让表头 7 列、行 9 列而错位。
-// 判据用文档级路径而不是当前节点（`@a`/`@icon`），因为 XSLT 在浏览器打开时才对完整文档求值，
-// 与录制过程中的批次顺序无关。
-// ⚠️ 判据必须先算成模板顶部的 `$hasAv` / `$hasGi` 两个变量：`<td>` 在 `<z:for-each>` 内，
-// 若直接写 `test="/i/gift[@a]"`，每渲染一行都要把整份文档的 gift 节点重扫一遍（O(n²)）。
-// 实测 3000 条礼物：直接写耗时 11.7 s，提升为变量后 4.1 s，与不加条件（3.9 s）持平。
+// 礼物表的「头像」「图标」两列按文档内容条件渲染：判据 `/i/gift[@a]` / `/i/gift[@icon]`；
+// 开关关掉时对应属性整场不存在，两列随之消失，而不是留两列空格子。
+// ⚠️ 每个 `<th>` 与对应 `<td>` 必须用**同一个**判据，否则表头列数与行不一致、整表错位。
+// ⚠️ 判据要提成 `$hasAv` / `$hasGi` 变量：写在 `<z:for-each>` 内会让每行重扫全文（O(n²)，
+// 实测 3000 条礼物 11.7 s vs 4.1 s）。文档级路径对完整文档求值，与批次顺序无关。
 //
-// `webcast/` 前缀**不走** p3-webcast 的 `~tplv-obj.image` —— 那是原图（头像 282×282 38,986 B、
-// 礼物图标 168–280 px 16–109 KB，实测一份产物 20 个图标合计 1,008,999 B），而显示区只有 24 px。
-// 改拼 p11 的 `aweme/100x100/` 段（uri 自带 `.png`，不再补后缀）：头像 3,483 B（CDN 转 JPEG，11.2×），
-// 图标 10,000 B 上下（源带 alpha 时 CDN 返回 PNG，透明保留，合计 116,254 B，8.7×）。二者均实测 200。
-// ⚠️ 别把 100x100 段加到已带尺寸段的 uri 前面（`100x100/aweme-avatar/…` 会 403），那是 otherwise 分支的事。
-//
-// 🎨 **头像**与**图标**的 `webcast/` 分支故意走不同 CDN，原因是透明通道：
-// 礼物图标源图 20/20 是 RGBA（透明像素 37%–80%），p11 的 100x100 会把其中 15 个转成 JPEG
-// —— JPEG 没有 alpha，透明区被填成**纯黑方块**，在表格里非常显眼。
-// 所以图标走 p3 的 `~tplv-obj.webp`：实测 20/20 保留 alpha，合计 174,252 B（比原图 1,008,999 B 小 5.8×）。
-// 头像不受影响 —— 源图是调色板且无 tRNS（本来就不透明），用 p11 只要 3,483 B，webp 要 12,666 B。
-//
-// ⚠️ `~tplv-obj.<ext>` 只决定**输出格式**，不缩放：`.png` 返回的是与 `.image` 字节级相同的原图
-// （md5 一致），`.webp` / `.jpeg` 也只是换编码、像素仍是原尺寸。真正能缩的只有路径里的尺寸段。
-// 贡献榜表格固定 4 列（变化时间 + 第 1/2/3 名）：每一行必须**无条件**输出 3 个 `<td>`，
-// 缺名次时用空单元格占位。早期按 `<z:for-each select="u">` 渲染单元格数，一旦某次快照
-// 不足 3 人（缺 uid 的成员会被整条丢弃），该行的列数就少于表头、整表错位。
-// 条数上限在 `buildRoomRankMessage` 里已截到前 3（字段 3 的已采集样本中实测 9 名），这里只渲染前 3，表头也只 3 列。
+// 图片两套 CDN，判据是**有没有 alpha**；显示区只有 24 px，原图几十到上百 KB 不必带。
+// - 头像（不透明）→ p11 `aweme/100x100/`，CDN 转 JPEG（约 3.4 KB vs 原图 38.9 KB）；
+// - 图标/徽章/头像框（源图多 RGBA）→ p3 `~tplv-obj.webp`，否则透明区被填成纯黑。
+// ⚠️ 已带尺寸段的 uri（`100x100/…`）不能补前缀，走 otherwise 分支；`~tplv-obj.<ext>`
+// 只换编码不缩放，真正缩图的是路径里的尺寸段。体积明细见 .workbuddy/reports/2026-12-13-xml-template-comment-evidence.md。
+// 贡献榜固定 4 列（变化时间 + 第 1/2/3 名），每行**无条件**输出 3 个 `<td>`、缺名次留空：
+// 按 `for-each u` 渲染会让不足 3 人的快照列数少于表头、整表错位。
+// 条数上限只按字段 2（`ranks`，当前唯一数据源，恒 3 条，`RANK_TOP_N` 再截一次）；
+// 字段 3（`audience_ranks`，带 score）按需求放弃金额后不再读取，与 3 列上限无关。
 //
 // —— 时间与用户ID（2026-11-05 统一）——
-// 含时间的 7 张表（弹幕/上船/SC/礼物/在线人数/贡献榜/PK）**只走 `fmtTs` 一个具名模板**，
-// 输出统一为 `HH:MM:SS.mmm`。此前礼物/上船/SC 直接输出 `@ts` 裸值（实测出现 `0`、`6822.715`），
-// 阅读时得自己换算；弹幕则由一段内联 `<script>` 做同样换算 —— 两套实现各自演进。
-// 弹幕的入参是 `@p` 的首段 `substring-before(@p,',')`：与 `@ts` 同基准（相对录制开始，秒），
-// 输出逐字等于旧 JS 的结果；`@p` 在拼属性时恒写，不依赖数据里有没有其余字段。
-// ⚠️ 旧文件的 `p` 首段可能是 0（弹幕时间早于录制起点时被 clamp 到 0），此时显示 `00:00:00.000`
-// 是数据的性质而不是模板缺陷 —— 别为了「看起来有值」去改回 `@timestamp` 做减法。
-// 用户ID 列此前三种写法并存：`<a rel href="">`（上船/SC）、`<span rel href="">`（礼物，span 带 href 本身
-// 非法）、JS 拼出的畸形 `<a target=_blank rel="…" ">`（弹幕）。三者都产不出可用链接（抖音没有稳定主页、
-// B站空间页要靠 `<platform>` 另开分支），故统一为**纯文本** `@uid`：无死链、无非法属性、体积最小。
-// 要恢复可点击链接就只改这一处，不要再分散到各表。
+// 含时间的 7 张表只走 `fmtTs`，输出 `HH:MM:SS.mmm`。此前礼物/上船/SC 写 `@ts` 裸值、弹幕靠内联
+// `<script>` 换算；弹幕入参 `@p` 首段与 `@ts` 同基准，结果与旧脚本逐字相同。
+// ⚠️ `p` 首段可能为 0（早于录制起点时被 clamp），`00:00:00.000` 是数据性质；
+// 别改回 `@timestamp` 做减法。用户ID 统一为纯文本 `@uid`：三种旧写法都产不出可用链接
+// （抖音无稳定主页、B站空间页要按 `<platform>` 另开分支）。
 //
-// 样式表正文紧贴成一行，且**不放 `<!-- -->`**：整份模板会被内嵌进每一份产物 XML，
-// 换行与注释都是逐份复制的纯体积（XSLT 本来就会剥掉样式表里纯空白的文本节点，删之不影响结果树）；
-// 一行 XSL 也没人真去读结构。原本写在样式表里的 5 条注释在 2026-11-05 移到这里：
-// ⚠️ `pkByBattle` 的 use 必须走 `string()`：求值成空节点集时该 pk 根本不进索引，
-// 缺 battle_id 的场次会在预览里整场消失；转成 "" 后它们落进同一个「未识别」组。
-// ⚠️ 团队列的有无由**整组**决定：th 与 td 必须同源，否则首帧有、后续帧没有时会多出 2 个 td、整行右移。
-// ⚠️ 胜负摘要只在正常结算的场次显示：`pkf` 带 `@reason` 即非正常结束，胜负按产品口径不展示。
-// 只判断「属性是否存在」，绝不比较其值 —— end_reason 是 int32、无枚举，翻成中文等于宣称穷举值域。
-// ⚠️ 结算行取 `pkf` 的 battle_scores（可能晚于最后一条快照，实测差 0.6~1.4 s）；无分数时整段不输出。
-// ⚠️ `pkPlayer` 的昵称（$n1/$n2/$n3）与头像（$p1/@a、$p2/@a、$a3）都按
-// pkb → pkf → pk_users → uid 逐级兜底：前两级就地写（中途接入时可能只到达其一，
-// 实测 3 段录制里所有场次至少有一个）；第三级是收尾前先写入、闭合后再补缺口的全局表，
-// 专补「整场只有快照」的场次，且排在就地数据之后 ⇒ 不会盖掉录制期档案。
-// API 的 `avatar_thumb.uri` 不带 `100x100/` 前缀，走 `starts-with` 分支；就地 `@a` 带前缀
-// 走 `otherwise` 分支 —— 两者拼出的 URL 逐字相同，故 URL 拼接逻辑不用改。
+// 样式表正文紧贴一行、**不放 `<!-- -->`**：模板会逐份内嵌进产物，换行与注释都是纯体积
+// （XSLT 会剥掉样式表里的纯空白文本节点）。以下是从样式表移出的警告：
+// ⚠️ `pkByBattle` 的 `use` 必须 `string()`：空节点集不进索引，缺 `battle_id` 的场次会整场消失。
+// ⚠️ 团队列由**整组**决定：th/td 同源，否则首帧有、后续没有时多 2 个 td，整行右移。
+// ⚠️ 不渲染胜负/结果摘要：`pkf @reason`、`player @result` 只保真写入，模板不比较其取值。
+// ⚠️ 结算行取 `pkf`（可能晚于最后快照，实测 0.6~1.4 s）；无分数整段不输出。
+// ⚠️ `pkPlayer` 的昵称/头像按 pkb → pkf → pk_users → uid 兜底：第三级是收尾前先写、闭合后
+// 补缺口的全局表，排在就地数据之后 ⇒ 不覆盖录制期档案。
+// API 的 `avatar_thumb.uri` 无 `100x100/` 前缀走 `starts-with`，就地 `@a` 带前缀走 `otherwise`，
+// 两者拼出的 URL 逐字相同。
 // —— 模板片段 ——
 // 顺序即输出顺序，`buildXmlHeader` 只做顺序拼接、不做任何重排：重排会改变产物字节，
 // 让「全量输出与原常量逐字节相同」这条护栏失效（测试里钉了 sha256）。
-// 每个片段都是**紧贴的单行**，理由见上方「样式表正文紧贴成一行」一段。
+// 每个片段都是**紧贴的单行**，理由见上方「样式表正文紧贴一行」一段。
 /** XML 声明 + `<i>` + metadata 占位 + `<z:stylesheet>` 开标签（含 id="s"，被 xml-stylesheet 的 href="#s" 引用） */
 const XML_HEAD = `<?xml version="1.0" encoding="utf-8"?>\n<?xml-stylesheet type="text/xsl" href="#s"?>\n<i>\n${METADATA_PLACEHOLDER}\n<RecorderXmlStyle><z:stylesheet version="1.0" id="s" xml:id="s" xmlns:z="http://www.w3.org/1999/XSL/Transform"><z:output method="html"/>`;
 /** `<details>` 默认展开的阈值，只被在线人数/贡献榜用 */
@@ -102,7 +73,7 @@ const XML_KEY_PK = `<z:key name="pkByBattle" match="pk" use="string(@battle_id)"
 const XML_KEY_GIFT_ICON = `<z:key name="giftIconByGift" match="gift[@icon]" use="concat(@giftid,'|',@giftname)"/>`;
 /** 送礼用户头像反查 key（saveGiftAvatar 关闭时不输出） */
 const XML_KEY_GIFT_AVATAR = `<z:key name="giftAvatarByUser" match="gift[@a]" use="concat(@uid,'|',@user)"/>`;
-/** 贡献榜头像反查 key：头像内联在首见 `<rank>/<u>` 上 */
+/** 贡献榜头像/头像框反查 key：两者都内联在首见 `<rank>/<u>` 上，`@a` 与 `@frame` 各自独立首见 */
 const XML_KEY_RANK = `<z:key name="rankAvatarByUser" match="rank/u[@a or @frame]" use="concat(@uid,'|',@nick)"/>`;
 /** 弹幕徽章反查 key：徽章地址内联在首见 `<d @badges>` 上，按 (uid,昵称) 反查 */
 const XML_KEY_BADGE = `<z:key name="badgeByUser" match="d[@badges] | gift[@badges]" use="concat(@uid,'|',@user)"/>`;
@@ -138,13 +109,10 @@ const XML_NAV_RANK = `<z:if test="/i/rank"><tr><td><a href="#rank">贡献榜</a>
 /** 导航：PK */
 const XML_NAV_PK = `<z:if test="/i/pk"><tr><td><a href="#pk">PK</a></td><td>共<z:value-of select="count(/i/pk)"/>条记录</td></tr></z:if>`;
 /**
- * 弹幕段（常驻）：关掉导航表 + 弹幕表。
- *
- * 抖音版最多 8 列（徽章 / 等级 / 粉丝团夹在中间，各自按属性存在性显示），
- * 非抖音版 5 列 —— 与上游逐列一致。
- * `douyin=false` 时 `$hasBadges` / `$hasLevel` / `$hasClub` 与 `badgeImages` 也一并从头部
- * 移除（见 `buildXmlHeader`），这里必须同步不引用它们：只留引用不留声明是 XSLT
- * **编译期硬失败**（整页报错，不是静默降级）。
+ * 弹幕段（常驻）：导航表 + 弹幕表。抖音版最多 8 列（徽章/等级/粉丝团按属性存在性显示），
+ * 非抖音版 5 列，与上游逐列一致。
+ * ⚠️ `douyin=false` 时 `$hasBadges`/`$hasLevel`/`$hasClub`/`badgeImages` 从头部移除，
+ * 这里必须同步不引用 —— 只引用不声明是 XSLT **编译期硬失败**，整页报错而非静默降级。
  */
 const xmlBodyD = (douyin: boolean, showBadge: boolean) => {
   const badgeHead = douyin && showBadge ? `<z:if test="$hasBadges"><th>徽章</th></z:if>` : "";
@@ -160,7 +128,7 @@ const xmlBodyD = (douyin: boolean, showBadge: boolean) => {
     douyin && showBadge
       ? `<z:if test="$hasLevel"><td><z:value-of select="@level"/></td></z:if><z:if test="$hasClub"><td><z:choose><z:when test="@club_state='gray'"><span style="color:#999"><z:value-of select="@club_level"/></span></z:when><z:otherwise><z:value-of select="@club_level"/></z:otherwise></z:choose></td></z:if>`
       : "";
-  return `</table><h2 id="d">弹幕</h2><div id="dm"><table><tr><th>用户名</th>${badgeHead}<th>出现时间</th><th>用户ID</th><th>弹幕</th>${levelClubHead}<th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td>${badgeCell}<td><z:call-template name="fmtTs"><z:with-param name="ts" select="substring-before(@p,',')"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td>${levelClubCell}<td><z:value-of select="@p"/></td></tr></z:for-each></table></div>`;
+  return `</table><h2 id="d">弹幕</h2><div><table><tr><th>用户名</th>${badgeHead}<th>出现时间</th><th>用户ID</th><th>弹幕</th>${levelClubHead}<th>参数</th></tr><z:for-each select="/i/d"><tr><td><z:value-of select="@user"/></td>${badgeCell}<td><z:call-template name="fmtTs"><z:with-param name="ts" select="substring-before(@p,',')"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:value-of select="."/></td>${levelClubCell}<td><z:value-of select="@p"/></td></tr></z:for-each></table></div>`;
 };
 /** 段落：上船 */
 const XML_SEC_GUARD = `<z:if test="/i/guard"><h2 id="guard">舰长购买</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>舰长等级</th><th>购买数量</th><th>出现时间</th></tr><z:for-each select="/i/guard"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@level"/></td><td><z:value-of select="@count"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
@@ -196,17 +164,15 @@ const xmlSecGift = (
 };
 /**
  * 段落：礼物（非抖音平台）。
- *
- * 逐列对齐上游 `renmu123` 的礼物表：用户名 / 用户ID / 礼物名 / 礼物数量 / 出现时间。
- * 头像、图标、徽章、等级、粉丝团五列全部依赖抖音字段（`sender.avatar` 相对 uri、
- * `imageUri`、`PublicAreaBadgeInfo`），其他平台没有对应数据，因此不渲染也不写入（见
- * `generateXmlContent` 的 `douyin` 分支）。抖音那份 `xmlSecGift` 保持原样，不受此处影响。
+ * 逐列对齐上游 `renmu123`：用户名/用户ID/礼物名/礼物数量/出现时间。
+ * 头像、图标、徽章、等级、粉丝团依赖抖音字段（相对 uri、`PublicAreaBadgeInfo`），
+ * 其他平台不渲染也不写入（见 `generateXmlContent` 的 `douyin` 分支）。
  */
 const XML_SEC_GIFT_BASE = `<z:if test="/i/gift"><h2 id="gift">礼物</h2><div><table><tr><th>用户名</th><th>用户ID</th><th>礼物名</th><th>礼物数量</th><th>出现时间</th></tr><z:for-each select="/i/gift"><tr><td><z:value-of select="@user"/></td><td><z:value-of select="@uid"/></td><td><z:value-of select="@giftname"/></td><td><z:value-of select="@giftcount"/></td><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td></tr></z:for-each></table></div></z:if>`;
 /** 段落：在线人数 */
 const XML_SEC_ROOM = `<z:if test="/i/room"><h2 id="room">在线人数</h2><div><details><z:if test="count(/i/room) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/room)"/> 次，只记人数变化）</summary><table><tr><th>变化时间</th><th>在线人数</th></tr><z:for-each select="/i/room"><tr><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><td><z:value-of select="@online"/></td></tr></z:for-each></table></details></div></z:if>`;
 /** 段落：贡献榜 */
-const XML_SEC_RANK = `<z:if test="/i/rank"><h2 id="rank">贡献榜</h2><div><details><z:if test="count(/i/rank) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/rank)"/> 次，成员或名次有变化才写入，末行即当前榜）</summary><table><tr><th>变化时间</th><th>第 1 名</th><th>第 2 名</th><th>第 3 名</th></tr><z:for-each select="/i/rank"><tr><z:if test="position() = last()"><z:attribute name="class">cur</z:attribute></z:if><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><z:variable name="u1" select="u[1]"/><z:variable name="u2" select="u[2]"/><z:variable name="u3" select="u[3]"/><td><z:if test="\$u1"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template></z:if></td><td><z:if test="\$u2"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template></z:if></td><td><z:if test="\$u3"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template></z:if></td></tr></z:for-each></table></details></div></z:if>`;
+const XML_SEC_RANK = `<z:if test="/i/rank"><h2 id="rank">贡献榜</h2><div><details><z:if test="count(/i/rank) &lt;= $expandLimit"><z:attribute name="open">open</z:attribute></z:if><summary>变化明细（<z:value-of select="count(/i/rank)"/> 次，成员、名次、昵称或头像框有变化才写入，末行即当前榜）</summary><table><tr><th>变化时间</th><th>第 1 名</th><th>第 2 名</th><th>第 3 名</th></tr><z:for-each select="/i/rank"><tr><z:if test="position() = last()"><z:attribute name="class">cur</z:attribute></z:if><td><z:call-template name="fmtTs"><z:with-param name="ts" select="@ts"/></z:call-template></td><z:variable name="u1" select="u[1]"/><z:variable name="u2" select="u[2]"/><z:variable name="u3" select="u[3]"/><td><z:if test="\$u1"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u1/@uid"/><z:with-param name="nick" select="\$u1/@nick"/></z:call-template></z:if></td><td><z:if test="\$u2"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u2/@uid"/><z:with-param name="nick" select="\$u2/@nick"/></z:call-template></z:if></td><td><z:if test="\$u3"><z:call-template name="rankAvatar"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template><z:call-template name="rankNick"><z:with-param name="uid" select="\$u3/@uid"/><z:with-param name="nick" select="\$u3/@nick"/></z:call-template></z:if></td></tr></z:for-each></table></details></div></z:if>`;
 /** 段落：PK */
 const XML_SEC_PK = `<z:if test="/i/pk"><h2 id="pk">PK分数</h2><z:for-each select="/i/pk[generate-id()=generate-id(key('pkByBattle',string(@battle_id))[1])]"><z:variable name="pkRows" select="key('pkByBattle',string(@battle_id))"/><z:variable name="pkBid" select="string(@battle_id)"/><z:variable name="pkMeta" select="key('pkbByBattle',$pkBid)"/><z:variable name="pkFin" select="key('pkfByBattle',$pkBid)"/><z:variable name="hasTeam" select="$pkRows/player/@team_rank | $pkRows/player/@team_score | $pkFin/player/@team | $pkFin/player/@team_rank | $pkFin/player/@team_score"/><details><summary><z:if test="@battle_id"><z:attribute name="title">battle_id <z:value-of select="@battle_id"/></z:attribute></z:if>PK 场次 <z:value-of select="position()"/><z:if test="not(@battle_id)"><z:text>（未识别场次：缺 battle_id，按时间顺序合并显示）</z:text></z:if><z:if test="$pkMeta/@ts"><z:text> · 开始 </z:text><z:call-template name="fmtTs"><z:with-param name="ts" select="$pkMeta/@ts"/></z:call-template></z:if><z:if test="$pkMeta/@dur"><z:text> · 时长 </z:text><z:value-of select="$pkMeta/@dur"/><z:text> 秒</z:text></z:if></summary><div><table><tr><th>PK时间</th><th>主播</th><th>主播ID</th><th>分数</th><th>排名</th><z:if test="$hasTeam"><th>团队分数</th><th>团队排名</th></z:if></tr><z:for-each select="$pkRows"><z:for-each select="player"><tr><td><z:if test="position()=1"><z:call-template name="fmtTs"><z:with-param name="ts" select="../@ts"/></z:call-template></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:call-template name="pkScore"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:call-template name="pkTeamScore"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td><td><z:call-template name="pkTeamRank"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td></z:if></tr></z:for-each></z:for-each><z:if test="$pkFin/player[@score or @rank or @team or @team_score or @team_rank]"><z:for-each select="$pkFin/player"><tr><td><z:if test="position()=1"><z:text>结束</z:text></z:if></td><td><z:call-template name="pkPlayer"><z:with-param name="bid" select="$pkBid"/><z:with-param name="uid" select="@uid"/></z:call-template></td><td><z:value-of select="@uid"/></td><td><z:call-template name="pkScore"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td><td><z:value-of select="@rank"/></td><z:if test="$hasTeam"><td><z:call-template name="pkTeamScore"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td><td><z:call-template name="pkTeamRank"><z:with-param name="row" select="."/><z:with-param name="fin" select="$pkFin"/></z:call-template></td></z:if></tr></z:for-each></z:if></table></div></details></z:for-each></z:if>`;
 /** 主模板收尾 */
@@ -214,13 +180,11 @@ const XML_MAIN_CLOSE = `</html></z:template>`;
 /** 具名模板 fmtTs：唯一的秒数→`HH:MM:SS.mmm` 实现（弹幕段也用，故恒在） */
 const XML_FMTTS = `<z:template name="fmtTs"><z:param name="ts"/><z:value-of select="format-number(floor($ts div 3600),'00')"/><z:text>:</z:text><z:value-of select="format-number(floor(($ts mod 3600) div 60),'00')"/><z:text>:</z:text><z:value-of select="format-number($ts mod 60,'00.000')"/></z:template>`;
 /**
- * 徽章图标递归模板：XSLT 1.0 没有 split()，靠 `substring-before/after` 逐段拆 `键=uri|…`。
- *
- * - `concat($raw,'|')` 保证最后一段（本身不含分隔符）也能被 `substring-before` 取出；
- * - `substring-after($raw,'|')` 在无 `|` 时返回空串，正好作为递归终止条件；
- * - 104 个实测 uri 全部以 `webcast/` 开头，统一走 p3 的 `~tplv-obj.webp`（保留 alpha）；
- * - 键 12 且有 `@starGuard` 时，只给该枚徽章图加 `title` 悬浮名字，不再叠加白字
- *   （星守护图本身 90×48、右侧留白有限，12px 白字遇长名字会溢出压到相邻列）；无图则不出孤名。
+ * 徽章图标递归模板：XSLT 1.0 没有 split()，靠 `substring-before/after` 拆 `键=uri|…`。
+ * - `concat($raw,'|')` 让最后一段也能被 `substring-before` 取到；
+ * - `substring-after` 无 `|` 时返回空串，正好作为递归终止条件；
+ * - 徽章 uri 统一 `webcast/` 前缀，走 p3 `~tplv-obj.webp`（保 alpha），不补后缀；
+ * - 键 12 且带 `@starGuard` 时只给该枚加 `title`：星守护图 90×48，白字长名字会溢出压列。
  */
 const XML_BADGE_IMAGES = `<z:template name="badgeImages"><z:param name="raw"/><z:param name="starGuard"/><z:if test="string($raw)"><z:variable name="entry" select="substring-before(concat($raw,'|'),'|')"/><z:variable name="rest" select="substring-after($raw,'|')"/><z:variable name="bk" select="substring-before($entry,'=')"/><z:variable name="uri" select="substring-after($entry,'=')"/><z:choose><z:when test="$bk='12' and string($starGuard)"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:2px" title="{$starGuard}" src="https://p3-webcast.douyinpic.com/img/{$uri}~tplv-obj.webp"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:2px" src="https://p3-webcast.douyinpic.com/img/{$uri}~tplv-obj.webp"/></z:otherwise></z:choose><z:call-template name="badgeImages"><z:with-param name="raw" select="$rest"/><z:with-param name="starGuard" select="$starGuard"/></z:call-template></z:if></z:template>`;
 /** 具名模板 rankAvatar */
@@ -228,16 +192,13 @@ const XML_RANK_AVATAR = `<z:template name="rankAvatar"><z:param name="uid"/><z:p
 /** 具名模板 pkPlayer */
 const XML_PK_PLAYER = `<z:template name="pkPlayer"><z:param name="bid"/><z:param name="uid"/><z:variable name="p1" select="key('pkbByBattle',$bid)/player[@uid=$uid]"/><z:variable name="p2" select="key('pkfByBattle',$bid)/player[@uid=$uid]"/><z:variable name="a3" select="key('pkUserByUid',$uid)[1]/@a"/><z:variable name="av"><z:choose><z:when test="string($p1/@a)"><z:value-of select="$p1/@a"/></z:when><z:when test="string($p2/@a)"><z:value-of select="$p2/@a"/></z:when><z:otherwise><z:value-of select="$a3"/></z:otherwise></z:choose></z:variable><z:if test="string($av)"><z:choose><z:when test="starts-with($av,'webcast/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}"/></z:when><z:when test="starts-with($av,'aweme-avatar/')"><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/100x100/{$av}.jpeg"/></z:when><z:otherwise><img ${GIFT_IMG_ATTRS} style="vertical-align:middle;margin-right:4px" src="https://p11.douyinpic.com/aweme/{$av}.jpeg"/></z:otherwise></z:choose></z:if><z:variable name="n1" select="$p1/@nick"/><z:variable name="n2" select="$p2/@nick"/><z:variable name="n3" select="key('pkUserByUid',$uid)[1]/@nick"/><z:choose><z:when test="string($n1)"><z:value-of select="$n1"/></z:when><z:when test="string($n2)"><z:value-of select="$n2"/></z:when><z:when test="string($n3)"><z:value-of select="$n3"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
 /**
- * PK 空值显示：区分确定零、可推导值与未知，绝不把缺失团队排名合成数字名次。
- *
- * - 快照个人分缺失 = proto3 默认 0；终局个人分缺失先按团队总分减已知个人分，
- *   仅当残差为 0（全队缺的分都为 0）或全队恰有一人缺分时推导，否则显示 `—`。
- * - 快照团队分只在**整帧都有 team_rank**时按同 rank 求和；终局团队分优先按 @team
- *   求和，退而按整组都有的 team_rank 求和。分组依据不全时显示 `—`，避免少算队友。
- * -  team_rank 缺失不补 1/2/0。只有能证明至少两支队伍且团队总分相等时才显示 `同分`；
- *   快照借用终局 @team 证明本帧确实覆盖两队，否则显示 `—`。
- *
- * 三个模板都同时服务 `<pk>` 与 `<pkf>`，用 `$row/parent::pkf` 区分快照和终局。
+ * PK 空值显示：区分确定零、可推导值与未知，绝不把缺失的团队排名合成数字名次。
+ * - 快照个人分缺失 = proto3 默认 0；终局缺失时先按团队总分减已知个人分，仅残差为 0
+ *   或全队恰一人缺分才推导，否则显示 `—`。
+ * - 快照团队分只在**整帧都有 team_rank** 时求和；终局优先按 `@team`，退而按整队都有的
+ *   team_rank 求和；分组依据不全时显示 `—`，避免少算队友。
+ * - team_rank 缺失不补 1/2/0；只有能证明两支队伍且总分相等时才显示 `同分`。
+ * 三个模板同时服务 `<pk>` 与 `<pkf>`，用 `$row/parent::pkf` 区分。
  */
 const XML_PK_SCORE = `<z:template name="pkScore"><z:param name="row"/><z:param name="fin"/><z:choose><z:when test="string($row/@score)"><z:value-of select="$row/@score"/></z:when><z:when test="$row/parent::pkf"><z:variable name="team" select="$fin/player[@team = string($row/@team)]"/><z:variable name="total" select="$team[1]/@team_score"/><z:choose><z:when test="string($row/@team) and count($team) &gt; 0 and count($team[not(@team_score)]) = 0 and count($team[@team_score != $total]) = 0"><z:variable name="missing" select="count($team[not(@score)])"/><z:variable name="residual" select="number($total) - sum($team/@score)"/><z:choose><z:when test="$residual = 0"><z:text>0</z:text></z:when><z:when test="$missing = 1 and $residual &gt; 0"><z:value-of select="format-number($residual,'0')"/></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:when><z:otherwise><z:text>0</z:text></z:otherwise></z:choose></z:template>`;
 const XML_PK_TEAM_SCORE = `<z:template name="pkTeamScore"><z:param name="row"/><z:param name="fin"/><z:choose><z:when test="string($row/@team_score)"><z:value-of select="$row/@team_score"/></z:when><z:when test="$row/parent::pkf"><z:variable name="team" select="$fin/player[@team = string($row/@team)]"/><z:choose><z:when test="string($row/@team) and count($team) &gt; 0 and count($team[not(@score)]) = 0"><z:value-of select="format-number(sum($team/@score),'0')"/></z:when><z:otherwise><z:variable name="rank" select="string($row/@team_rank)"/><z:variable name="rankTeam" select="$fin/player[@team_rank = $rank]"/><z:choose><z:when test="string($rank) and count($fin/player[not(@team_rank)]) = 0 and count($rankTeam[not(@score)]) = 0"><z:value-of select="format-number(sum($rankTeam/@score),'0')"/></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:otherwise></z:choose></z:when><z:otherwise><z:variable name="frame" select="$row/parent::pk"/><z:variable name="rank" select="string($row/@team_rank)"/><z:choose><z:when test="string($rank) and count($frame/player[not(@team_rank)]) = 0"><z:variable name="team" select="$frame/player[@team_rank = $rank]"/><z:value-of select="format-number(sum($team/@score),'0')"/></z:when><z:otherwise><z:text>—</z:text></z:otherwise></z:choose></z:otherwise></z:choose></z:template>`;
@@ -245,11 +206,9 @@ const XML_PK_TEAM_RANK = `<z:template name="pkTeamRank"><z:param name="row"/><z:
 const XML_RANK_NICK = `<z:template name="rankNick"><z:param name="uid"/><z:param name="nick"/><z:choose><z:when test="string($nick)"><z:value-of select="$nick"/></z:when><z:otherwise><z:value-of select="$uid"/></z:otherwise></z:choose></z:template>`;
 /**
  * 样式表与 `<RecorderXmlStyle>` 收尾。
- *
- * ⚠️ 末尾这个 `\n` 不能删：头部与随后的数据是两次独立写入（首写 `header + content`、
- * 之后 `appendFile`），而 `XMLBuilder.build()` 的输出**开头不带换行**。少了它，第一条
- * 数据（常见是 `<gift>` / `<rank>`）就会贴成 `</RecorderXmlStyle><gift …>`，
- * 后续每批都从同一行接下去，整份 XML 只有头部那一段有缩进。
+ * ⚠️ 末尾 `\n` 不能删：头部与数据是两次独立写入（首写 header+content，之后 appendFile），
+ * 而 `XMLBuilder.build()` 输出不带开头换行。少了它，第一条数据会贴成
+ * `</RecorderXmlStyle><gift …>`，此后每批都从同一行接下去。
  */
 const XML_TAIL = `</z:stylesheet></RecorderXmlStyle>\n`;
 
@@ -289,22 +248,17 @@ interface SectionNeeds {
 
 /**
  * 按段拼出内嵌样式表。
+ * 裁剪判据是「该节点在此配置下**可证明永不写入**」，不是「本场没出现」：头部先于数据落盘，
+ * 用户中途打开时后续数据仍要能渲染。调用方按录制开关与平台能力推导，不能按数据。
  *
- * 裁剪的判据是「该节点在此配置下**可证明永不写入**」，不是「本场没出现」：
- * 头部在第一条消息之前就落盘，用户中途打开文件时后续数据仍要能渲染。
- * 因此调用方必须按录制开关（savePk / saveRoomStats / saveRoomRank / saveGiftDanma / saveSCDanma）
- * 与平台能力（如抖音无 `<guard>` 消息路径）推导，而不是按数据。
+ * ⚠️ 三条「同生共死」依赖，违反即 XSLT **编译期硬失败**（浏览器报错，不是静默降级）：
+ * - `fmtTs`/`badgeImages`/`badgeByUser`/`$hasBadges` ← 弹幕段（恒在），无条件输出；
+ * - `rankAvatar`/`rankNick` ← rank；`pkPlayer`/`pkScore`/`pkTeamScore`/`pkTeamRank`/`pkUserByUid` ← pk；
+ *   `giftIconByGift`/`giftAvatarByUser`/`$hasAv`/`$hasGi` ← gift；`expandLimit` ← room ∪ rank。
+ * 新增段/节点时，type、本函数、调用方 mask 三处一起改。
  *
- * ⚠️ 三条「必须同生共死」的依赖，违反任何一条都是 XSLT **编译期硬失败**（浏览器直接报错，不是静默降级）：
- * - `fmtTs` / `badgeImages` / `badgeByUser` / `$hasBadges` ← 弹幕段（恒在），故此处无条件输出
- * - `rankAvatar` / `rankNick` ← rank；`pkPlayer` / `pkScore` / `pkTeamScore` / `pkTeamRank` / `pkUserByUid` ← pk；`giftIconByGift` / `giftAvatarByUser` / `$hasAv` / `$hasGi` ← gift
- * - `expandLimit` ← room ∪ rank
- * 新增一种节点/段落时，type、本函数、以及调用方的 mask 三处要一起改。
- *
- * `platform` 只影响**列集合**，不影响段：抖音保留徽章/等级/粉丝团/头像/图标五列，
- * 其余平台按上游 `renmu123` 的 5 列输出（见 `DOUYIN_PLATFORM`）。
- * 抖音专属的 key / 变量 / `badgeImages` 模板必须与引用同生共死 —— `douyin=false` 时
- * 四者全部不输出，否则 XSLT 编译期直接报错。缺省（不传 platform）按抖音处理。
+ * `platform` 只影响**列集合**不影响段：抖音 5 个专属列，其余平台按上游 5 列；
+ * 专属 key/变量/模板与引用同生共死，`douyin=false` 时全部不输出。
  */
 export function buildXmlHeader(
   sections: readonly XmlSection[] = ALL_XML_SECTIONS,
@@ -364,14 +318,10 @@ export function buildXmlHeader(
 }
 
 /**
- * 把录制器的开关映射成段列表。**顺序固定**（与 `ALL_XML_SECTIONS` 一致），便于测试比对。
- *
- * 语义是「排除」而不是「包含」：只有显式写 `false` 的段会被裁掉，缺省一律保留。
- * 这样漏传的方向是安全的（回落到全量头部，只是多几 KB），而不会出现
- * 「某个平台产出了 `<pk>` 但头部没渲染」这种数据在、看不见的结果。
- *
- * 每个平台能产出哪些节点不一样：抖音/斗鱼/虎牙没有 `<guard>`（舰长）消息路径，
- * B站/斗鱼/虎牙没有 `<room>`/`<rank>`/`<pk>`（只在 DouYinRecorder 里订阅）。
+ * 把录制器开关映射成段列表，顺序与 `ALL_XML_SECTIONS` 一致，便于测试比对。
+ * 语义是「排除」不是「包含」：只有显式 `false` 才裁掉，缺省保留 ⇒ 漏传方向安全
+ * （回落全量头部，只是多几 KB），不会出现「产出了 `<pk>` 但头部没渲染」。
+ * 平台能力不同：抖音/斗鱼/虎牙无 `<guard>`；B站/斗鱼/虎牙无 `<room>`/`<rank>`/`<pk>`。
  */
 export function pickXmlSections(flags: Partial<Record<XmlSection, boolean>>): XmlSection[] {
   return ALL_XML_SECTIONS.filter((section) => flags[section] !== false);
@@ -381,41 +331,25 @@ const DANMA_STATS_INTERVAL = 10;
 
 /**
  * 礼物图标首见内联的键 = `(giftId, 礼物名)`。
+ * 单用任一半都不成立，两个方向实测都不是 1:1：同一 giftId 会对应多个礼物名
+ * （如 `685` → 粉丝团灯牌/点点星光/闪烁星河），同一礼物名又会对应多个 giftId
+ * （`点亮粉丝团` → 6937/6938/6939，图标各不相同）。只用 id 会取错首见图，只用名字会显示错图。
  *
- * 只用 giftId **不够**，实测两个方向都不是 1:1：
- * - 同一 giftId → 多个礼物名：`685` 同时是 粉丝团灯牌 / 点点星光 / 闪烁星河；
- * - 同一礼物名 → 多个 giftId：`点亮粉丝团` 对应 6937 / 6938 / 6939，且三张图标各不相同。
- *
- * 单用 id 会让前一种情况的取首见图，单用名字会让后一种情况显示错图，所以两个都要。
- *
- * 拼接无歧义：`giftId` 是纯数字（proto 里是整型），不含分隔符 `|`，
- * 故任意两组不同的 `(id, name)` 拼出的键必不相同，`@n` 是否含 `|` 都不影响这一点。
- *
- * `giftId` 为空时键退化成 `|礼物名`，首段仍不含 `|`，与任何数字 id 的键都不相等。
- * 所以**不能**因为「没有 id」就跳过内联 —— 那会让有图却查不到的礼物静默丢掉图标。
- * 这是降级不是等价：空 id 的产物在该礼物名上失去同名区分能力（同名不同 id 共用首见图）。
- * 实测 4 份产物 0 命中 —— 抖音正常都下发该字段，此路只在字段缺失时兜底。
- *
- * ⚠️ XSL 侧用 `concat(@giftid,'|',@giftname)` 复现同一个键（见 `XML_KEY_GIFT_ICON` 的 `giftIconByGift`），
- * 两侧必须同步改；只改一侧时 `key()` 返回空集，图标会**静默全部消失**，不报错。
+ * 拼接无歧义：giftId 是纯数字、不含 `|`。id 为空时键退化成 `|礼物名`，仍不与数字键相等，
+ * 所以**不能**因「没有 id」跳过内联 —— 那会让有图的礼物静默丢图标（降级而非等价）。
+ * ⚠️ XSL 侧用 `concat(@giftid,'|',@giftname)` 复现同一个键，两侧必须同步：只改一侧
+ * `key()` 返回空集，图标**静默全消失**。
  */
 const giftIconKey = (giftId: string, name: string) => `${giftId}|${name}`;
 
 /**
  * 「用户身份」复合键 = `(uid, 昵称)`，礼物头像与贡献榜头像的首见去重共用。
+ * 只用 uid 不够：匿名占位 uid `111111` 被多个互不相干的身份共用，按 uid 去重会让
+ * 后续身份全部显示成首条那个人的头像（张冠李戴）。普通用户 uid 唯一，此键与单用 uid 等价。
  *
- * 只用 uid **不够**：抖音存在匿名占位 uid `111111`，多个互不相干的匿名身份共用它。
- * 实测一份录制里 `dou7702128` / `神秘人397543` / `dou1669765` 三个昵称共用 `111111`，
- * 若按 uid 去重，只有首条会写 `@a`，其余身份经 XSL 反查后全部显示成同一个人的头像
- * （张冠李戴）。昵称各不相同，故必须并入键。普通用户 uid 唯一，此键与单用 uid 等价，
- * 去重效果与文件体积不变。
- *
- * 拼接无歧义：uid 是纯数字，不含分隔符 `|`，故第一段永远是 uid，昵称里有没有 `|` 都不影响。
- *
- * ⚠️ XSL 侧必须用同名属性复现同一个键，两侧必须同步改；只改一侧时 `key()` 返回空集，
- * 结果**静默消失**（头像全没 / 昵称退回 uid），不报错：
- * - 礼物头像：`<gift @uid @user>` → `concat(@uid,'|',@user)`（`giftAvatarByUser`）；
- * - 贡献榜头像：`<rank>/<u @uid @nick>` → `concat(@uid,'|',@nick)`（`rankAvatarByUser`）。
+ * 拼接无歧义：uid 纯数字，第一段永远是 uid。⚠️ XSL 侧必须用同名属性复现：
+ * 礼物 `concat(@uid,'|',@user)`（`giftAvatarByUser`）、贡献榜 `concat(@uid,'|',@nick)`
+ * （`rankAvatarByUser`）；只改一侧则 `key()` 空集，头像/昵称**静默消失**。
  */
 const avatarKey = (uid: string, name: string) => `${uid}|${name}`;
 
@@ -528,16 +462,10 @@ export function createRecordExtraDataController(
     };
   };
   /**
-   * 礼物图标首见键：`giftIconKey(giftId, 礼物名)`。
-   *
-   * 一条礼物消息约 145 字符的图标/头像地址，而全场礼物往往只有几十种，
-   * 逐条写会把文件撑大数倍（实测 1017 条礼物：逐条 141 KB，旧版建表后 57 KB）；
-   * 新版首见内联在此基础上进一步省掉重复的键与标签骨架。
-   * 故只在「某对 (giftId, 礼物名) 第一条带图标的礼物」上写 `@icon`，XSL 用 `key()` 查回。
-   * 键为什么不是 giftId 单独一个，见 `giftIconKey`。
-   *
-   * 属性是**就地**写的而非集中到末尾：体积相同，但崩溃中断时已写部分不会丢，
-   * 流式解析也不需要读完整文件。
+   * 礼物图标首见键：`giftIconKey(giftId, 礼物名)`，键的构成见该函数。
+   * 一条礼物消息带约 145 字符的图标/头像地址，而全场礼物往往只有几十种，逐条写会撑大数倍。
+   * 故只在「该 (giftId, 礼物名) 第一条带图标的礼物」上写 `@icon`，XSL 用 `key()` 查回。
+   * 属性**就地**写而非集中到末尾：体积相同，但崩溃中断时已写部分不丢，流式解析也不必读全文。
    */
   const giftIconKeys = new Set<string>();
   /** 用户头像首见键：`avatarKey(uid, 昵称)` -> 相对路径。键为什么不是 uid 单独一个，见 `avatarKey`。
@@ -591,28 +519,20 @@ export function createRecordExtraDataController(
   };
 
   /**
-   * 最近一次写进 XML 的在线人数。用于「只记变化」：值没变就不写 `<room>` 节点。
-   *
-   * `roomStats` 约 0.6 秒一条，逐条写会让文件膨胀（折算约 5700 条/小时）；
-   * 实测活跃直播间人数约每 2 秒才变一次，去重后降到约 1700 条/小时。
-   * 只在**写盘成功后**推进 —— 写失败时消息会退回重试，此时若已更新，
-   * 重试那批会因「值没变」而漏掉节点。
+   * 最近一次写进 XML 的在线人数，用于「只记变化」。
+   * `roomStats` 约 0.6 秒一条，逐条写约 5700 条/小时；去重后约 1700 条/小时。
+   * 只在**写盘成功后**推进：写失败时消息会退回重试，此时若已更新，重试那批会被判「没变」而漏掉。
    */
   let lastOnline: string | null = null;
 
   /**
-   * 最近一次写进 XML 的贡献榜，键是**保序**的前三名的 `(uid, 昵称)` 序列。
+   * 最近一次写进 XML 的贡献榜，键是**保序**的前三名 `(uid, 昵称)` 序列。
+   * 这条消息是「状态广播」不是事件：短时间内会收到大量 payload 相同、只差 msgId/createTime 的
+   * 重复推送 ⇒ 既不能按 msgId 去重，也不能按到达次数。
    *
-   * 这条消息是「状态广播」而非事件：实测 30 秒收到 21 条，其中只有 3 个不同 msgId，
-   * 而这 3 个 payload 逐字相同（只差 `msgId`/`createTime`）；上一轮另一次 68 条全是同一个 msgId。
-   * ⇒ 既不能按 `msgId` 去重（内容没变服务端也会换新 id），也不能按到达次数。
-   *
-   * ⛔ 键必须是**有序**的：排序之后「A>B>C」与「B>A>C」会算成同一个键，
-   * **名次互换就被吃掉了** —— 这类错不会报错，只有比对历史才发现少了一条。
-   *
-   * ⛔ 元素必须是 `(uid, 昵称)` 而不是单个 uid：两个匿名成员共用 `111111` 时，
-   * 只看 uid 的键是 `111111|111111`，**他们互换名次也算「没变」**，这次变化被静默吞掉。
-   *
+   * ⛔ 键必须**有序**：排序后「A>B>C」与「B>A>C」会算成同一个键，名次互换被静默吞掉。
+   * ⛔ 元素必须是 `(uid, 昵称)`：两个匿名成员共用 `111111` 时，只看 uid 的键一样，
+   * 他们互换名次也会被判「没变」。
    * 与 `lastOnline` 同一约定：只在**写盘成功后**推进。
    */
   let lastRank: string | null = null;
@@ -793,18 +713,11 @@ export function createRecordExtraDataController(
 }
 
 /**
- * 生成XML内容片段。
- *
- * 在线人数（`room_stats`）**只写值发生变化的那一条**：`messages` 里每条都与
- * `lastOnline` 比对，相同则跳过。返回值里的 `newLastOnline` 由调用方在写盘
- * 成功后写回控制器状态。
- *
- * 贡献榜（`room_rank`）同理，但键是**保序的 (uid, 昵称) 序列**而不是单个值 —— 详见控制器里 `lastRank` 的注释。
- *
- * 除消息节点外，礼物图标与贡献榜头像都按首见内联：图标写在「该 (giftId, 礼物名)
- * 首条带图标的礼物」的 `@icon` 上，头像写在「该 (uid, 昵称) 首条带头像的礼物/成员」
- * 的 `@a` 上，后续节点靠 XSL `key()` 反查，地址不必逐条重复。
- * 调用方须在写盘成功后把返回的 `new*` 合并进传入的表，否则写盘失败重试时会漏掉内联属性。
+ * 生成 XML 内容片段。
+ * 在线人数只写值变化的那条（与 `lastOnline` 比对），贡献榜同理但键是保序 `(uid, 昵称)` 序列。
+ * 礼物图标与头像按首见内联（图标在 `@icon`、头像在 `@a`），后续节点靠 XSL `key()` 反查，
+ * 不逐条重复地址；键的构成见 `giftIconKey` / `avatarKey`。
+ * 调用方须在写盘成功后把返回的 `new*` 合并进传入的表，否则写失败重试时会漏掉内联属性。
  */
 /** PK 节点的阶段权重：同一场内先开局、再快照、最后收尾 */
 const PK_TAG_ORDER = { pkb: 0, pk: 1, pkf: 2 } as const;
@@ -817,21 +730,17 @@ interface PkXmlEntry {
 }
 
 /**
- * 把 PK 三类节点排成 `pkb → pk… → pkf` 的连续文本（每场一段，场次按时间先后）。
+ * 把 PK 三类节点排成 `pkb → pk… → pkf`（每场一段，场次按时间先后）。
  *
- * **为什么不交给 XMLBuilder 一次构建**：它按键名分组输出，同一个键下的节点必然连在一起，
- * 于是无论怎么组织 `fragment`，都会变成「所有 `<pk>` 在前、所有 `<pkb>`/`<pkf>` 在后」
- * （实测 597 条快照后面才跟着 4 个开局、4 个收尾）。所以这里按场次排序后**分段构建再拼接**。
- *
- * 三条排序规则：
- * 1. **按 `battle_id` 成场**：一个 `battle_id` 就是一场 PK 的全部节点。
- *    缺 `battle_id` 的快照无法归属（录制中途接入时可能整场没有开局消息），各自成组、
- *    按自己的 `@ts` 落到时间线上 —— 宁可交错，也不要把它们错误地并进相邻场次。
- * 2. **组内不按 ts 统一排序**：收尾消息的 `ts` 可能早于最后一条快照（实测差 0.4 s），
- *    按 ts 排会让 `<pkf>` 插进快照中间。所以先按阶段（pkb < pk < pkf），同一阶段内再按 ts。
- * 3. **组间用开局时刻排序**：没有开局时退到组内最早一条，保证多场之间仍按时间排列。
- *
- * 每段仍由 XMLBuilder 构建（而不是手拼字符串），转义规则与其余节点完全一致。
+ * **不交给 XMLBuilder 一次构建**：它按键名分组输出，同一键下的节点必然连在一起，
+ * 于是无论怎么组织 fragment，都会变成「所有 `<pk>` 在前、`pkb`/`pkf` 在后」。
+ * 所以按场次排序后**分段构建再拼接**。三条排序规则：
+ * 1. 按 `battle_id` 成场；缺 `battle_id` 的快照各自成组、按自身 `@ts` 落到时间线上，
+ *    宁可交错，也不并进相邻场次。
+ * 2. 组内先按阶段（pkb < pk < pkf）再按 ts：收尾的 `ts` 可能早于最后一条快照（实测差 0.4 s），
+ *    纯按 ts 排会让 `<pkf>` 插进快照中间。
+ * 3. 组间用开局时刻排序，没有开局时退到组内最早一条。
+ * 每段仍由 XMLBuilder 构建，转义规则与其余节点一致。
  */
 function buildPkSection(
   builder: XMLBuilder,
@@ -1193,6 +1102,8 @@ function generateXmlContent(
         // 结束时刻用服务端 createTime（`ele.timestamp` 已按 useServerTimestamp 归一），
         // 不再写一遍 `timestamp`：`ts` 已给出相对秒，绝对时刻只在这里出现一次。
         "@@end": String(ele.timestamp),
+        // 结束原因：有值即非正常结束，缺省 0 才是正常结束（见 dy.proto 的 end_reason）。
+        // 原值保真、不翻译 —— 实测只见过 1/4/13，值域不全，翻成文案等于宣称穷举。
         ...(typeof ele.endReason === "number" ? { "@@reason": String(ele.endReason) } : {}),
         ...(ele.cutShortWin === true ? { "@@cut": "1" } : {}),
         player: ele.players.map((p) => ({

@@ -111,8 +111,8 @@ describe("模板内容一致性", () => {
  * 2. 64 种段组合下，`call-template` / `key()` / 顶层变量的引用都能在同串里找到定义；
  * 3. 每段的导航行与段落由同一个位控制（不能出现「导航有链接、点进去没段落」）。
  */
-const GOLDEN_SHA = "4216670a98b303d8c347f6128b08f7155711ca6ced523ca502e84edb0712ec94";
-const GOLDEN_BYTES = 21060;
+const GOLDEN_SHA = "0f18b8db0a00c42eb0da8394eb1380e9ee5bbcc8838ee5602a4eaf85a8c09e78";
+const GOLDEN_BYTES = 21073;
 
 /** 引用 → 声明的兜底扫描：缺一个就是 XSLT 编译期错误，浏览器整页显示错误而不是表格。 */
 function assertResolvable(header: string, label: string) {
@@ -174,7 +174,7 @@ describe("buildXmlHeader 按需裁剪", () => {
     expect(min).toContain('<z:if test="$hasBadges">');
     expect(min).not.toContain('<z:if test="/i/');
     // 全量头部 → 只剩弹幕；这个数字是「按需裁剪」的实际收益
-    expect(Buffer.byteLength(min)).toBe(4210);
+    expect(Buffer.byteLength(min)).toBe(4202);
   });
 
   it("头部以换行结尾，数据不会贴在 </RecorderXmlStyle> 后面", async () => {
