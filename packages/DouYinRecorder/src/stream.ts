@@ -78,6 +78,8 @@ export async function getStream(
     isLiveRadio?: boolean;
     /** 优先尝试用户格式优先级中的备用格式 */
     preferAlternativeStream?: boolean;
+    /** 调试日志回调，仅在录制器开启调试模式时由调用方传入 */
+    onDebug?: (text: string) => void;
   },
 ) {
   let api = opts.api ?? "web";
@@ -95,20 +97,63 @@ export async function getStream(
       api = "userHTML";
     }
   }
-  const info = await getRoomInfo(opts.channelId, {
-    doubleScreen: opts.doubleScreen ?? true,
+  const useDoubleScreen = opts.doubleScreen ?? true;
+  const fetchMobileInfo = getRoomInfo(opts.channelId, {
+    doubleScreen: useDoubleScreen,
     auth: opts.auth,
     api: api,
     uid: opts.uid,
     // 取流阶段房间已在播，探针只会白花一次请求；探测只在 getInfo 阶段做
     useDistributionProbe: false,
+    onDebug: opts.onDebug,
   });
-  if (!info.living) {
+
+  // mobile 响应里的 `stream_url.pull_datas` 为空对象；开启双屏直播时，并行补一次
+  // web 查询，仅用于取得拼接流（`pull_datas`）。web 失败/超时/无拼接流都回落 mobile 常规流。
+  const needWebDoubleScreen =
+    api === "mobile" && useDoubleScreen && typeof opts.uid === "string" && opts.uid.length > 0;
+  const fetchWebDoubleScreen = needWebDoubleScreen
+    ? withTimeout(
+        getRoomInfo(opts.channelId, {
+          doubleScreen: true,
+          auth: opts.auth,
+          api: "web",
+          uid: opts.uid,
+          useDistributionProbe: false,
+        }),
+        DOUBLE_SCREEN_WEB_TIMEOUT_MS,
+      ).catch((error) => {
+        opts.onDebug?.(
+          `双屏直播：web 辅助取流失败（${error instanceof Error ? error.message : String(error)}），回落 mobile 常规流`,
+        );
+        return null;
+      })
+    : Promise.resolve(null);
+
+  const [mobileInfo, webDoubleScreenInfo] = await Promise.all([
+    fetchMobileInfo,
+    fetchWebDoubleScreen,
+  ]);
+  let streamInfo = mobileInfo;
+  if (needWebDoubleScreen) {
+    if (webDoubleScreenInfo?.usedDoubleScreen) {
+      opts.onDebug?.("双屏直播：改用 web 响应的 pull_datas 拼接流");
+      streamInfo = {
+        ...mobileInfo,
+        streams: webDoubleScreenInfo.streams,
+        sources: webDoubleScreenInfo.sources,
+        usedDoubleScreen: true,
+      };
+    } else if (webDoubleScreenInfo) {
+      opts.onDebug?.("双屏直播：web 响应无 pull_datas，回落 mobile 常规流");
+    }
+  }
+  if (!streamInfo.living) {
     throw new Error("It must be called getStream when living");
   }
 
   // 抖音为自动cdn，所以指定选择第一个
-  const sources = info.sources[0];
+  const sources = streamInfo.sources[0];
   const formatPriorities = getFormatPriorities(
     opts.formatPriorities || ["flv", "hls"],
     opts.preferAlternativeStream,
@@ -155,7 +200,7 @@ export async function getStream(
   }
 
   return {
-    ...info,
+    ...streamInfo,
     currentStream: {
       name: qualityName,
       source: "自动",
@@ -163,6 +208,18 @@ export async function getStream(
       onlyAudio,
     },
   };
+}
+
+const DOUBLE_SCREEN_WEB_TIMEOUT_MS = 5000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`web 双屏查询超时（${timeoutMs}ms）`)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 export function getFormatPriorities(

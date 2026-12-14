@@ -656,6 +656,8 @@ export async function getRoomInfo(
   /** 数字用户 ID（`user_id`），可能由 web 接口回填 */
   numericUid?: string;
   api: RealAPIType;
+  /** 本次流是否来自 `web` 响应的 `stream_url.pull_datas` 拼接流 */
+  usedDoubleScreen?: boolean;
 }> {
   let data: RoomInfo;
   let api = opts.api ?? "web";
@@ -754,7 +756,9 @@ export async function getRoomInfo(
 
   let qualities: QualityInfo[] = [];
   let stream_data: string = "";
+  let usedDoubleScreen = false;
   if (opts.doubleScreen && !isEmpty(room.stream_url.pull_datas)) {
+    usedDoubleScreen = true;
     const pull_data = Object.values(room.stream_url.pull_datas)[0] ?? {
       options: {
         qualities: [],
@@ -837,6 +841,7 @@ export async function getRoomInfo(
     uid: data.sec_uid,
     numericUid: data.numericUid || undefined,
     api: data.api,
+    usedDoubleScreen,
   };
 }
 

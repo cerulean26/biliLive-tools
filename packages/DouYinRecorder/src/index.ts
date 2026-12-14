@@ -177,6 +177,7 @@ function createRecorder(opts: RecorderCreateOpts): Recorder {
         doubleScreen: this.doubleScreen,
         api: this.api as APIType,
         uid: this.uid,
+        onDebug: createDebugLogger(this),
       });
       return res.currentStream;
     },
@@ -288,6 +289,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
       preferAlternativeStream:
         streamRetryHint?.preferAlternativeStream === true &&
         streamRetryHint.liveId === this.liveInfo.liveId,
+      onDebug: createDebugLogger(this),
     });
     // 取流阶段的响应可能是残缺的（只给 sec_uid、不给 nickname/avatar）：
     // 空值不覆盖检查阶段已拿到的有效资料，避免 owner 变空导致 webhook 被拒。
