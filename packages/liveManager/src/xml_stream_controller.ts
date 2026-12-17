@@ -647,43 +647,34 @@ export function createRecordExtraDataController(
     hasCompleted = true;
     writeTimer && clearInterval(writeTimer);
 
+    // 与上游同构：写入链与闭合标签共用一个 try。writeToFile 内部已 catch（不抛出），
+    // 所以前置写入失败不会阻断 `</i>`；`<pk_users>` 另用内层 try，避免新增写入点带来缺闭合。
     try {
       await writeToFile(true);
-    } catch (error) {
-      console.error("完成XML文件写入失败:", error);
-    }
 
-    // performWrite 失败时会把消息退回 pendingMessages（内部 catch，不抛出）。若就此走到函数
-    // 末尾的 `pendingMessages = []`，这批消息既不落盘、也不再重试，而 XML 闭合完整、没有任何
-    // 迹象 —— 事后只能发现「少了几条弹幕」。这里重试一次，仍失败则明确记录条数。
-    // 必须在写 `</i>` 之前：这些消息属于根节点内部。
-    // `<pk_users>` 必须在 `</i>` 前写入：先落本地档案，文件闭合后的后补只查真正缺失的 uid。
-    if (data.pendingMessages.length > 0) {
-      try {
-        await writeToFile(true);
-      } catch (error) {
-        console.error("重试写入XML文件失败:", error);
-      }
+      // performWrite 把失败消息退回 pendingMessages（不抛出）。若直接走到末尾的清空，
+      // 这批消息既不落盘也无痕迹 —— 重试一次，仍失败则记录条数。必须在 `</i>` 前写。
       if (data.pendingMessages.length > 0) {
-        console.error(`XML 写入失败：${data.pendingMessages.length} 条消息未落盘（重试后仍失败）`);
+        await writeToFile(true);
+        if (data.pendingMessages.length > 0) {
+          console.error(`XML 写入失败：${data.pendingMessages.length} 条消息未落盘（重试后仍失败）`);
+        }
       }
-    }
 
-    // 先写本地映射：即使进程在随后的接口补查前退出，已掌握的昵称/头像也已经落盘。
-    // 这里不做网络查询 —— `flush` 期间 `addMessage` 会丢弃消息，不能把耗时 IO 放进关键路径。
-    if (sections.includes("pk")) {
-      try {
-        const pkUsersXml = buildPkUserMapXml(pkUserProfiles);
-        if (pkUsersXml) await appendToXmlFile(savePath, pkUsersXml);
-      } catch (error) {
-        console.error("PK 选手映射表写入失败:", error);
+      // 先写本地映射：即使进程在随后的接口补查前退出，已掌握的昵称/头像也已落盘。
+      // 不做网络查询 —— flush 期间 addMessage 会丢弃消息，耗时 IO 不能放进关键路径。
+      if (sections.includes("pk")) {
+        try {
+          const pkUsersXml = buildPkUserMapXml(pkUserProfiles);
+          if (pkUsersXml) await appendToXmlFile(savePath, pkUsersXml);
+        } catch (error) {
+          console.error("PK 选手映射表写入失败:", error);
+        }
       }
-    }
 
-    try {
       await appendToXmlFile(savePath, "</i>");
     } catch (error) {
-      console.error("XML 闭合标签写入失败:", error);
+      console.error("完成XML文件写入失败:", error);
     }
 
     // 清理内存

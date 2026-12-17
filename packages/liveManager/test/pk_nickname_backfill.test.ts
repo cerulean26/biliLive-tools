@@ -324,13 +324,13 @@ describe("backfillPkNicknames", () => {
     expect(entries.some((name) => name.includes(".pkbackfill.tmp"))).toBe(false);
   });
 
-  it("合并多个旧映射块，并清理旧产物留下的 pk_pending 注释", async () => {
+  it("合并多个旧映射块", async () => {
     const file = await writeXml(
       "legacy.xml",
       `<i><pk><player uid="1"></player><player uid="2"></player><player uid="3"></player></pk>` +
         `<pk_users><user uid="1" nick="甲"></user></pk_users>` +
         `<pk_users><user uid="1" a="aweme-avatar/a"></user><user uid="2" nick="乙"></user></pk_users>` +
-        `</i><!--pk_pending 3,4-->`,
+        `</i>`,
     );
 
     const result = await backfillPkNicknames(file, { query: async () => ({ nickname: "丙" }) });
@@ -338,7 +338,6 @@ describe("backfillPkNicknames", () => {
     expect(result.status).toBe("resolved");
     const content = await fs.readFile(file, "utf8");
     expect(content.match(/<pk_users\b/g)).toHaveLength(1);
-    expect(content).not.toContain("pk_pending");
     expect(parsedUsers(content)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ "@@uid": "1", "@@nick": "甲", "@@a": "aweme-avatar/a" }),

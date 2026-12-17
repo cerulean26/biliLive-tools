@@ -28,8 +28,6 @@ import {
 const CLOSE_TAG = Buffer.from("</i>");
 /** 补查并发：离线场景不急，压低以降低风控风险 */
 const DEFAULT_CONCURRENCY = 3;
-/** 旧产物可能带待补注释；新实现不再生成，重写时顺手清理。 */
-const LEGACY_PK_PENDING_RE = /<!--\s*pk_pending\s+[\w,]+\s*-->/g;
 
 export type PkNicknameBackfillStatus =
   /** 没有缺失昵称的 uid：无需动作（绝大多数段都是这个结果） */
@@ -170,10 +168,7 @@ export async function backfillPkNicknames(
   try {
     await fs.promises.rm(tmpPath, { force: true });
     const prefix = removePkUserMapXml(buffer.subarray(0, closeOffset).toString("utf8"));
-    const tail = buffer
-      .subarray(closeOffset + CLOSE_TAG.length)
-      .toString("utf8")
-      .replace(LEGACY_PK_PENDING_RE, "");
+    const tail = buffer.subarray(closeOffset + CLOSE_TAG.length).toString("utf8");
     // 只替换映射表与闭合标签之间的内容，其余字节原样保留；旧实现留下的多个映射块也会合并成一张。
     const nextXml = prefix + buildPkUserMapXml(profiles) + "</i>" + tail;
     await fs.promises.writeFile(tmpPath, nextXml, "utf8");
