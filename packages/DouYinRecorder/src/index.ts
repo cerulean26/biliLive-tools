@@ -419,8 +419,7 @@ const checkLiveStatusAndRecord: Recorder["checkLiveStatusAndRecord"] = async fun
     this.emit("xmlFileCompleted", data);
     // flush 已先把本地昵称/头像写进 <pk_users>；XML 闭合后只扫描仍缺真实昵称的 uid，
     // 按需查接口并合并回同一张表。查询不占录制收尾关键路径，也不会丢等待窗口内的消息。
-    // 分段录制每段触发一次；没有缺口的段是空操作。XML 完成不依赖 ffmpeg 是否输出过启动行，
-    // 因此视频未启动时已落盘的 XML 也能后补。
+    // 分段录制每段触发一次；没有缺口的段是空操作。
     if (this.savePk !== false && typeof data?.filename === "string") {
       void enqueuePkNicknameBackfill(data.filename, {
         query: queryPkProfileForBackfill,

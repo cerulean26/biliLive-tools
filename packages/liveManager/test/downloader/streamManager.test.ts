@@ -115,26 +115,6 @@ describe("StreamManager", () => {
     });
   });
 
-  // 收尾不能挂在 recordStartTime 上：弹幕可能先于 ffmpeg 启动到达（controller 在构造函数
-  // 就建好、header 已落盘）；若 ffmpeg 一直没输出启动行，跳过 flush 会留下一份没有
-  // `</i>` 的 XML —— 浏览器解析失败、预览完全打不开。
-  it("ffmpeg 从未启动（recordStartTime 为空）时仍 flush 收尾", async () => {
-    streamManager = new StreamManager(getSavePathMock, false, false, "ffmpeg", "ts");
-    vi.spyOn(streamManager, "emit");
-    const controller = streamManager.getExtraDataController()!;
-
-    expect(controller).toBeTruthy();
-    await streamManager.handleVideoCompleted();
-
-    expect(controller.flush).toHaveBeenCalledTimes(1);
-    expect(streamManager.emit).toHaveBeenCalledWith("xmlFileCompleted", {
-      filename: "mocked/path.xml",
-      stats: expect.objectContaining({ danmaNum: 3 }),
-    });
-    // 视频没真正开始录，就不该对外声称「文件已完成」，但 XML 已独立闭合
-    expect(streamManager.emit).not.toHaveBeenCalledWith("videoFileCompleted", expect.anything());
-  });
-
   it("ffmpeg 正常启动结束时同时发送 XML 与视频完成事件", async () => {
     streamManager = new StreamManager(getSavePathMock, false, false, "ffmpeg", "ts");
     vi.spyOn(streamManager, "emit");
@@ -169,6 +149,8 @@ describe("StreamManager", () => {
       new Error("flush failed"),
     );
 
+    // 撤回 5640f368 后 flush 回到 recordStartTime 门控内，需先模拟 ffmpeg 启动
+    await streamManager.handleVideoStarted("frame=200  fps=100");
     await expect(streamManager.handleVideoCompleted()).rejects.toThrow("flush failed");
     expect(streamManager.emit).not.toHaveBeenCalledWith("xmlFileCompleted", expect.anything());
   });
